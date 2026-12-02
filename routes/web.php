@@ -10,6 +10,7 @@ use Modules\Administration\Http\Controllers\PlatformAdminController;
 use Modules\Administration\Http\Controllers\AssociationAdminController;
 use Modules\Cycle\Http\Controllers\CycleController;
 use Modules\Cotisation\Http\Controllers\PaiementController;
+use Modules\Cotisation\Http\Controllers\OnlinePaymentController;
 
 /*
 |--------------------------------------------------------------------------
@@ -61,8 +62,14 @@ Route::prefix('membre')->middleware('web')->group(function () {
     Route::get('/cautions', [MembrePortalController::class, 'cautions'])->name('membre.cautions');
     Route::get('/penalites', [MembrePortalController::class, 'penalites'])->name('membre.penalites');
     Route::post('/payer', [MembrePortalController::class, 'payer'])->name('membre.payer');
+    Route::post('/paiement-en-ligne/initier', [OnlinePaymentController::class, 'initier'])->name('membre.paiement-en-ligne.initier');
     Route::post('/profil', [MembrePortalController::class, 'updateProfil'])->name('membre.profil.update');
 });
+
+// Retour & simulation passerelle en ligne (CinetPay)
+Route::get('/paiement-en-ligne/retour', [OnlinePaymentController::class, 'retour'])->name('online-payment.retour');
+Route::get('/paiement-en-ligne/simulate/{transactionId}', [OnlinePaymentController::class, 'simulate'])->name('online-payment.simulate');
+Route::post('/paiement-en-ligne/simulate/{transactionId}', [OnlinePaymentController::class, 'confirmSimulation'])->name('online-payment.simulate.confirm');
 
 /*
 |--------------------------------------------------------------------------
@@ -84,6 +91,10 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::get('/types-pieces', [PlatformAdminController::class, 'typesPieces'])->name('superadmin.types-pieces');
     Route::post('/types-pieces', [PlatformAdminController::class, 'storeTypePiece'])->name('superadmin.types-pieces.store');
     Route::post('/types-pieces/{id}', [PlatformAdminController::class, 'updateTypePiece'])->name('superadmin.types-pieces.update');
+    Route::get('/moyens-paiement', [PlatformAdminController::class, 'moyensPaiement'])->name('superadmin.moyens-paiement');
+    Route::post('/moyens-paiement', [PlatformAdminController::class, 'storeMoyenPaiement'])->name('superadmin.moyens-paiement.store');
+    Route::post('/moyens-paiement/{moyen}', [PlatformAdminController::class, 'updateMoyenPaiement'])->name('superadmin.moyens-paiement.update');
+    Route::post('/moyens-paiement/{moyen}/toggle', [PlatformAdminController::class, 'toggleMoyenPaiement'])->name('superadmin.moyens-paiement.toggle');
     Route::get('/audit-logs', [PlatformAdminController::class, 'auditLogs'])->name('superadmin.audit-logs');
 });
 
@@ -103,6 +114,11 @@ Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function
     Route::get('/types-pieces', [AssociationAdminController::class, 'typesPieces'])->name('admin.types-pieces');
     Route::post('/types-pieces', [AssociationAdminController::class, 'storeTypePiece'])->name('admin.types-pieces.store');
     Route::post('/types-pieces/{id}', [AssociationAdminController::class, 'updateTypePiece'])->name('admin.types-pieces.update');
+
+    Route::get('/moyens-paiement', [AssociationAdminController::class, 'moyensPaiement'])->name('admin.moyens-paiement');
+    Route::post('/moyens-paiement', [AssociationAdminController::class, 'storeMoyenPaiement'])->name('admin.moyens-paiement.store');
+    Route::post('/moyens-paiement/{moyen}', [AssociationAdminController::class, 'updateMoyenPaiement'])->name('admin.moyens-paiement.update');
+    Route::post('/moyens-paiement/{moyen}/toggle', [AssociationAdminController::class, 'toggleMoyenPaiement'])->name('admin.moyens-paiement.toggle');
 
     Route::post('/statuts-utilisateurs', [AssociationAdminController::class, 'storeStatutUser'])->name('admin.statuts-utilisateurs.store');
 
@@ -130,5 +146,9 @@ Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function
 Route::middleware(['web', 'auth:web'])->group(function () {
     Route::post('/cycles/{cycle}/relancer', [CycleController::class, 'relancerCycle'])->name('cycles.relancer');
     Route::post('/cycles/{cycle}/membres/{membre}/retirer', [CycleController::class, 'retirerMembre'])->name('cycles.membres.retirer');
+    Route::post('/cycles/{cycle}/caution', [CycleController::class, 'enregistrerCaution'])->name('cycles.caution.store');
     Route::post('/paiements/anticipe', [PaiementController::class, 'payerAnticipe'])->name('paiements.anticipe');
+    Route::get('/paiements/manuel', [PaiementController::class, 'manuelForm'])->name('paiements.manuel');
+    Route::post('/paiements/manuel', [PaiementController::class, 'storeManuel'])->name('paiements.manuel.store');
+    Route::post('/cotisations/{cotisation}/utiliser-caution', [PaiementController::class, 'utiliserCaution'])->name('cotisations.utiliser-caution');
 });

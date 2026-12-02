@@ -287,6 +287,11 @@ const menuItems = computed(() => {
         items.push({ href: '/utilisateurs', label: 'Utilisateurs', icon: 'users', category: 'Administration' })
     }
 
+    // Moyens de paiement (accessible aux utilisateurs ayant consulter_moyens_paiement)
+    if (isAdmin || userPerms.consulter_moyens_paiement) {
+        items.push({ href: '/administration/moyens-paiement', label: 'Moyens de paiement', icon: 'admin', category: 'Administration' })
+    }
+
     // Administration Association (visible uniquement pour administrateur de l'association)
     if (isAdmin) {
         items.push({ href: '/administration/roles', label: 'Rôles & Droits', icon: 'admin', category: 'Administration' })

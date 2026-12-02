@@ -111,29 +111,56 @@
                     </div>
 
                     <form @submit.prevent="submitProfileUpdate" class="space-y-3.5">
-                        <!-- Nom -->
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">Nom complet</label>
-                            <input
-                                v-model="form.name"
-                                type="text"
-                                required
-                                class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
-                            />
-                            <p v-if="form.errors.name" class="text-[11px] text-red-600 mt-0.5">{{ form.errors.name }}</p>
-                        </div>
+                        <!-- Champs spécifiques Membre -->
+                        <template v-if="isMember">
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1">Nom</label>
+                                    <input v-model="memberForm.nom" type="text" required class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none" />
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1">Prénom</label>
+                                    <input v-model="memberForm.prenom" type="text" required class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none" />
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1">Téléphone</label>
+                                    <input v-model="memberForm.telephone" type="text" maxlength="10" required class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none" />
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1">Adresse</label>
+                                    <input v-model="memberForm.adresse" type="text" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none" />
+                                </div>
+                            </div>
+                        </template>
 
-                        <!-- Email -->
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">Adresse email</label>
-                            <input
-                                v-model="form.email"
-                                type="email"
-                                required
-                                class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
-                            />
-                            <p v-if="form.errors.email" class="text-[11px] text-red-600 mt-0.5">{{ form.errors.email }}</p>
-                        </div>
+                        <!-- Champs Utilisateur / Admin -->
+                        <template v-else>
+                            <!-- Nom -->
+                            <div>
+                                <label class="block text-xs font-bold text-gray-700 mb-1">Nom complet</label>
+                                <input
+                                    v-model="form.name"
+                                    type="text"
+                                    required
+                                    class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
+                                />
+                                <p v-if="form.errors.name" class="text-[11px] text-red-600 mt-0.5">{{ form.errors.name }}</p>
+                            </div>
+
+                            <!-- Email -->
+                            <div>
+                                <label class="block text-xs font-bold text-gray-700 mb-1">Adresse email</label>
+                                <input
+                                    v-model="form.email"
+                                    type="email"
+                                    required
+                                    class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
+                                />
+                                <p v-if="form.errors.email" class="text-[11px] text-red-600 mt-0.5">{{ form.errors.email }}</p>
+                            </div>
+                        </template>
 
                         <!-- Ancien mot de passe (Requis pour tout changement de mot de passe) -->
                         <div>
@@ -225,8 +252,18 @@ import { usePage, useForm } from '@inertiajs/vue3'
 
 const page = usePage()
 
+const isMember = computed(() => {
+    return !page.props.auth?.user && !!page.props.auth?.member
+})
+
 const currentUser = computed(() => {
-    return page.props.auth?.user || {
+    if (page.props.auth?.user) {
+        return page.props.auth.user
+    }
+    if (page.props.auth?.member) {
+        return page.props.auth.member
+    }
+    return {
         id: 1,
         name: 'Super Admin',
         email: 'superadmin@gesttontine.com',
@@ -236,6 +273,7 @@ const currentUser = computed(() => {
 })
 
 const roleLabel = computed(() => {
+    if (isMember.value) return 'Membre Participant'
     if (currentUser.value.is_super_admin) return 'Super Administrateur'
     if (currentUser.value.role === 'administrateur') return 'Administrateur'
     if (currentUser.value.role === 'gestionnaire') return 'Gestionnaire'
@@ -265,6 +303,15 @@ const form = useForm({
     password: '',
 })
 
+const memberForm = useForm({
+    nom: '',
+    prenom: '',
+    telephone: '',
+    adresse: '',
+    old_password: '',
+    new_password: '',
+})
+
 function toggleDropdown() {
     isOpen.value = !isOpen.value
     if (!isOpen.value) {
@@ -273,15 +320,42 @@ function toggleDropdown() {
 }
 
 function startEdit() {
-    form.name = currentUser.value.name || ''
-    form.email = currentUser.value.email || ''
-    form.old_password = ''
-    form.password = ''
-    form.clearErrors()
+    if (isMember.value) {
+        memberForm.nom = currentUser.value.nom || ''
+        memberForm.prenom = currentUser.value.prenom || ''
+        memberForm.telephone = currentUser.value.telephone || ''
+        memberForm.adresse = currentUser.value.adresse || ''
+        memberForm.old_password = ''
+        memberForm.new_password = ''
+        memberForm.clearErrors()
+    } else {
+        form.name = currentUser.value.name || ''
+        form.email = currentUser.value.email || ''
+        form.old_password = ''
+        form.password = ''
+        form.clearErrors()
+    }
     isEditing.value = true
 }
 
 function submitProfileUpdate() {
+    if (isMember.value) {
+        memberForm.old_password = form.old_password
+        memberForm.new_password = form.password
+        memberForm.post('/membre/profil', {
+            preserveScroll: true,
+            onSuccess: () => {
+                isEditing.value = false
+                isOpen.value = false
+            },
+            onError: (errors) => {
+                if (errors.old_password) form.setError('old_password', errors.old_password)
+                if (errors.new_password) form.setError('password', errors.new_password)
+            }
+        })
+        return
+    }
+
     form.post(`/users/${currentUser.value.id}/updateall`, {
         preserveScroll: true,
         onSuccess: () => {

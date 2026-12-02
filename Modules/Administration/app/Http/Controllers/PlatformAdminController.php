@@ -17,6 +17,7 @@ use Modules\Association\Models\StatutUser;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\TypePieceIdentite;
+use Modules\Association\Models\MoyenPaiement;
 use Modules\Association\Models\AuditLog;
 use Modules\Members\Models\members as Member;
 use Modules\Cycle\Models\cycle as Cycle;
@@ -341,5 +342,82 @@ class PlatformAdminController extends Controller
         $piece->update($validated);
 
         return back()->with('success', 'Type de pièce mis à jour avec succès.');
+    }
+
+    /**
+     * Gestion des Moyens de Paiement (Super Admin - Globaux pour toutes les associations)
+     */
+    public function moyensPaiement()
+    {
+        $this->checkSuperAdmin();
+
+        $moyens = MoyenPaiement::with('association')
+            ->orderBy('est_global', 'desc')
+            ->orderBy('nom_paiement')
+            ->get();
+
+        return Inertia::render('SuperAdmin/MoyensPaiement/Index', [
+            'moyens' => $moyens,
+        ]);
+    }
+
+    public function storeMoyenPaiement(Request $request)
+    {
+        $this->checkSuperAdmin();
+
+        $validated = $request->validate([
+            'code_paiement' => 'required|string|max:80|unique:moyens_paiement,code_paiement',
+            'nom_paiement'  => 'required|string|max:120',
+            'description'   => 'nullable|string',
+            'type_paiement' => 'required|in:en_ligne,manuel',
+            'statut'        => 'nullable|in:actif,inactif',
+        ]);
+
+        $moyen = MoyenPaiement::create([
+            'association_id' => null,
+            'code_paiement'  => strtoupper(trim($validated['code_paiement'])),
+            'nom_paiement'   => $validated['nom_paiement'],
+            'description'    => $validated['description'] ?? null,
+            'type_paiement'  => $validated['type_paiement'],
+            'est_global'     => true,
+            'statut'         => $validated['statut'] ?? 'actif',
+        ]);
+
+        AuditLog::create([
+            'user_id'           => auth()->id(),
+            'action'            => 'creation_moyen_paiement_global',
+            'model_type'        => 'MoyenPaiement',
+            'model_id'          => $moyen->id,
+            'nouvelles_valeurs' => $moyen->toArray(),
+            'ip_address'        => $request->ip(),
+        ]);
+
+        return back()->with('success', 'Moyen de paiement global créé avec succès.');
+    }
+
+    public function updateMoyenPaiement(Request $request, MoyenPaiement $moyen)
+    {
+        $this->checkSuperAdmin();
+
+        $validated = $request->validate([
+            'nom_paiement'  => 'sometimes|required|string|max:120',
+            'description'   => 'nullable|string',
+            'type_paiement' => 'sometimes|required|in:en_ligne,manuel',
+            'statut'        => 'sometimes|required|in:actif,inactif',
+        ]);
+
+        $moyen->update($validated);
+
+        return back()->with('success', 'Moyen de paiement mis à jour.');
+    }
+
+    public function toggleMoyenPaiement(MoyenPaiement $moyen)
+    {
+        $this->checkSuperAdmin();
+
+        $nouveauStatut = $moyen->statut === 'actif' ? 'inactif' : 'actif';
+        $moyen->update(['statut' => $nouveauStatut]);
+
+        return back()->with('success', 'Statut du moyen de paiement mis à jour.');
     }
 }

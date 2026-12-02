@@ -5,37 +5,56 @@ namespace Modules\Cotisation\Http\Controllers;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
+use Modules\Administration\Models\Notification;
+use Modules\Association\Models\AuditLog;
+use Modules\Association\Models\Caution;
+use Modules\Association\Models\MoyenPaiement;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Paiements;
+use Modules\Cotisation\Models\UtilisationCaution;
+use Modules\Cycle\Models\cycle as Cycle;
+use Modules\Members\Models\members as Member;
 
 class PaiementController extends Controller
 {
+    private function canRecordManualPayment($user): bool
+    {
+        if (!$user) return false;
+        if (method_exists($user, 'isAssociationAdmin') && $user->isAssociationAdmin()) return true;
+        if (method_exists($user, 'hasPermission')) {
+            return $user->hasPermission('enregistrer_paiement_manuel') || $user->hasPermission('enregistrer_paiement');
+        }
+        return false;
+    }
+
     /**
      * Afficher le formulaire de paiement (Image 08)
      */
     public function create(Cotisation $cotisation)
     {
         $user = Auth::user();
-        if ($user && method_exists($user, 'hasPermission')) {
-            if (!$user->hasPermission('enregistrer_paiement')) {
-                abort(403, "Action non autorisée : permission 'enregistrer_paiement' requise.");
-            }
+        if (!$this->canRecordManualPayment($user)) {
+            abort(403, "Action non autorisée : permission 'enregistrer_paiement_manuel' requise.");
         }
 
         $cotisation->load(['membre', 'tour.cycle', 'paiements']);
+        $assocId = $user?->association_id ?? $cotisation->tour?->cycle?->association_id;
+        $moyensPaiement = MoyenPaiement::actifsPourAssociation($assocId, 'manuel');
 
         return Inertia::render('Paiements/Create', [
             'cotisation' => [
                 'id'              => $cotisation->id,
                 'montant_attendu' => $cotisation->montant_attendu,
                 'montant_paye'    => $cotisation->montant_paye,
-                'reste_du'        => $cotisation->montant_attendu - $cotisation->montant_paye,
+                'reste_du'        => max(0, $cotisation->montant_attendu - $cotisation->montant_paye),
                 'membre'          => $cotisation->membre ? $cotisation->membre->prenom . ' ' . $cotisation->membre->nom : '',
                 'tour_numero'     => $cotisation->tour ? $cotisation->tour->numero : null,
                 'date_echeance'   => $cotisation->tour ? $cotisation->tour->date_prevue : null,
                 'paiements'       => $cotisation->paiements,
             ],
+            'moyensPaiement' => $moyensPaiement,
         ]);
     }
 
@@ -44,46 +63,74 @@ class PaiementController extends Controller
      */
     public function store(Request $request)
     {
-        // Vérification de la permission enregistrer_paiement
         $user = Auth::user();
-        if ($user && method_exists($user, 'hasPermission')) {
-            if (!$user->hasPermission('enregistrer_paiement')) {
-                if ($request->wantsJson()) {
-                    return response()->json(['error' => "Action non autorisée : permission 'enregistrer_paiement' requise."], 403);
-                }
-                abort(403, "Action non autorisée : permission 'enregistrer_paiement' requise.");
+        if (!$this->canRecordManualPayment($user)) {
+            if ($request->wantsJson()) {
+                return response()->json(['error' => "Action non autorisée : permission 'enregistrer_paiement_manuel' requise."], 403);
             }
+            abort(403, "Action non autorisée : permission 'enregistrer_paiement_manuel' requise.");
         }
 
         $data = $request->validate([
-            'cotisation_id' => 'required',
-            'montant'       => 'required|numeric|min:1',
-            'mode'          => 'nullable|string',
-            'date_paiement' => 'nullable|date',
-            'reference'     => 'nullable|string',
+            'cotisation_id'     => 'required|exists:cotisations,id',
+            'montant'           => 'required|numeric|min:1',
+            'mode'              => 'nullable|string',
+            'moyen_paiement_id' => 'nullable|exists:moyens_paiement,id',
+            'date_paiement'     => 'nullable|date',
+            'date'              => 'nullable|date',
+            'reference'         => 'nullable|string',
+            'commentaire'       => 'nullable|string',
         ]);
 
-        $cotisation = Cotisation::findOrFail($data['cotisation_id']);
+        $cotisation = Cotisation::with(['tour.cycle', 'membre'])->findOrFail($data['cotisation_id']);
+        $resteDu = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
 
-        Paiements::create([
-            'cotisation_id'  => $data['cotisation_id'],
-            'montant'        => $data['montant'],
-            'date_paiement'  => $data['date_paiement'] ?? now()->toDateString(),
-            'mode'           => $data['mode'] ?? 'especes',
-            'reference'      => $data['reference'] ?? null,
-            'annule'         => false,
-            'enregistre_par' => Auth::id() ?? 1,
+        if ($data['montant'] > $resteDu) {
+            return back()->withErrors(['montant' => "Le montant saisi dépasse le reste dû (" . number_format($resteDu, 0, ',', ' ') . " FCFA)."]);
+        }
+
+        $moyen = !empty($data['moyen_paiement_id']) ? MoyenPaiement::find($data['moyen_paiement_id']) : null;
+        $modeLabel = $moyen ? $moyen->nom_paiement : ($data['mode'] ?? 'Espèces');
+        $assocId = $user?->association_id ?? $cotisation->tour?->cycle?->association_id;
+
+        $paiement = Paiements::create([
+            'association_id'    => $assocId,
+            'type_paiement'     => 'normal',
+            'cotisation_id'     => $data['cotisation_id'],
+            'montant'           => $data['montant'],
+            'date_paiement'     => $data['date_paiement'] ?? $data['date'] ?? now()->toDateString(),
+            'mode'              => $modeLabel,
+            'moyen_paiement_id' => $moyen?->id,
+            'reference'         => $data['reference'] ?? null,
+            'commentaire'       => $data['commentaire'] ?? null,
+            'annule'            => false,
+            'enregistre_par'    => Auth::id(),
         ]);
 
         $cotisation->montant_paye += $data['montant'];
-
-        if ($cotisation->montant_paye >= $cotisation->montant_attendu) {
-            $cotisation->statut = 'payee';
-        } else {
-            $cotisation->statut = 'partielle';
-        }
-
+        $cotisation->statut = $cotisation->montant_paye >= $cotisation->montant_attendu ? 'payee' : 'partielle';
         $cotisation->save();
+
+        Notification::create([
+            'association_id' => $assocId,
+            'member_id'      => $cotisation->membre_id,
+            'type'           => 'paiement_manuel',
+            'titre'          => 'Paiement enregistré',
+            'message'        => "Un paiement de " . number_format($data['montant'], 0, ',', ' ') . " FCFA ({$modeLabel}) a été enregistré pour le tour " . ($cotisation->tour?->numero ?? '-') . ".",
+            'cycle_id'       => $cotisation->tour?->cycle_id,
+            'tour_id'        => $cotisation->tour_id,
+            'lue'            => false,
+        ]);
+
+        AuditLog::create([
+            'association_id'    => $assocId,
+            'user_id'           => Auth::id(),
+            'action'            => 'paiement_manuel',
+            'model_type'        => 'Paiements',
+            'model_id'          => $paiement->id,
+            'nouvelles_valeurs' => $paiement->toArray(),
+            'ip_address'        => $request->ip(),
+        ]);
 
         if ($request->wantsJson()) {
             return response()->json(['message' => 'Paiement enregistré']);
@@ -154,15 +201,280 @@ class PaiementController extends Controller
     }
 
     /**
+     * Formulaire dédié aux paiements manuels multi-tours (membre, cycle, tour(s), montant, date, moyen, commentaire)
+     */
+    public function manuelForm(Request $request)
+    {
+        $user = Auth::user();
+        if (!$this->canRecordManualPayment($user)) {
+            abort(403, "Action non autorisée : permission 'enregistrer_paiement_manuel' requise.");
+        }
+
+        $assocId = $user?->association_id;
+
+        $cycles = Cycle::where('statut', 'actif')
+            ->with(['membres' => fn ($q) => $q->orderBy('cycle_member.rang'), 'tours' => fn ($q) => $q->orderBy('numero'), 'tours.cotisations'])
+            ->get()
+            ->map(function ($c) {
+                return [
+                    'id'                 => $c->id,
+                    'libelle'            => $c->libelle,
+                    'montant_cotisation' => (float) $c->montant_cotisation,
+                    'membres'            => $c->membres->map(fn ($m) => [
+                        'id'  => $m->id,
+                        'nom' => $m->prenom . ' ' . $m->nom,
+                    ]),
+                    'tours' => $c->tours->map(fn ($t) => [
+                        'id'          => $t->id,
+                        'numero'      => $t->numero,
+                        'date_prevue' => $t->date_prevue,
+                        'statut'      => $t->statut,
+                        'cotisations' => $t->cotisations->map(fn ($cot) => [
+                            'id'              => $cot->id,
+                            'membre_id'       => $cot->membre_id,
+                            'montant_attendu' => (float) $cot->montant_attendu,
+                            'montant_paye'    => (float) $cot->montant_paye,
+                            'reste_du'        => max(0, (float) $cot->montant_attendu - (float) $cot->montant_paye),
+                            'statut'          => $cot->statut,
+                        ]),
+                    ]),
+                ];
+            });
+
+        $moyensPaiement = MoyenPaiement::actifsPourAssociation($assocId, 'manuel');
+
+        return Inertia::render('Paiements/Manuel', [
+            'cycles'         => $cycles,
+            'moyensPaiement' => $moyensPaiement,
+            'preselected'    => [
+                'cycle_id'  => $request->input('cycle_id'),
+                'member_id' => $request->input('member_id'),
+            ],
+        ]);
+    }
+
+    /**
+     * Enregistrement d'un paiement manuel (1 ou plusieurs tours)
+     */
+    public function storeManuel(Request $request)
+    {
+        $user = Auth::user();
+        if (!$this->canRecordManualPayment($user)) {
+            abort(403, "Action non autorisée : permission 'enregistrer_paiement_manuel' requise.");
+        }
+
+        $validated = $request->validate([
+            'member_id'         => 'required|exists:members,id',
+            'cycle_id'          => 'required|exists:cycles,id',
+            'tour_ids'          => 'required|array|min:1',
+            'tour_ids.*'        => 'exists:tours,id',
+            'montant'           => 'required|numeric|min:1',
+            'date_paiement'     => 'required|date',
+            'moyen_paiement_id' => 'required|exists:moyens_paiement,id',
+            'reference'         => 'nullable|string|max:120',
+            'commentaire'       => 'nullable|string|max:500',
+        ]);
+
+        $cycle = Cycle::findOrFail($validated['cycle_id']);
+        $moyen = MoyenPaiement::findOrFail($validated['moyen_paiement_id']);
+        $assocId = $user?->association_id ?? $cycle->association_id;
+
+        $cotisations = Cotisation::whereIn('tour_id', $validated['tour_ids'])
+            ->where('membre_id', $validated['member_id'])
+            ->whereNotIn('statut', ['payee', 'paye', 'couverte_par_caution'])
+            ->orderBy('tour_id', 'asc')
+            ->get();
+
+        $totalReste = $cotisations->sum(fn ($c) => max(0, (float) $c->montant_attendu - (float) $c->montant_paye));
+
+        if ($cotisations->isEmpty() || $totalReste <= 0) {
+            return back()->withErrors(['tour_ids' => 'Toutes les cotisations sélectionnées sont déjà réglées.']);
+        }
+
+        if ((float) $validated['montant'] > $totalReste) {
+            return back()->withErrors(['montant' => "Le montant dépasse le reste dû total (" . number_format($totalReste, 0, ',', ' ') . " FCFA)."]);
+        }
+
+        DB::beginTransaction();
+        try {
+            $montantRestantADistribuer = (float) $validated['montant'];
+            $typePaiement = $cotisations->count() > 1 ? 'anticipe_partiel' : 'normal';
+
+            foreach ($cotisations as $cotisation) {
+                if ($montantRestantADistribuer <= 0) break;
+
+                $resteCot = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
+                if ($resteCot <= 0) continue;
+
+                $aPayer = min($resteCot, $montantRestantADistribuer);
+
+                $paiement = Paiements::create([
+                    'association_id'    => $assocId,
+                    'type_paiement'     => $typePaiement,
+                    'cotisation_id'     => $cotisation->id,
+                    'montant'           => $aPayer,
+                    'date_paiement'     => $validated['date_paiement'],
+                    'mode'              => $moyen->nom_paiement,
+                    'moyen_paiement_id' => $moyen->id,
+                    'reference'         => $validated['reference'] ?? null,
+                    'commentaire'       => $validated['commentaire'] ?? null,
+                    'annule'            => false,
+                    'enregistre_par'    => Auth::id(),
+                ]);
+
+                $cotisation->montant_paye += $aPayer;
+                $cotisation->statut = $cotisation->montant_paye >= $cotisation->montant_attendu ? 'payee' : 'partielle';
+                $cotisation->save();
+
+                $montantRestantADistribuer -= $aPayer;
+
+                AuditLog::create([
+                    'association_id'    => $assocId,
+                    'user_id'           => Auth::id(),
+                    'action'            => 'paiement_manuel',
+                    'model_type'        => 'Paiements',
+                    'model_id'          => $paiement->id,
+                    'nouvelles_valeurs' => [
+                        'member_id'   => $validated['member_id'],
+                        'cycle_id'    => $cycle->id,
+                        'tour_id'     => $cotisation->tour_id,
+                        'montant'     => $aPayer,
+                        'moyen'       => $moyen->nom_paiement,
+                        'commentaire' => $validated['commentaire'] ?? null,
+                    ],
+                    'ip_address'        => $request->ip(),
+                ]);
+            }
+
+            Notification::create([
+                'association_id' => $assocId,
+                'member_id'      => $validated['member_id'],
+                'type'           => 'paiement_manuel',
+                'titre'          => "Paiement manuel enregistré — {$cycle->libelle}",
+                'message'        => "Un paiement manuel de " . number_format($validated['montant'], 0, ',', ' ') . " FCFA via {$moyen->nom_paiement} a été validé pour le cycle {$cycle->libelle}.",
+                'cycle_id'       => $cycle->id,
+                'lue'            => false,
+            ]);
+
+            DB::commit();
+
+            return redirect()->route('cycles.show', $cycle->id)->with('success', 'Paiement manuel enregistré avec succès.');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return back()->withErrors(['error' => 'Erreur lors de l\'enregistrement : ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Utiliser la caution d'un membre pour couvrir une cotisation impayée (Permission : utiliser_caution)
+     * Ne crée PAS de ligne dans paiements : trace dans utilisations_caution.
+     */
+    public function utiliserCaution(Request $request, Cotisation $cotisation)
+    {
+        $user = Auth::user();
+        if ($user && method_exists($user, 'hasPermission') && !$user->isAssociationAdmin()) {
+            if (!$user->hasPermission('utiliser_caution')) {
+                abort(403, "Action non autorisée : permission 'utiliser_caution' requise.");
+            }
+        }
+
+        $cotisation->load(['tour.cycle', 'membre']);
+        $tour = $cotisation->tour;
+        $cycle = $tour?->cycle;
+
+        if (!$cycle || !$tour) {
+            return redirect()->back()->with('error', 'Cycle ou tour introuvable pour cette cotisation.');
+        }
+
+        $resteDu = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
+        if ($resteDu <= 0 || in_array($cotisation->statut, ['payee', 'paye', 'couverte_par_caution'])) {
+            return redirect()->back()->with('error', 'Cette cotisation est déjà soldée.');
+        }
+
+        $caution = Caution::withoutGlobalScopes()
+            ->where('cycle_id', $cycle->id)
+            ->where('member_id', $cotisation->membre_id)
+            ->where('montant_restant', '>', 0)
+            ->whereIn('statut', ['active', 'partiellement_utilisee'])
+            ->first();
+
+        if (!$caution) {
+            return redirect()->back()->with('error', 'Aucune caution disponible pour ce membre sur ce cycle.');
+        }
+
+        DB::beginTransaction();
+        try {
+            $montantUtilise = min($resteDu, (float) $caution->montant_restant);
+            $nouveauSoldeCaution = max(0, (float) $caution->montant_restant - $montantUtilise);
+
+            $utilisation = UtilisationCaution::create([
+                'association_id'   => $cycle->association_id,
+                'caution_id'       => $caution->id,
+                'cotisation_id'    => $cotisation->id,
+                'montant_utilise'  => $montantUtilise,
+                'motif'            => $request->input('motif', "Couverture d'impayé au tour {$tour->numero}"),
+                'valide_par'       => Auth::id(),
+                'date_utilisation' => now(),
+            ]);
+
+            $caution->update([
+                'montant_restant' => $nouveauSoldeCaution,
+                'statut'          => $nouveauSoldeCaution <= 0 ? 'utilisee' : 'partiellement_utilisee',
+            ]);
+
+            $cotisation->montant_paye += $montantUtilise;
+            $cotisation->statut = $cotisation->montant_paye >= $cotisation->montant_attendu
+                ? 'couverte_par_caution'
+                : 'partielle';
+            $cotisation->save();
+
+            // Notification au membre (format exact demandé)
+            $montantFmt = number_format($montantUtilise, 0, ',', ' ');
+            $soldeFmt = number_format($nouveauSoldeCaution, 0, ',', ' ');
+            Notification::create([
+                'association_id' => $cycle->association_id,
+                'member_id'      => $cotisation->membre_id,
+                'type'           => 'utilisation_caution',
+                'titre'          => "Utilisation de caution — {$cycle->libelle} (Tour {$tour->numero})",
+                'message'        => "Votre cotisation du tour {$tour->numero} du cycle {$cycle->libelle} n'ayant pas été payée dans les délais, le trésorier a validé l'utilisation d'une partie de votre caution. Montant utilisé : {$montantFmt} FCFA. Solde restant : {$soldeFmt} FCFA.",
+                'cycle_id'       => $cycle->id,
+                'tour_id'        => $tour->id,
+                'lue'            => false,
+            ]);
+
+            AuditLog::create([
+                'association_id'    => $cycle->association_id,
+                'user_id'           => Auth::id(),
+                'action'            => 'utilisation_caution',
+                'model_type'        => 'UtilisationCaution',
+                'model_id'          => $utilisation->id,
+                'nouvelles_valeurs' => [
+                    'caution_id'      => $caution->id,
+                    'cotisation_id'   => $cotisation->id,
+                    'member_id'       => $cotisation->membre_id,
+                    'montant_utilise' => $montantUtilise,
+                    'solde_restant'   => $nouveauSoldeCaution,
+                ],
+                'ip_address'        => $request->ip(),
+            ]);
+
+            DB::commit();
+
+            return redirect()->back()->with('success', "Caution utilisée avec succès ({$montantFmt} FCFA). Solde restant : {$soldeFmt} FCFA.");
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->with('error', 'Erreur lors de l\'utilisation de la caution : ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Paiement Anticipé (1 tour, plusieurs tours, ou tout le cycle)
      */
     public function payerAnticipe(Request $request)
     {
         $user = Auth::user();
-        if ($user && method_exists($user, 'hasPermission')) {
-            if (!$user->hasPermission('enregistrer_paiement')) {
-                abort(403, "Action non autorisée : permission 'enregistrer_paiement' requise.");
-            }
+        if (!$this->canRecordManualPayment($user)) {
+            abort(403, "Action non autorisée : permission 'enregistrer_paiement_manuel' requise.");
         }
 
         $validated = $request->validate([
@@ -172,12 +484,13 @@ class PaiementController extends Controller
             'tour_ids'          => 'nullable|array',
             'tour_ids.*'        => 'exists:tours,id',
             'mode'              => 'nullable|string',
+            'moyen_paiement_id' => 'nullable|exists:moyens_paiement,id',
             'reference'         => 'nullable|string',
         ]);
 
-        $query = Cotisation::where('cycle_id', $validated['cycle_id'])
-            ->where('member_id', $validated['member_id'])
-            ->where('statut', '!=', 'payee');
+        $query = Cotisation::whereHas('tour', fn ($q) => $q->where('cycle_id', $validated['cycle_id']))
+            ->where('membre_id', $validated['member_id'])
+            ->whereNotIn('statut', ['payee', 'paye', 'couverte_par_caution']);
 
         if ($validated['mode_anticipation'] === 'un_tour') {
             if (!empty($validated['tour_ids'])) {
@@ -208,22 +521,26 @@ class PaiementController extends Controller
                 default           => 'normal',
             };
 
+            $cycle = Cycle::findOrFail($validated['cycle_id']);
+            $moyen = !empty($validated['moyen_paiement_id']) ? MoyenPaiement::find($validated['moyen_paiement_id']) : null;
+            $modeLabel = $moyen ? $moyen->nom_paiement : ($validated['mode'] ?? 'Espèces');
+            $assocId = $user?->association_id ?? $cycle->association_id;
+
             foreach ($cotisationsAPayer as $cotisation) {
                 $montantDu = $cotisation->montant_attendu - $cotisation->montant_paye;
                 if ($montantDu <= 0) continue;
 
                 Paiements::create([
-                    'cotisation_id'  => $cotisation->id,
-                    'cycle_id'       => $validated['cycle_id'],
-                    'tour_id'        => $cotisation->tour_id,
-                    'member_id'      => $validated['member_id'],
-                    'montant'        => $montantDu,
-                    'date_paiement'  => now()->toDateString(),
-                    'mode'           => $validated['mode'] ?? 'especes',
-                    'reference'      => $validated['reference'] ?? null,
-                    'type_paiement'  => $typePaiement,
-                    'annule'         => false,
-                    'enregistre_par' => Auth::id() ?? 1,
+                    'association_id'    => $assocId,
+                    'cotisation_id'     => $cotisation->id,
+                    'montant'           => $montantDu,
+                    'date_paiement'     => now()->toDateString(),
+                    'mode'              => $modeLabel,
+                    'moyen_paiement_id' => $moyen?->id,
+                    'reference'         => $validated['reference'] ?? null,
+                    'type_paiement'     => $typePaiement,
+                    'annule'            => false,
+                    'enregistre_par'    => Auth::id() ?? 1,
                 ]);
 
                 $cotisation->montant_paye = $cotisation->montant_attendu;

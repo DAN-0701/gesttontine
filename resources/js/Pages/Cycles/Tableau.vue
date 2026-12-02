@@ -39,22 +39,103 @@
                         <span>Relancer ce cycle</span>
                     </button>
 
-                    <!-- Action Clôturer le tour courant -->
-                    <button
-                        v-if="canClotureTour && tourOuvert"
-                        type="button"
-                        @click="askCloturerTour"
-                        class="inline-flex items-center gap-2 px-4 py-2 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
-                    >
-                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        <span>Clôturer le tour {{ tourOuvert.numero }}</span>
-                    </button>
+                    <!-- Action Clôturer le tour courant & Démarrer -->
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button
+                            v-if="cycle?.statut === 'brouillon' && canStartCycle"
+                            type="button"
+                            @click="askDemarrerCycle"
+                            class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
+                        >
+                            <span>Démarrer le cycle</span>
+                        </button>
+                        <button
+                            v-if="canClotureTour && tourOuvert"
+                            type="button"
+                            @click="askCloturerTour"
+                            class="inline-flex items-center gap-2 px-4 py-2 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
+                        >
+                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            <span>Clôturer le tour {{ tourOuvert.numero }}</span>
+                        </button>
+                    </div>
                 </div>
                 <p class="text-sm text-gray-500 mt-1">
                     {{ membres.length }} membre(s) · {{ formatMoney(cycle?.montant_cotisation) }} FCFA par {{ cycle?.periodicite || 'mois' }}
+                    <span v-if="cycle?.montant_caution > 0" class="ml-2 text-amber-700 font-semibold">· Caution obligatoire : {{ formatMoney(cycle.montant_caution) }} FCFA</span>
                 </p>
+            </div>
+
+            <!-- Section Cautions obligatoires du cycle -->
+            <div v-if="cycle?.montant_caution > 0 || cycle?.statut === 'brouillon'" class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-sm font-bold text-gray-900">Cautions obligatoires des membres</h2>
+                        <p class="text-xs text-gray-500">
+                            Caution requise : <strong>{{ formatMoney(cycle?.montant_caution || 0) }} FCFA</strong> par membre avant le démarrage du cycle.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs">
+                        <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
+                            <tr>
+                                <th class="p-3">Rang</th>
+                                <th class="p-3">Membre</th>
+                                <th class="p-3">Caution déposée</th>
+                                <th class="p-3">Solde restant</th>
+                                <th class="p-3">Statut</th>
+                                <th class="p-3 text-right">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100">
+                            <tr v-for="m in membres" :key="'caution-' + m.id" class="hover:bg-gray-50/50">
+                                <td class="p-3 font-bold text-gray-700">#{{ m.rang }}</td>
+                                <td class="p-3 font-semibold text-gray-900">{{ m.nom }}</td>
+                                <td class="p-3 font-semibold text-gray-800">{{ formatMoney(cautions?.[m.id]?.montant_initial || 0) }} FCFA</td>
+                                <td class="p-3 font-bold text-[#1B6B4A]">{{ formatMoney(cautions?.[m.id]?.montant_restant || 0) }} FCFA</td>
+                                <td class="p-3">
+                                    <span v-if="(cautions?.[m.id]?.montant_initial || 0) >= (cycle?.montant_caution || 0) && (cycle?.montant_caution || 0) > 0" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                        Payée
+                                    </span>
+                                    <span v-else-if="(cautions?.[m.id]?.montant_initial || 0) > 0" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                        Partielle
+                                    </span>
+                                    <span v-else class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">
+                                        Non payée
+                                    </span>
+                                </td>
+                                <td class="p-3 text-right space-x-1.5 whitespace-nowrap">
+                                    <button
+                                        v-if="canRecordPayment"
+                                        type="button"
+                                        :disabled="isCautionPaid(m.id)"
+                                        @click="!isCautionPaid(m.id) && openDepositCautionModal(m)"
+                                        :class="[
+                                            'px-3 py-1 rounded-lg text-[11px] font-bold transition-colors',
+                                            isCautionPaid(m.id)
+                                                ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                                                : 'bg-[#1B6B4A] hover:bg-[#145338] text-white cursor-pointer'
+                                        ]"
+                                    >
+                                        {{ isCautionPaid(m.id) ? 'Caution payée' : 'Déposer caution' }}
+                                    </button>
+                                    <button
+                                        v-if="!isCautionPaid(m.id) && canRemoveMember"
+                                        type="button"
+                                        @click="askRetirerMembre(m)"
+                                        class="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-bold cursor-pointer"
+                                    >
+                                        Retirer du cycle
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>
 
             <!-- Grille matricielle dynamique -->
@@ -141,21 +222,42 @@
                                             {{ formatMoney(getCotisationReste(m, t)) }}
                                         </span>
 
-                                        <!-- Bouton explicite "Payer" sur chaque ligne (Demande 10) -->
+                                        <!-- Boutons Payer (bloqué si soldé) + Annuler à côté -->
+                                        <div v-if="t.statut === 'ouvert'" class="mt-1.5 flex items-center justify-center gap-1 flex-wrap">
+                                            <button
+                                                type="button"
+                                                :disabled="!canRecordPayment || getCotisationReste(m, t) <= 0"
+                                                @click="canRecordPayment && getCotisationReste(m, t) > 0 && handleCellClick(m, t)"
+                                                :title="getCotisationReste(m, t) <= 0 ? 'Cotisation déjà réglée' : (canRecordPayment ? 'Enregistrer un paiement' : 'Permission requise')"
+                                                :class="[
+                                                    'px-2 py-0.5 rounded text-[10px] font-bold transition-colors',
+                                                    canRecordPayment && getCotisationReste(m, t) > 0
+                                                        ? 'bg-[#1B6B4A] text-white hover:bg-[#155A3E] cursor-pointer'
+                                                        : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                                                ]"
+                                            >
+                                                Payer
+                                            </button>
+
+                                            <button
+                                                v-if="canCancel && getActivePayments(m, t).length > 0"
+                                                type="button"
+                                                @click="openCancelCellModal(m, t)"
+                                                title="Annuler un paiement effectué"
+                                                class="px-2 py-0.5 rounded text-[10px] font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 cursor-pointer"
+                                            >
+                                                Annuler
+                                            </button>
+                                        </div>
+
+                                        <!-- Bouton Utiliser la caution si impayé et caution disponible -->
                                         <button
-                                            v-if="t.statut === 'ouvert'"
+                                            v-if="canUseCaution && getCotisationReste(m, t) > 0 && hasAvailableCaution(m.id) && (t.is_retard_applicable || getCotisation(m, t)?.statut === 'en_retard')"
                                             type="button"
-                                            :disabled="!canRecordPayment"
-                                            @click="canRecordPayment && handleCellClick(m, t)"
-                                            :title="canRecordPayment ? 'Enregistrer un paiement' : 'Permission requise (Trésorier/Administrateur)'"
-                                            :class="[
-                                                'mt-1.5 px-2 py-0.5 rounded text-[10px] font-bold transition-colors',
-                                                canRecordPayment
-                                                    ? 'bg-[#1B6B4A] text-white hover:bg-[#155A3E] cursor-pointer'
-                                                    : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                                            ]"
+                                            @click="askUtiliserCaution(m, t)"
+                                            class="mt-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500 hover:bg-amber-600 text-white cursor-pointer"
                                         >
-                                            Payer
+                                            Utiliser caution
                                         </button>
                                     </div>
                                 </td>
@@ -231,50 +333,83 @@
                         </div>
                     </div>
 
-                    <!-- Formulaire d'enregistrement d'un paiement -->
+                    <!-- Formulaire d'enregistrement d'un paiement (Ordre : 1. Moyen de paiement -> 2. Tours à payer -> 3. Montant) -->
                     <form v-if="canRecordPayment" @submit.prevent="submitPayment" class="space-y-4">
-                        <div class="grid grid-cols-2 gap-3">
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-900 mb-1">Montant à régler (FCFA)</label>
-                                <input
-                                    v-model.number="paymentForm.montant"
-                                    type="number"
-                                    required
-                                    min="1"
-                                    :max="activeCotisation?.reste_du || cycle?.montant_cotisation"
-                                    :disabled="activeCotisation?.reste_du <= 0"
-                                    class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs font-medium focus:ring-2 focus:ring-[#1B6B4A] disabled:bg-gray-100 disabled:text-gray-400"
-                                />
-                                <p v-if="activeCotisation?.reste_du <= 0" class="text-[10px] text-emerald-600 font-semibold mt-0.5">
-                                    ✓ Montant intégralement versé pour ce tour.
-                                </p>
+                        <!-- 1. Moyen de paiement -->
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-900 mb-1">1. Moyen de paiement *</label>
+                            <select
+                                v-model="paymentForm.moyen_paiement_id"
+                                class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold focus:ring-2 focus:ring-[#1B6B4A]"
+                            >
+                                <option v-for="mp in moyensManuelList" :key="mp.id" :value="mp.id">
+                                    {{ mp.nom_paiement }} ({{ mp.type_paiement === 'en_ligne' ? 'En ligne / Mobile' : 'Manuel' }})
+                                </option>
+                            </select>
+                        </div>
+
+                        <!-- 2. Tours à payer -->
+                        <div class="space-y-1.5">
+                            <label class="block text-xs font-semibold text-gray-900">2. Tours à payer *</label>
+                            <div class="grid grid-cols-1 gap-1.5 text-xs">
+                                <label class="flex items-center gap-2 p-2 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-50">
+                                    <input type="radio" v-model="paymentForm.mode_anticipation" value="un_tour" class="text-[#1B6B4A] focus:ring-[#1B6B4A]" />
+                                    <span class="font-semibold text-gray-800">Un tour après l'autre (Tour {{ activeModalTour?.numero }})</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-50">
+                                    <input type="radio" v-model="paymentForm.mode_anticipation" value="plusieurs_tours" class="text-[#1B6B4A] focus:ring-[#1B6B4A]" />
+                                    <span class="font-semibold text-gray-800">Sélectionner un nombre de tours à payer (Anticipé)</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-50">
+                                    <input type="radio" v-model="paymentForm.mode_anticipation" value="tout_cycle" class="text-[#1B6B4A] focus:ring-[#1B6B4A]" />
+                                    <span class="font-semibold text-gray-800">Payer tous les tours du cycle en une fois ({{ memberUnpaidTours.length }} tour(s))</span>
+                                </label>
                             </div>
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-900 mb-1">Mode de règlement</label>
-                                <select
-                                    v-model="paymentForm.mode"
-                                    class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs font-medium focus:ring-2 focus:ring-[#1B6B4A]"
-                                >
-                                    <option value="especes">Espèces</option>
-                                    <option value="mobile_money">Mobile Money</option>
-                                    <option value="virement">Virement</option>
-                                </select>
+                        </div>
+
+                        <!-- Liste de sélection si plusieurs tours -->
+                        <div v-if="paymentForm.mode_anticipation === 'plusieurs_tours'" class="p-3 bg-gray-50 rounded-xl border border-gray-200 space-y-1.5 max-h-36 overflow-y-auto">
+                            <p class="text-[11px] font-bold text-gray-700">Cochez les tours à régler :</p>
+                            <label v-for="ut in memberUnpaidTours" :key="ut.tour_id" class="flex items-center justify-between text-xs p-1.5 bg-white rounded border border-gray-100 cursor-pointer">
+                                <div class="flex items-center gap-2">
+                                    <input type="checkbox" :value="ut.tour_id" v-model="paymentForm.tour_ids" class="rounded text-[#1B6B4A]" />
+                                    <span class="font-semibold">Tour {{ ut.numero }}</span>
+                                </div>
+                                <span class="text-gray-600 font-medium">{{ formatMoney(ut.reste_du) }} FCFA</span>
+                            </label>
+                        </div>
+
+                        <!-- 3. Montant -->
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-900 mb-1">3. Montant à régler (FCFA) *</label>
+                            <input
+                                v-if="paymentForm.mode_anticipation === 'un_tour'"
+                                v-model.number="paymentForm.montant"
+                                type="number"
+                                required
+                                min="1"
+                                :max="activeCotisation?.reste_du || cycle?.montant_cotisation"
+                                :disabled="activeCotisation?.reste_du <= 0"
+                                class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold focus:ring-2 focus:ring-[#1B6B4A] disabled:bg-gray-100 disabled:text-gray-400"
+                            />
+                            <div v-else class="px-3 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-sm font-black text-emerald-800">
+                                {{ formatMoney(computedAnticipatedTotal) }} FCFA
                             </div>
                         </div>
 
                         <div class="flex items-center gap-3 pt-2">
                             <button
                                 type="submit"
-                                :disabled="paymentLoading || (activeCotisation?.reste_du <= 0)"
+                                :disabled="paymentLoading || (paymentForm.mode_anticipation === 'un_tour' ? activeCotisation?.reste_du <= 0 : computedAnticipatedTotal <= 0)"
                                 :class="[
                                     'flex-1 inline-flex items-center justify-center gap-2 py-2.5 text-white text-xs font-semibold rounded-lg transition-colors',
-                                    activeCotisation?.reste_du <= 0 ? 'bg-gray-400 cursor-not-allowed' : 'bg-[#1B6B4A] hover:bg-[#155A3E] cursor-pointer'
+                                    (paymentForm.mode_anticipation === 'un_tour' ? activeCotisation?.reste_du <= 0 : computedAnticipatedTotal <= 0) ? 'bg-gray-400 cursor-not-allowed' : 'bg-[#1B6B4A] hover:bg-[#155A3E] cursor-pointer'
                                 ]"
                             >
                                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
                                 </svg>
-                                <span>{{ activeCotisation?.reste_du <= 0 ? 'Cotisation réglée en totalité' : (paymentLoading ? 'Enregistrement...' : 'Enregistrer le paiement') }}</span>
+                                <span>{{ paymentLoading ? 'Enregistrement...' : 'Valider le paiement' }}</span>
                             </button>
                             <button
                                 type="button"
@@ -296,53 +431,6 @@
                         </button>
                     </div>
 
-                    <!-- Historique des paiements avec possibilité d'annuler (Demande 7) -->
-                    <div v-if="activeCotisation?.paiements && activeCotisation.paiements.length > 0" class="pt-3 border-t border-gray-100 space-y-2">
-                        <p class="text-xs font-bold text-gray-800">Historique des versements</p>
-                        <div class="space-y-1.5 max-h-36 overflow-y-auto">
-                            <div
-                                v-for="p in activeCotisation.paiements"
-                                :key="p.id"
-                                class="flex items-center justify-between p-2.5 rounded-lg border border-gray-100 text-xs bg-gray-50"
-                            >
-                                <div>
-                                    <p class="font-bold text-gray-900">{{ formatMoney(p.montant) }} FCFA · <span class="capitalize text-gray-600">{{ p.mode }}</span></p>
-                                    <p class="text-[10px] text-gray-400">{{ formatDate(p.date_paiement) }}</p>
-                                    <p v-if="p.annule" class="text-[10px] text-red-600 font-semibold mt-0.5">
-                                        Annulé : {{ p.motif_annulation }}
-                                    </p>
-                                </div>
-                                <button
-                                    v-if="canCancel && !p.annule"
-                                    type="button"
-                                    @click="openCancelPaymentModal(p)"
-                                    class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 font-semibold rounded text-[11px] cursor-pointer"
-                                >
-                                    Annuler ce paiement
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Bloc Pénalité (Demande 7: annuler pénalité avec motif) -->
-                    <div v-if="activeCotisation?.penalite" class="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs space-y-2">
-                        <div class="flex items-center justify-between">
-                            <span class="font-bold text-amber-900">
-                                Pénalité : {{ formatMoney(activeCotisation.penalite.montant) }} FCFA ({{ activeCotisation.penalite.statut }})
-                            </span>
-                            <button
-                                v-if="canCancel && activeCotisation.penalite.statut !== 'annulee'"
-                                type="button"
-                                @click="openCancelPenaliteModal(activeCotisation.penalite)"
-                                class="px-2 py-1 bg-white hover:bg-amber-100 text-amber-800 border border-amber-300 font-semibold rounded text-[11px] cursor-pointer"
-                            >
-                                Annuler la pénalité
-                            </button>
-                        </div>
-                        <p v-if="activeCotisation.penalite.motif_annulation" class="text-[11px] text-amber-800">
-                            Motif d'annulation : {{ activeCotisation.penalite.motif_annulation }}
-                        </p>
-                    </div>
                 </div>
             </div>
 
@@ -361,6 +449,27 @@
                     </p>
 
                     <form @submit.prevent="submitCancelWithReason" class="space-y-4">
+                        <!-- Sélection du paiement précis à annuler si plusieurs -->
+                        <div v-if="cancelTargetType === 'paiement' && cancelablePaymentsList.length > 0" class="space-y-1.5">
+                            <label class="block text-xs font-semibold text-gray-800">Sélectionnez le paiement à annuler *</label>
+                            <div class="space-y-1.5 max-h-40 overflow-y-auto">
+                                <label
+                                    v-for="p in cancelablePaymentsList"
+                                    :key="p.id"
+                                    class="flex items-center justify-between p-2.5 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-50 text-xs"
+                                >
+                                    <div class="flex items-center gap-2">
+                                        <input type="radio" :value="p" v-model="cancelTargetItem" class="text-red-600 focus:ring-red-500" />
+                                        <div>
+                                            <span class="font-bold text-gray-900">{{ formatMoney(p.montant) }} FCFA</span>
+                                            <span class="text-gray-500 ml-1">· {{ p.mode }}</span>
+                                        </div>
+                                    </div>
+                                    <span class="text-[11px] text-gray-400">{{ formatDate(p.date_paiement) }}</span>
+                                </label>
+                            </div>
+                        </div>
+
                         <div>
                             <label class="block text-xs font-semibold text-gray-800 mb-1">Motif d'annulation *</label>
                             <textarea
@@ -457,6 +566,69 @@
                     </form>
                 </div>
             </div>
+
+            <!-- Modal Dépôt de Caution -->
+            <div v-if="showCautionDepositModal" class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" @click.self="showCautionDepositModal = false">
+                <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+                    <h3 class="text-base font-bold text-gray-900">Déposer une caution · {{ cautionDepositMember?.nom }}</h3>
+                    <form @submit.prevent="submitDepositCaution" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-800 mb-1">Montant de la caution (FCFA) *</label>
+                            <input
+                                v-model.number="cautionDepositMontant"
+                                type="number"
+                                min="1"
+                                required
+                                class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            />
+                        </div>
+                        <div class="flex justify-end gap-2 pt-2">
+                            <button type="button" @click="showCautionDepositModal = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold">Annuler</button>
+                            <button type="submit" :disabled="cautionDepositLoading" class="px-4 py-2 bg-[#1B6B4A] text-white rounded-lg text-xs font-bold cursor-pointer">
+                                {{ cautionDepositLoading ? 'Enregistrement...' : 'Enregistrer la caution' }}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Modal Vérification Cautions avant démarrage -->
+            <div v-if="cautionStartModal.show" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" @click.self="cautionStartModal.show = false">
+                <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4">
+                    <div class="flex items-start gap-3">
+                        <div class="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 font-bold text-lg">!</div>
+                        <div>
+                            <h3 class="text-base font-bold text-gray-900">Vérification des cautions obligatoires</h3>
+                            <p class="text-xs text-gray-600 mt-1">{{ cautionStartModal.message }}</p>
+                        </div>
+                    </div>
+
+                    <div class="bg-gray-50 rounded-xl border border-gray-200 max-h-52 overflow-y-auto divide-y divide-gray-200">
+                        <div v-for="um in cautionStartModal.unpaidMembers" :key="um.member_id" class="p-3 flex items-center justify-between text-xs">
+                            <div>
+                                <p class="font-bold text-gray-900">{{ um.nom }}</p>
+                                <p class="text-[11px] text-gray-500">{{ um.telephone }}</p>
+                            </div>
+                            <div class="text-right">
+                                <p class="font-bold text-red-600">Manquant : {{ formatMoney(um.montant_manquant) }} FCFA</p>
+                                <p class="text-[10px] text-gray-400">Payé : {{ formatMoney(um.montant_paye) }} / {{ formatMoney(um.montant_caution) }} FCFA</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-gray-100">
+                        <button type="button" @click="cautionStartModal.show = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer">
+                            Annuler
+                        </button>
+                        <button type="button" @click="confirmDemarrerAvecOption('demarrer_sans_retrait')" class="px-4 py-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg text-xs font-bold text-amber-900 cursor-pointer">
+                            NON (Démarrer sans retrait)
+                        </button>
+                        <button type="button" @click="confirmDemarrerAvecOption('retirer_non_payes')" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold cursor-pointer">
+                            OUI (Retirer et démarrer)
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
     </AppLayout>
 </template>
@@ -477,10 +649,55 @@ const props = defineProps({
         type: Array,
         default: () => []
     },
+    cautions: {
+        type: Object,
+        default: () => ({})
+    },
+    moyensPaiementManuel: {
+        type: Array,
+        default: () => []
+    },
     tourOuvert: Object
 })
 
 const page = usePage()
+
+const moyensManuelList = computed(() => {
+    if (props.moyensPaiementManuel && props.moyensPaiementManuel.length > 0) {
+        return props.moyensPaiementManuel
+    }
+    return [{ id: null, nom_paiement: 'Espèces' }]
+})
+
+const canUseCaution = computed(() => {
+    if (page.props.auth?.user?.is_association_admin || page.props.auth?.user?.role === 'administrateur') return true
+    if (page.props.auth?.user?.permissions) {
+        return !!page.props.auth.user.permissions.utiliser_caution
+    }
+    return page.props.auth?.user?.role === 'tresorier'
+})
+
+function hasAvailableCaution(memberId) {
+    const c = props.cautions?.[memberId]
+    return c && Number(c.montant_restant) > 0 && ['active', 'partiellement_utilisee'].includes(c.statut)
+}
+
+function askUtiliserCaution(membre, tour) {
+    const c = getCotisation(membre, tour)
+    const caution = props.cautions?.[membre.id]
+    if (!c || !caution) return
+
+    confirmData.value = {
+        show: true,
+        title: 'Utiliser la caution du membre',
+        message: `Le membre ${membre.nom} n'a pas payé sa cotisation (${formatMoney(c.reste_du)} FCFA). Une caution de ${formatMoney(caution.montant_restant)} FCFA est disponible. Souhaitez-vous utiliser cette caution ?`,
+        confirmText: 'Utiliser la caution',
+        isDanger: false,
+        action: () => {
+            router.post(`/cotisations/${c.id}/utiliser-caution`, {}, { preserveScroll: true })
+        }
+    }
+}
 
 const canClotureTour = computed(() => {
     if (page.props.auth?.user?.permissions) {
@@ -489,6 +706,84 @@ const canClotureTour = computed(() => {
     const role = page.props.auth?.user?.role
     return role === 'administrateur' || role === 'gestionnaire'
 })
+
+const canStartCycle = computed(() => {
+    if (page.props.auth?.user?.is_association_admin || page.props.auth?.user?.role === 'administrateur') return true
+    if (page.props.auth?.user?.permissions) {
+        return !!page.props.auth.user.permissions.demarrer_cycle
+    }
+    return page.props.auth?.user?.role === 'gestionnaire'
+})
+
+// Dépôt de caution par l'admin/trésorier
+const showCautionDepositModal = ref(false)
+const cautionDepositMember = ref(null)
+const cautionDepositMontant = ref(0)
+const cautionDepositLoading = ref(false)
+
+function openDepositCautionModal(membre) {
+    cautionDepositMember.value = membre
+    const deja = Number(props.cautions?.[membre.id]?.montant_initial || 0)
+    const req = Number(props.cycle?.montant_caution || 0)
+    cautionDepositMontant.value = Math.max(0, req - deja) || req
+    showCautionDepositModal.value = true
+}
+
+function submitDepositCaution() {
+    if (!cautionDepositMember.value || cautionDepositMontant.value <= 0) return
+    cautionDepositLoading.value = true
+    router.post(`/cycles/${props.cycle.id}/caution`, {
+        member_id: cautionDepositMember.value.id,
+        montant: cautionDepositMontant.value,
+    }, {
+        preserveScroll: true,
+        onSuccess: () => { showCautionDepositModal.value = false },
+        onFinish: () => { cautionDepositLoading.value = false },
+    })
+}
+
+// Démarrage cycle avec vérification cautions depuis Tableau.vue
+const cautionStartModal = ref({
+    show: false,
+    message: '',
+    unpaidMembers: [],
+})
+
+async function askDemarrerCycle() {
+    try {
+        const res = await fetch(`/cycles/${props.cycle.id}/demarrer`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
+            },
+            body: JSON.stringify({}),
+        })
+        const data = await res.json()
+        if (data.requires_caution_confirmation) {
+            cautionStartModal.value = {
+                show: true,
+                message: data.message,
+                unpaidMembers: data.unpaid_members || [],
+            }
+        } else if (data.redirect) {
+            router.visit(data.redirect)
+        } else {
+            router.reload()
+        }
+    } catch (e) {
+        router.post(`/cycles/${props.cycle.id}/demarrer`)
+    }
+}
+
+function confirmDemarrerAvecOption(actionCaution) {
+    cautionStartModal.value.show = false
+    router.post(`/cycles/${props.cycle.id}/demarrer`, {
+        action_caution: actionCaution,
+    })
+}
 
 const canCancel = computed(() => {
     if (page.props.auth?.user?.permissions) {
@@ -499,8 +794,9 @@ const canCancel = computed(() => {
 })
 
 const canRecordPayment = computed(() => {
+    if (page.props.auth?.user?.is_association_admin || page.props.auth?.user?.role === 'administrateur') return true
     if (page.props.auth?.user?.permissions) {
-        return !!page.props.auth.user.permissions.enregistrer_paiement
+        return !!page.props.auth.user.permissions.enregistrer_paiement_manuel || !!page.props.auth.user.permissions.enregistrer_paiement
     }
     const role = page.props.auth?.user?.role
     return role === 'administrateur' || role === 'tresorier'
@@ -514,6 +810,52 @@ const canChangeBeneficiary = computed(() => {
     return role === 'administrateur' || role === 'gestionnaire'
 })
 
+const canRemoveMember = computed(() => {
+    if (page.props.auth?.user?.is_association_admin || page.props.auth?.user?.role === 'administrateur') return true
+    if (page.props.auth?.user?.permissions) {
+        return !!page.props.auth.user.permissions.modifier_membre
+    }
+    return page.props.auth?.user?.role === 'gestionnaire'
+})
+
+function isCautionPaid(memberId) {
+    const req = Number(props.cycle?.montant_caution || 0)
+    if (req <= 0) return true
+    const paye = Number(props.cautions?.[memberId]?.montant_initial || 0)
+    return paye >= req
+}
+
+function askRetirerMembre(membre) {
+    confirmData.value = {
+        show: true,
+        title: 'Retirer le membre du cycle',
+        message: `Le membre ${membre.nom} n'a pas réglé sa caution obligatoire. Souhaitez-vous le retirer de ce cycle ?`,
+        confirmText: 'Retirer du cycle',
+        isDanger: true,
+        action: () => {
+            router.post(`/cycles/${props.cycle.id}/membres/${membre.id}/retirer`, {}, { preserveScroll: true })
+        }
+    }
+}
+
+function getActivePayments(membre, tour) {
+    const c = getCotisation(membre, tour)
+    if (!c || !c.paiements || c.paiements.length === 0) return []
+    return c.paiements.filter(p => !p.annule)
+}
+
+const cancelablePaymentsList = ref([])
+
+function openCancelCellModal(membre, tour) {
+    const list = getActivePayments(membre, tour)
+    if (list.length === 0) return
+    cancelTargetType.value = 'paiement'
+    cancelablePaymentsList.value = list
+    cancelTargetItem.value = list[list.length - 1]
+    cancelReason.value = ''
+    showCancelReasonModal.value = true
+}
+
 function getCotisation(membre, tour) {
     if (!tour.cotisations) return null
     return tour.cotisations.find(c => c.membre_id === membre.id)
@@ -524,6 +866,7 @@ function getCotisationStatusText(membre, tour) {
     if (!c) {
         return (tour.is_retard_applicable && tour.statut === 'ouvert') ? 'En retard' : 'En attente'
     }
+    if (c.statut === 'couverte_par_caution') return 'Couvert (Caution)'
     if (c.statut === 'paye' || c.statut === 'payee') return 'Payé'
     if (c.statut === 'partielle' || c.statut === 'partiel') return 'Partiel'
     if (c.reste_du > 0 && tour.statut === 'ouvert' && tour.is_retard_applicable) return 'En retard'
@@ -537,6 +880,9 @@ function getCotisationReste(membre, tour) {
 
 function getCotisationClass(membre, tour) {
     const c = getCotisation(membre, tour)
+    if (c && c.statut === 'couverte_par_caution') {
+        return 'bg-purple-50 text-purple-800 border border-purple-200'
+    }
     if (c && (c.statut === 'paye' || c.statut === 'payee')) {
         return 'bg-[#E2F2E9] text-[#1B6B4A]'
     }
@@ -560,8 +906,40 @@ const activeCotisation = ref(null)
 const paymentLoading = ref(false)
 
 const paymentForm = ref({
+    mode_anticipation: 'un_tour',
+    tour_ids: [],
     montant: null,
-    mode: 'especes',
+    moyen_paiement_id: props.moyensPaiementManuel?.[0]?.id || null,
+    mode: props.moyensPaiementManuel?.[0]?.nom_paiement || 'Espèces',
+})
+
+const memberUnpaidTours = computed(() => {
+    if (!activeModalMember.value) return []
+    const list = []
+    for (const tour of props.tours || []) {
+        const c = getCotisation(activeModalMember.value, tour)
+        const reste = c ? (c.reste_du ?? (c.montant_attendu - c.montant_paye)) : (props.cycle?.montant_cotisation || 0)
+        if (reste > 0 && (!c || !['payee', 'paye', 'couverte_par_caution'].includes(c.statut))) {
+            list.push({
+                tour_id: tour.id,
+                numero: tour.numero,
+                reste_du: Number(reste),
+            })
+        }
+    }
+    return list
+})
+
+const computedAnticipatedTotal = computed(() => {
+    if (paymentForm.value.mode_anticipation === 'tout_cycle') {
+        return memberUnpaidTours.value.reduce((acc, item) => acc + item.reste_du, 0)
+    }
+    if (paymentForm.value.mode_anticipation === 'plusieurs_tours') {
+        return memberUnpaidTours.value
+            .filter(item => paymentForm.value.tour_ids.includes(item.tour_id))
+            .reduce((acc, item) => acc + item.reste_du, 0)
+    }
+    return Number(paymentForm.value.montant || 0)
 })
 
 function handleCellClick(membre, tour) {
@@ -569,20 +947,45 @@ function handleCellClick(membre, tour) {
     activeModalMember.value = membre
     activeModalTour.value = tour
     activeCotisation.value = c
+    paymentForm.value.mode_anticipation = 'un_tour'
+    paymentForm.value.tour_ids = [tour.id]
     paymentForm.value.montant = c ? c.reste_du : props.cycle?.montant_cotisation
+    paymentForm.value.moyen_paiement_id = moyensManuelList.value[0]?.id || null
     showPaymentModal.value = true
 }
 
 function submitPayment() {
-    if (!activeCotisation.value?.id) {
-        alert("Cotisation introuvable pour ce membre sur ce tour.")
+    if (paymentForm.value.mode_anticipation === 'un_tour') {
+        if (!activeCotisation.value?.id) {
+            alert("Cotisation introuvable pour ce membre sur ce tour.")
+            return
+        }
+
+        paymentLoading.value = true
+        router.post('/paiements', {
+            cotisation_id: activeCotisation.value.id,
+            montant: paymentForm.value.montant,
+            moyen_paiement_id: paymentForm.value.moyen_paiement_id,
+            mode: paymentForm.value.mode,
+        }, {
+            onSuccess: () => {
+                showPaymentModal.value = false
+            },
+            onFinish: () => {
+                paymentLoading.value = false
+            }
+        })
         return
     }
 
+    // Paiement anticipé : plusieurs_tours ou tout_cycle
     paymentLoading.value = true
-    router.post('/paiements', {
-        cotisation_id: activeCotisation.value.id,
-        montant: paymentForm.value.montant,
+    router.post('/paiements/anticipe', {
+        member_id: activeModalMember.value.id,
+        cycle_id: props.cycle.id,
+        mode_anticipation: paymentForm.value.mode_anticipation,
+        tour_ids: paymentForm.value.tour_ids,
+        moyen_paiement_id: paymentForm.value.moyen_paiement_id,
         mode: paymentForm.value.mode,
     }, {
         onSuccess: () => {

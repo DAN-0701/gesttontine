@@ -70,6 +70,7 @@
                                 <h3 class="text-lg font-bold text-gray-900">{{ c.libelle }}</h3>
                                 <p class="text-xs text-gray-500 mt-0.5">
                                     {{ c.membres_count }} membre(s) · {{ formatMoney(c.montant_cotisation) }} FCFA / {{ c.periodicite }}
+                                    <span v-if="c.montant_caution > 0" class="ml-1.5 text-amber-700 font-semibold">· Caution : {{ formatMoney(c.montant_caution) }} FCFA</span>
                                 </p>
                             </div>
                             <span
@@ -200,6 +201,56 @@
                 @confirm="handleConfirmAction"
                 @cancel="confirmData.show = false"
             />
+
+            <!-- Modal Vérification Cautions avant démarrage -->
+            <div v-if="cautionModal.show" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" @click.self="cautionModal.show = false">
+                <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4">
+                    <div class="flex items-start gap-3">
+                        <div class="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 font-bold text-lg">!</div>
+                        <div>
+                            <h3 class="text-base font-bold text-gray-900">Vérification des cautions obligatoires</h3>
+                            <p class="text-xs text-gray-600 mt-1">{{ cautionModal.message }}</p>
+                        </div>
+                    </div>
+
+                    <div class="bg-gray-50 rounded-xl border border-gray-200 max-h-52 overflow-y-auto divide-y divide-gray-200">
+                        <div v-for="um in cautionModal.unpaidMembers" :key="um.member_id" class="p-3 flex items-center justify-between text-xs">
+                            <div>
+                                <p class="font-bold text-gray-900">{{ um.nom }}</p>
+                                <p class="text-[11px] text-gray-500">{{ um.telephone }}</p>
+                            </div>
+                            <div class="text-right">
+                                <p class="font-bold text-red-600">Manquant : {{ formatMoney(um.montant_manquant) }} FCFA</p>
+                                <p class="text-[10px] text-gray-400">Payé : {{ formatMoney(um.montant_paye) }} / {{ formatMoney(um.montant_caution) }} FCFA</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-gray-100">
+                        <button
+                            type="button"
+                            @click="cautionModal.show = false"
+                            class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                        >
+                            Annuler
+                        </button>
+                        <button
+                            type="button"
+                            @click="confirmDemarrerAvecOption('demarrer_sans_retrait')"
+                            class="px-4 py-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg text-xs font-bold text-amber-900 cursor-pointer"
+                        >
+                            NON (Démarrer sans retrait)
+                        </button>
+                        <button
+                            type="button"
+                            @click="confirmDemarrerAvecOption('retirer_non_payes')"
+                            class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                        >
+                            OUI (Retirer et démarrer)
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
     </AppLayout>
 </template>
@@ -280,17 +331,58 @@ const confirmData = ref({
     action: null,
 })
 
-function askDemarrerCycle(cycle) {
-    confirmData.value = {
-        show: true,
-        title: 'Démarrer le cycle',
-        message: `Voulez-vous démarrer le cycle « ${cycle.libelle} » ? Les tours et les cotisations seront immédiatement générés.`,
-        confirmText: 'Démarrer le cycle',
-        isDanger: false,
-        action: () => {
-            router.post(`/cycles/${cycle.id}/demarrer`)
+const cautionModal = ref({
+    show: false,
+    cycleId: null,
+    message: '',
+    unpaidMembers: [],
+})
+
+async function askDemarrerCycle(cycle) {
+    try {
+        const res = await fetch(`/cycles/${cycle.id}/demarrer`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
+            },
+            body: JSON.stringify({}),
+        })
+        const data = await res.json()
+        if (data.requires_caution_confirmation) {
+            cautionModal.value = {
+                show: true,
+                cycleId: cycle.id,
+                message: data.message,
+                unpaidMembers: data.unpaid_members || [],
+            }
+        } else if (data.redirect) {
+            router.visit(data.redirect)
+        } else if (data.error) {
+            alert(data.error)
+        } else {
+            router.reload()
+        }
+    } catch (e) {
+        confirmData.value = {
+            show: true,
+            title: 'Démarrer le cycle',
+            message: `Voulez-vous démarrer le cycle « ${cycle.libelle} » ? Les tours et les cotisations seront immédiatement générés.`,
+            confirmText: 'Démarrer le cycle',
+            isDanger: false,
+            action: () => router.post(`/cycles/${cycle.id}/demarrer`),
         }
     }
+}
+
+function confirmDemarrerAvecOption(actionCaution) {
+    const cycleId = cautionModal.value.cycleId
+    cautionModal.value.show = false
+    router.post(`/cycles/${cycleId}/demarrer`, {
+        action_caution: actionCaution,
+    })
 }
 
 function askCloturerCycle(cycle) {

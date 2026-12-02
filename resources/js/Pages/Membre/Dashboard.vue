@@ -1,22 +1,36 @@
 <template>
     <MemberLayout>
         <div class="max-w-6xl mx-auto space-y-8">
-            <!-- Header -->
+            <!-- Header avec sélecteur de cycle -->
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h1 class="text-2xl font-black text-gray-900">Bienvenue, {{ member.prenom }} {{ member.nom }}</h1>
                     <p class="text-xs text-gray-500 mt-1">Consultez l'état de vos tontines et réglez vos cotisations en toute sécurité.</p>
                 </div>
-                <Link
-                    v-if="activeCycle"
-                    :href="`/membre/cycles/${activeCycle.id}`"
-                    class="px-5 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold shadow-sm transition-all flex items-center gap-2"
-                >
-                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                    </svg>
-                    <span>Régler mes cotisations</span>
-                </Link>
+                <div class="flex flex-wrap items-center gap-3">
+                    <div v-if="availableCycles && availableCycles.length > 0" class="flex items-center gap-2">
+                        <label class="text-xs font-semibold text-gray-600">Cycle observé :</label>
+                        <select
+                            v-model="selectedId"
+                            @change="onCycleSelect"
+                            class="px-3 py-2 rounded-xl border border-gray-300 bg-white text-xs font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        >
+                            <option v-for="c in availableCycles" :key="c.id" :value="c.id">
+                                {{ c.libelle }} ({{ c.statut }})
+                            </option>
+                        </select>
+                    </div>
+                    <Link
+                        v-if="activeCycle"
+                        :href="`/membre/cycles/${activeCycle.id}`"
+                        class="px-5 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold shadow-sm transition-all flex items-center gap-2"
+                    >
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                        </svg>
+                        <span>Voir le tableau & Payer</span>
+                    </Link>
+                </div>
             </div>
 
             <!-- Stats Cards -->
@@ -146,18 +160,29 @@
 </template>
 
 <script setup>
-import { Link } from '@inertiajs/vue3'
+import { ref } from 'vue'
+import { Link, router } from '@inertiajs/vue3'
 import MemberLayout from '@/Layouts/MemberLayout.vue'
 
-defineProps({
+const props = defineProps({
     member: Object,
     activeCycle: Object,
+    availableCycles: Array,
+    selectedCycleId: Number,
     position: Number,
     monTour: Object,
     prochainTour: Object,
     charte: Object,
     stats: Object,
 })
+
+const selectedId = ref(props.selectedCycleId || props.activeCycle?.id || null)
+
+function onCycleSelect() {
+    if (selectedId.value) {
+        router.get('/membre/dashboard', { cycle_id: selectedId.value }, { preserveState: false })
+    }
+}
 
 function formatMontant(v) {
     if (!v) return '0'

@@ -79,17 +79,31 @@
                         />
                     </div>
                     <div>
-                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Date de fin (facultative)</label>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Date de fin (calculée auto)</label>
                         <input
-                            v-model="form.date_fin"
-                            type="date"
-                            class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            :value="autoDateFinPreview"
+                            type="text"
+                            readonly
+                            placeholder="Calculée automatiquement"
+                            class="w-full px-3.5 py-2.5 rounded-lg border border-gray-200 bg-gray-50 text-sm text-gray-700 font-semibold cursor-not-allowed"
                         />
+                        <p class="text-[10px] text-gray-400 mt-1">Périodicité + Tolérance × {{ cycleMembers.length || 1 }} tour(s)</p>
                     </div>
                 </div>
 
                 <!-- Ligne 2 -->
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4 pt-2">
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Caution obligatoire ({{ currencyLabel }})</label>
+                        <input
+                            v-model.number="form.montant_caution"
+                            type="number"
+                            min="0"
+                            placeholder="ex: 50000"
+                            class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                        <p v-if="form.errors.montant_caution" class="text-xs text-red-600 mt-1">{{ form.errors.montant_caution }}</p>
+                    </div>
                     <div>
                         <label class="block text-xs font-semibold text-gray-800 mb-1.5">Tolérance (jours)</label>
                         <input
@@ -455,9 +469,9 @@ const currencyLabel = computed(() => {
 const form = useForm({
     libelle: props.cycle?.libelle || '',
     montant_cotisation: props.cycle?.montant_cotisation || null,
+    montant_caution: props.cycle?.montant_caution ?? null,
     periodicite: props.cycle?.periodicite || 'mensuelle',
     date_debut: props.cycle?.date_debut || '',
-    date_fin: props.cycle?.date_fin || '',
     delai_tolerance_jours: props.cycle?.delai_tolerance_jours ?? 2,
     montant_penalite: props.cycle?.montant_penalite ?? 1000,
     frais_gestion: props.cycle?.frais_gestion ?? 0,
@@ -555,6 +569,29 @@ function moveDown(index) {
 const totalCagnotte = computed(() => {
     const total = (cycleMembers.value.length * (form.montant_cotisation || 0)) - (form.frais_gestion || 0)
     return Math.max(0, total)
+})
+
+const autoDateFinPreview = computed(() => {
+    if (!form.date_debut) return '—'
+    const nbTours = Math.max(1, cycleMembers.value.length)
+    const tol = Number(form.delai_tolerance_jours) || 0
+    const d = new Date(form.date_debut + 'T00:00:00')
+    if (isNaN(d.getTime())) return '—'
+
+    for (let i = 0; i < nbTours; i++) {
+        if (form.periodicite === 'trimestrielle') {
+            d.setMonth(d.getMonth() + 3)
+        } else if (form.periodicite === 'semestrielle') {
+            d.setMonth(d.getMonth() + 6)
+        } else if (form.periodicite === 'annuelle') {
+            d.setFullYear(d.getFullYear() + 1)
+        } else {
+            d.setMonth(d.getMonth() + 1)
+        }
+        d.setDate(d.getDate() + tol)
+    }
+
+    return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })
 })
 
 function submit() {

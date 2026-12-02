@@ -11,9 +11,14 @@ class cycle extends Model
     public $timestamps = false;
 
     protected $fillable = [
+        'association_id',
         'libelle',
         'montant_cotisation',
+        'montant_caution',
         'periodicite',
+        'periodicite_id',
+        'devise_id',
+        'cycle_parent_id',
         'date_debut',
         'date_fin',
         'delai_tolerance_jours',

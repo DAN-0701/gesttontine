@@ -13,6 +13,8 @@ use Modules\Association\Models\UserPermission;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\StatutUser;
 use Modules\Association\Models\TypePieceIdentite;
+use Modules\Association\Models\MoyenPaiement;
+use Modules\Association\Models\AssociationMoyenPaiement;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\ReglePenalite;
@@ -462,5 +464,166 @@ class AssociationAdminController extends Controller
         );
 
         return back()->with('success', 'Droit mis à jour pour l\'utilisateur.');
+    }
+
+    /**
+     * Moyens de paiement de l'association (Voir globaux + gérer les siens)
+     */
+    private function checkPermOrAdmin(string $permission)
+    {
+        $user = auth()->user();
+        if (!$user) {
+            abort(401);
+        }
+        if ($user->isAssociationAdmin()) {
+            return;
+        }
+        if (!method_exists($user, 'hasPermission') || !$user->hasPermission($permission)) {
+            abort(403, "Action non autorisée : permission '{$permission}' requise.");
+        }
+    }
+
+    public function moyensPaiement()
+    {
+        $this->checkPermOrAdmin('consulter_moyens_paiement');
+        $assocId = auth()->user()->association_id;
+
+        $overrides = AssociationMoyenPaiement::where('association_id', $assocId)
+            ->pluck('statut', 'moyen_paiement_id')
+            ->toArray();
+
+        $moyens = MoyenPaiement::where(function ($q) use ($assocId) {
+                $q->where('est_global', true)
+                  ->orWhereNull('association_id')
+                  ->orWhere('association_id', $assocId);
+            })
+            ->orderBy('est_global', 'desc')
+            ->orderBy('nom_paiement')
+            ->get()
+            ->map(function ($m) use ($overrides) {
+                $statutEffectif = $m->est_global
+                    ? ($overrides[$m->id] ?? $m->statut)
+                    : $m->statut;
+
+                // Si désactivé globalement par le Super Admin, reste inactif pour l'association
+                if ($m->est_global && $m->statut !== 'actif') {
+                    $statutEffectif = 'inactif';
+                }
+
+                return [
+                    'id'              => $m->id,
+                    'association_id'  => $m->association_id,
+                    'code_paiement'   => $m->code_paiement,
+                    'nom_paiement'    => $m->nom_paiement,
+                    'description'     => $m->description,
+                    'type_paiement'   => $m->type_paiement,
+                    'est_global'      => (bool) $m->est_global,
+                    'statut_global'   => $m->statut,
+                    'statut_effectif' => $statutEffectif,
+                    'modifiable'      => !$m->est_global && $m->association_id !== null,
+                ];
+            });
+
+        return Inertia::render('Administration/MoyensPaiement/Index', [
+            'moyens' => $moyens,
+        ]);
+    }
+
+    public function storeMoyenPaiement(Request $request)
+    {
+        $this->checkPermOrAdmin('creer_moyen_paiement');
+        $assocId = auth()->user()->association_id;
+
+        $validated = $request->validate([
+            'code_paiement' => 'required|string|max:80|unique:moyens_paiement,code_paiement',
+            'nom_paiement'  => 'required|string|max:120',
+            'description'   => 'nullable|string',
+            'type_paiement' => 'required|in:en_ligne,manuel',
+        ]);
+
+        $moyen = MoyenPaiement::create([
+            'association_id' => $assocId,
+            'code_paiement'  => strtoupper(trim($validated['code_paiement'])) . '_' . $assocId,
+            'nom_paiement'   => $validated['nom_paiement'],
+            'description'    => $validated['description'] ?? null,
+            'type_paiement'  => $validated['type_paiement'],
+            'est_global'     => false,
+            'statut'         => 'actif',
+        ]);
+
+        AuditLog::create([
+            'association_id'    => $assocId,
+            'user_id'           => auth()->id(),
+            'action'            => 'creation_moyen_paiement',
+            'model_type'        => 'MoyenPaiement',
+            'model_id'          => $moyen->id,
+            'nouvelles_valeurs' => $moyen->toArray(),
+            'ip_address'        => $request->ip(),
+        ]);
+
+        return back()->with('success', 'Moyen de paiement personnalisé créé avec succès.');
+    }
+
+    public function updateMoyenPaiement(Request $request, MoyenPaiement $moyen)
+    {
+        $this->checkPermOrAdmin('modifier_moyen_paiement');
+        $assocId = auth()->user()->association_id;
+
+        if ($moyen->est_global || $moyen->association_id === null) {
+            abort(403, 'Impossible de modifier un moyen de paiement global créé par le Super Administrateur.');
+        }
+
+        if ($moyen->association_id !== $assocId) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'nom_paiement'  => 'required|string|max:120',
+            'description'   => 'nullable|string',
+            'type_paiement' => 'required|in:en_ligne,manuel',
+        ]);
+
+        $moyen->update($validated);
+
+        AuditLog::create([
+            'association_id'    => $assocId,
+            'user_id'           => auth()->id(),
+            'action'            => 'modification_moyen_paiement',
+            'model_type'        => 'MoyenPaiement',
+            'model_id'          => $moyen->id,
+            'nouvelles_valeurs' => $validated,
+            'ip_address'        => $request->ip(),
+        ]);
+
+        return back()->with('success', 'Moyen de paiement mis à jour.');
+    }
+
+    public function toggleMoyenPaiement(Request $request, MoyenPaiement $moyen)
+    {
+        $assocId = auth()->user()->association_id;
+
+        if (!$moyen->est_global && $moyen->association_id !== $assocId) {
+            abort(403);
+        }
+
+        if ($moyen->est_global) {
+            $current = AssociationMoyenPaiement::where('association_id', $assocId)
+                ->where('moyen_paiement_id', $moyen->id)
+                ->value('statut') ?? $moyen->statut;
+
+            $nouveauStatut = $current === 'actif' ? 'inactif' : 'actif';
+            $this->checkPermOrAdmin($nouveauStatut === 'actif' ? 'activer_moyen_paiement' : 'desactiver_moyen_paiement');
+
+            AssociationMoyenPaiement::updateOrCreate(
+                ['association_id' => $assocId, 'moyen_paiement_id' => $moyen->id],
+                ['statut' => $nouveauStatut]
+            );
+        } else {
+            $nouveauStatut = $moyen->statut === 'actif' ? 'inactif' : 'actif';
+            $this->checkPermOrAdmin($nouveauStatut === 'actif' ? 'activer_moyen_paiement' : 'desactiver_moyen_paiement');
+            $moyen->update(['statut' => $nouveauStatut]);
+        }
+
+        return back()->with('success', 'Statut du moyen de paiement mis à jour.');
     }
 }

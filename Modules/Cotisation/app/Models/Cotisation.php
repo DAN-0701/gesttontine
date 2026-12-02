@@ -37,4 +37,9 @@ class Cotisation extends Model
     {
         return $this->hasOne(Penalites::class, 'cotisation_id');
     }
+
+    public function utilisationsCaution()
+    {
+        return $this->hasMany(UtilisationCaution::class, 'cotisation_id');
+    }
 }

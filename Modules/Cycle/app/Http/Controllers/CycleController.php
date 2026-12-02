@@ -9,6 +9,9 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Modules\Administration\Models\Notification;
+use Modules\Association\Models\AuditLog;
+use Modules\Association\Models\Caution;
+use Modules\Association\Models\MoyenPaiement;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cycle\Models\Cycle;
 use Modules\Cycle\Models\CycleMembers;
@@ -201,6 +204,7 @@ class CycleController extends Controller
                 'libelle'            => $c->libelle,
                 'statut'             => $c->statut,
                 'montant_cotisation' => $c->montant_cotisation,
+                'montant_caution'    => (float) ($c->montant_caution ?? 0),
                 'periodicite'        => $c->periodicite,
                 'date_debut'         => $c->date_debut,
                 'date_fin'           => $c->date_fin,
@@ -250,9 +254,9 @@ class CycleController extends Controller
         $data = $request->validate([
             'libelle'               => 'required|string',
             'montant_cotisation'    => 'required|numeric|min:1',
+            'montant_caution'       => 'nullable|numeric|min:0',
             'periodicite'           => 'required|string',
             'date_debut'            => 'required|date',
-            'date_fin'              => 'nullable|date',
             'delai_tolerance_jours' => 'nullable|integer|min:0',
             'montant_penalite'      => 'nullable|numeric|min:0',
             'frais_gestion'         => 'nullable|numeric|min:0',
@@ -267,20 +271,24 @@ class CycleController extends Controller
         }
 
         // Calcul automatique obligatoire de la date de fin (jamais saisie manuellement)
+        // Durée réelle du tour = Périodicité + Délai de tolérance
         $membresIds = $request->input('membres', []);
         $nbMembres = max(1, count($membresIds));
+        $tolerance = (int) ($data['delai_tolerance_jours'] ?? 0);
         $dateDebut = Carbon::parse($data['date_debut']);
-        $dateFin = $this->calculerDateFinAutomatique($dateDebut, $periodicite, $nbMembres);
+        $dateFin = $this->calculerDateFinAutomatique($dateDebut, $periodicite, $nbMembres, $tolerance);
 
         $userId = Auth::id() ?? 1;
 
         $cycle = Cycle::create([
+            'association_id'        => Auth::user()?->association_id,
             'libelle'               => $data['libelle'],
             'montant_cotisation'    => $data['montant_cotisation'],
+            'montant_caution'       => $data['montant_caution'] ?? 0,
             'periodicite'           => $periodicite,
             'date_debut'            => $dateDebut->toDateString(),
             'date_fin'              => $dateFin->toDateString(),
-            'delai_tolerance_jours' => $data['delai_tolerance_jours'] ?? 0,
+            'delai_tolerance_jours' => $tolerance,
             'montant_penalite'      => $data['montant_penalite'] ?? 0,
             'frais_gestion'         => $data['frais_gestion'] ?? 0,
             'statut'                => 'brouillon',
@@ -372,19 +380,41 @@ class CycleController extends Controller
 
         $tourOuvert = $cycle->tours->where('statut', 'ouvert')->first();
 
+        $cautions = Caution::withoutGlobalScopes()
+            ->where('cycle_id', $cycle->id)
+            ->get()
+            ->keyBy('member_id')
+            ->map(fn ($c) => [
+                'id'              => $c->id,
+                'member_id'       => $c->member_id,
+                'montant_initial' => (float) $c->montant_initial,
+                'montant_restant' => (float) $c->montant_restant,
+                'statut'          => $c->statut,
+                'date_depot'      => $c->date_depot ? $c->date_depot->toDateString() : null,
+            ]);
+
+        $assocId = Auth::user()?->association_id ?? $cycle->association_id;
+        // Tous les moyens de paiement actifs de l'association (en ligne + manuels : Orange Money, MTN, Wave, Espèces, etc.)
+        $moyensPaiementManuel = MoyenPaiement::actifsPourAssociation($assocId);
+
         return Inertia::render('Cycles/Tableau', [
             'cycle' => [
-                'id'                 => $cycle->id,
-                'libelle'            => $cycle->libelle,
-                'statut'             => $cycle->statut,
-                'montant_cotisation' => $cycle->montant_cotisation,
-                'periodicite'        => $cycle->periodicite,
-                'date_debut'         => $cycle->date_debut,
-                'frais_gestion'      => $cycle->frais_gestion ?? 0,
+                'id'                    => $cycle->id,
+                'libelle'               => $cycle->libelle,
+                'statut'                => $cycle->statut,
+                'montant_cotisation'    => $cycle->montant_cotisation,
+                'montant_caution'       => (float) ($cycle->montant_caution ?? 0),
+                'delai_tolerance_jours' => (int) ($cycle->delai_tolerance_jours ?? 0),
+                'periodicite'           => $cycle->periodicite,
+                'date_debut'            => $cycle->date_debut,
+                'date_fin'              => $cycle->date_fin,
+                'frais_gestion'         => $cycle->frais_gestion ?? 0,
             ],
-            'membres'    => $membres,
-            'tours'      => $tours,
-            'tourOuvert' => $tourOuvert ? [
+            'membres'              => $membres,
+            'tours'                => $tours,
+            'cautions'             => $cautions,
+            'moyensPaiementManuel' => $moyensPaiementManuel,
+            'tourOuvert'           => $tourOuvert ? [
                 'id'           => $tourOuvert->id,
                 'numero'       => $tourOuvert->numero,
                 'beneficiaire' => $tourOuvert->beneficiaire ? $tourOuvert->beneficiaire->prenom . ' ' . $tourOuvert->beneficiaire->nom : null,
@@ -433,13 +463,105 @@ class CycleController extends Controller
     }
 
     /**
-     * Démarrer le cycle et générer les tours et cotisations
+     * Vérifie les cautions obligatoires des membres d'un cycle avant démarrage.
+     * Retourne la liste des membres n'ayant pas réglé leur caution complète.
      */
-    public function demarrer(Cycle $cycle)
+    private function verifierCautionsCycle(Cycle $cycle): array
+    {
+        $montantCaution = (float) ($cycle->montant_caution ?? 0);
+        if ($montantCaution <= 0) {
+            return [];
+        }
+
+        $participants = CycleMembers::where('cycle_id', $cycle->id)
+            ->with('member')
+            ->orderBy('rang')
+            ->get();
+
+        $unpaid = [];
+        foreach ($participants as $cm) {
+            $paye = (float) Caution::withoutGlobalScopes()
+                ->where('cycle_id', $cycle->id)
+                ->where('member_id', $cm->member_id)
+                ->where('statut', '!=', 'restituee')
+                ->sum('montant_initial');
+
+            if ($paye < $montantCaution) {
+                $unpaid[] = [
+                    'member_id'        => $cm->member_id,
+                    'nom'              => $cm->member ? ($cm->member->prenom . ' ' . $cm->member->nom) : 'Membre #' . $cm->member_id,
+                    'telephone'        => $cm->member ? $cm->member->telephone : '',
+                    'montant_caution'  => $montantCaution,
+                    'montant_paye'     => $paye,
+                    'montant_manquant' => $montantCaution - $paye,
+                ];
+            }
+        }
+
+        return $unpaid;
+    }
+
+    /**
+     * Enregistrer le dépôt de caution d'un membre pour un cycle
+     */
+    public function enregistrerCaution(Request $request, Cycle $cycle)
+    {
+        $this->checkPermission('enregistrer_paiement');
+
+        $validated = $request->validate([
+            'member_id' => 'required|exists:members,id',
+            'montant'   => 'required|numeric|min:1',
+            'date_depot'=> 'nullable|date',
+        ]);
+
+        $caution = Caution::withoutGlobalScopes()
+            ->where('cycle_id', $cycle->id)
+            ->where('member_id', $validated['member_id'])
+            ->first();
+
+        if ($caution) {
+            $caution->update([
+                'montant_initial' => $caution->montant_initial + $validated['montant'],
+                'montant_restant' => $caution->montant_restant + $validated['montant'],
+                'date_depot'      => $validated['date_depot'] ?? now()->toDateString(),
+                'statut'          => 'active',
+            ]);
+        } else {
+            $caution = Caution::create([
+                'association_id'  => Auth::user()?->association_id ?? $cycle->association_id,
+                'member_id'       => $validated['member_id'],
+                'cycle_id'        => $cycle->id,
+                'montant_initial' => $validated['montant'],
+                'montant_restant' => $validated['montant'],
+                'date_depot'      => $validated['date_depot'] ?? now()->toDateString(),
+                'statut'          => 'active',
+            ]);
+        }
+
+        AuditLog::create([
+            'association_id'    => $cycle->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'depot_caution',
+            'model_type'        => 'Caution',
+            'model_id'          => $caution->id,
+            'nouvelles_valeurs' => ['cycle_id' => $cycle->id, 'member_id' => $validated['member_id'], 'montant' => $validated['montant']],
+            'ip_address'        => $request->ip(),
+        ]);
+
+        return back()->with('success', 'Caution enregistrée avec succès.');
+    }
+
+    /**
+     * Démarrer le cycle et générer les tours et cotisations (avec vérification des cautions)
+     */
+    public function demarrer(Request $request, Cycle $cycle)
     {
         $this->checkPermission('demarrer_cycle');
 
         if ($cycle->statut !== 'brouillon') {
+            if ($request->wantsJson()) {
+                return response()->json(['error' => 'Le cycle est déjà démarré.'], 422);
+            }
             return redirect()->back()->with('error', 'Le cycle est déjà démarré.');
         }
 
@@ -448,23 +570,132 @@ class CycleController extends Controller
             ->get();
 
         if ($participants->count() == 0) {
+            if ($request->wantsJson()) {
+                return response()->json(['error' => 'Aucun membre dans le cycle.'], 422);
+            }
             return redirect()->back()->with('error', 'Aucun membre dans le cycle.');
         }
 
-        (new TourService())->genererTours($cycle);
+        // Vérification des cautions obligatoires
+        $unpaidMembers = $this->verifierCautionsCycle($cycle);
+        $actionCaution = $request->input('action_caution'); // null | 'retirer_non_payes' | 'demarrer_sans_retrait'
 
-        $cycle->update(['statut' => 'actif']);
+        if (!empty($unpaidMembers) && empty($actionCaution)) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'requires_caution_confirmation' => true,
+                    'message'                       => "Certains membres n'ont pas payé leur caution. Souhaitez-vous les retirer du cycle ?",
+                    'unpaid_members'                => $unpaidMembers,
+                ], 200);
+            }
+            return redirect()->back()->with('caution_warning', [
+                'cycle_id'       => $cycle->id,
+                'message'        => "Certains membres n'ont pas payé leur caution. Souhaitez-vous les retirer du cycle ?",
+                'unpaid_members' => $unpaidMembers,
+            ]);
+        }
 
-        // Notification : cycle démarré
-        Notification::create([
-            'type'     => 'cycle_demarre',
-            'titre'    => "Cycle démarré : {$cycle->libelle}",
-            'message'  => "Le cycle « {$cycle->libelle} » vient d'être démarré. {$participants->count()} tour(s) ont été générés.",
-            'cycle_id' => $cycle->id,
-            'lue'      => false,
-        ]);
+        DB::beginTransaction();
+        try {
+            if (!empty($unpaidMembers) && $actionCaution === 'retirer_non_payes') {
+                $unpaidIds = array_column($unpaidMembers, 'member_id');
 
-        return redirect()->route('cycles.show', $cycle->id)->with('success', 'Cycle démarré et tours générés avec succès.');
+                CycleMembers::where('cycle_id', $cycle->id)
+                    ->whereIn('member_id', $unpaidIds)
+                    ->delete();
+
+                // Réordonner les rangs des membres restants
+                $restants = CycleMembers::where('cycle_id', $cycle->id)->orderBy('rang')->get();
+                if ($restants->count() === 0) {
+                    DB::rollBack();
+                    $msg = 'Impossible de démarrer le cycle : aucun membre restant n\'a réglé sa caution.';
+                    return $request->wantsJson()
+                        ? response()->json(['error' => $msg], 422)
+                        : redirect()->back()->with('error', $msg);
+                }
+
+                foreach ($restants as $idx => $cm) {
+                    $cm->update(['rang' => $idx + 1]);
+                }
+
+                // Recalculer date_fin avec le nouveau nombre de membres
+                $nouvelleDateFin = $this->calculerDateFinAutomatique(
+                    Carbon::parse($cycle->date_debut),
+                    $cycle->periodicite,
+                    $restants->count(),
+                    (int) ($cycle->delai_tolerance_jours ?? 0)
+                );
+                $cycle->update(['date_fin' => $nouvelleDateFin->toDateString()]);
+
+                // Notifications de retrait + Journal d'audit
+                foreach ($unpaidMembers as $um) {
+                    Notification::create([
+                        'association_id' => $cycle->association_id,
+                        'member_id'      => $um['member_id'],
+                        'type'           => 'retrait_caution',
+                        'titre'          => "Retrait du cycle : {$cycle->libelle}",
+                        'message'        => "Vous avez été retiré du cycle car votre caution obligatoire n'a pas été réglée.",
+                        'cycle_id'       => $cycle->id,
+                        'lue'            => false,
+                    ]);
+                }
+
+                AuditLog::create([
+                    'association_id'    => $cycle->association_id,
+                    'user_id'           => Auth::id(),
+                    'action'            => 'retrait_membres_caution_impayee',
+                    'model_type'        => 'Cycle',
+                    'model_id'          => $cycle->id,
+                    'nouvelles_valeurs' => ['membres_retires' => $unpaidMembers],
+                    'ip_address'        => $request->ip(),
+                ]);
+            }
+
+            (new TourService())->genererTours($cycle);
+            $cycle->update(['statut' => 'actif']);
+
+            // Notifier tous les membres restants du démarrage
+            $membresRestants = CycleMembers::where('cycle_id', $cycle->id)->get();
+            foreach ($membresRestants as $mr) {
+                Notification::create([
+                    'association_id' => $cycle->association_id,
+                    'member_id'      => $mr->member_id,
+                    'type'           => 'cycle_demarre',
+                    'titre'          => "Cycle démarré : {$cycle->libelle}",
+                    'message'        => "Le cycle {$cycle->libelle} a démarré.",
+                    'cycle_id'       => $cycle->id,
+                    'lue'            => false,
+                ]);
+            }
+
+            // Notification globale pour le tableau de bord association
+            Notification::create([
+                'association_id' => $cycle->association_id,
+                'type'           => 'cycle_demarre',
+                'titre'          => "Cycle démarré : {$cycle->libelle}",
+                'message'        => "Le cycle {$cycle->libelle} a démarré. {$membresRestants->count()} tour(s) ont été générés.",
+                'cycle_id'       => $cycle->id,
+                'lue'            => false,
+            ]);
+
+            DB::commit();
+
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success'  => true,
+                    'redirect' => route('cycles.show', $cycle->id),
+                    'message'  => 'Cycle démarré et tours générés avec succès.',
+                ]);
+            }
+
+            return redirect()->route('cycles.show', $cycle->id)->with('success', 'Cycle démarré et tours générés avec succès.');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            if ($request->wantsJson()) {
+                return response()->json(['error' => $e->getMessage()], 500);
+            }
+            return redirect()->back()->with('error', 'Erreur lors du démarrage : ' . $e->getMessage());
+        }
     }
 
     /**
@@ -609,9 +840,9 @@ class CycleController extends Controller
         $data = $request->validate([
             'libelle'               => 'required|string',
             'montant_cotisation'    => 'required|numeric|min:1',
+            'montant_caution'       => 'nullable|numeric|min:0',
             'periodicite'           => 'required|string',
             'date_debut'            => 'required|date',
-            'date_fin'              => 'nullable|date',
             'delai_tolerance_jours' => 'nullable|integer|min:0',
             'montant_penalite'      => 'nullable|numeric|min:0',
             'frais_gestion'         => 'nullable|numeric|min:0',
@@ -626,29 +857,18 @@ class CycleController extends Controller
 
         $membresIds = $request->input('membres', []);
         $nbMembres = max(1, count($membresIds));
+        $tolerance = (int) ($data['delai_tolerance_jours'] ?? 0);
         $dateDebut = Carbon::parse($data['date_debut']);
-
-        if (empty($data['date_fin'])) {
-            if ($periodicite === 'mensuelle') {
-                $dateFin = $dateDebut->copy()->addMonths($nbMembres);
-            } elseif ($periodicite === 'trimestrielle') {
-                $dateFin = $dateDebut->copy()->addMonths($nbMembres * 3);
-            } elseif ($periodicite === 'semestrielle') {
-                $dateFin = $dateDebut->copy()->addMonths($nbMembres * 6);
-            } else {
-                $dateFin = $dateDebut->copy()->addYears($nbMembres);
-            }
-        } else {
-            $dateFin = Carbon::parse($data['date_fin']);
-        }
+        $dateFin = $this->calculerDateFinAutomatique($dateDebut, $periodicite, $nbMembres, $tolerance);
 
         $cycle->update([
             'libelle'               => $data['libelle'],
             'montant_cotisation'    => $data['montant_cotisation'],
+            'montant_caution'       => $data['montant_caution'] ?? 0,
             'periodicite'           => $periodicite,
             'date_debut'            => $dateDebut->toDateString(),
             'date_fin'              => $dateFin->toDateString(),
-            'delai_tolerance_jours' => $data['delai_tolerance_jours'] ?? 0,
+            'delai_tolerance_jours' => $tolerance,
             'montant_penalite'      => $data['montant_penalite'] ?? 0,
             'frais_gestion'         => $data['frais_gestion'] ?? 0,
         ]);
@@ -762,6 +982,23 @@ class CycleController extends Controller
                 continue;
             }
 
+            // Vérification des cautions avant démarrage automatique
+            $unpaidMembers = $this->verifierCautionsCycle($cycle);
+            if (!empty($unpaidMembers)) {
+                $notifType = 'caution_manquante_demarrage_' . $cycle->id;
+                if (!Notification::where('type', $notifType)->exists()) {
+                    Notification::create([
+                        'association_id' => $cycle->association_id,
+                        'type'           => $notifType,
+                        'titre'          => "Cautions incomplètes — {$cycle->libelle}",
+                        'message'        => "Le cycle « {$cycle->libelle} » n'a pas démarré automatiquement car " . count($unpaidMembers) . " membre(s) n'ont pas encore réglé leur caution obligatoire.",
+                        'cycle_id'       => $cycle->id,
+                        'lue'            => false,
+                    ]);
+                }
+                continue;
+            }
+
             if ($cycle->tours()->count() == 0) {
                 $tourService->genererTours($cycle);
             } else {
@@ -772,12 +1009,26 @@ class CycleController extends Controller
             }
 
             $cycle->update(['statut' => 'actif']);
+
+            foreach ($participants as $p) {
+                Notification::create([
+                    'association_id' => $cycle->association_id,
+                    'member_id'      => $p->member_id,
+                    'type'           => 'cycle_demarre',
+                    'titre'          => "Cycle démarré : {$cycle->libelle}",
+                    'message'        => "Le cycle {$cycle->libelle} a démarré.",
+                    'cycle_id'       => $cycle->id,
+                    'lue'            => false,
+                ]);
+            }
+
             Notification::create([
-                'type'     => 'cycle_demarre',
-                'titre'    => "Cycle démarré automatiquement : {$cycle->libelle}",
-                'message'  => "Le cycle « {$cycle->libelle} » a été démarré automatiquement car sa date de début ({$cycle->date_debut}) est atteinte.",
-                'cycle_id' => $cycle->id,
-                'lue'      => false,
+                'association_id' => $cycle->association_id,
+                'type'           => 'cycle_demarre',
+                'titre'          => "Cycle démarré automatiquement : {$cycle->libelle}",
+                'message'        => "Le cycle {$cycle->libelle} a démarré automatiquement.",
+                'cycle_id'       => $cycle->id,
+                'lue'            => false,
             ]);
             $count++;
         }
@@ -887,7 +1138,7 @@ class CycleController extends Controller
         $nbMembres = max(1, $membres->count());
 
         $dateDebut = Carbon::today()->addDay();
-        $dateFin = $this->calculerDateFinAutomatique($dateDebut, $cycle->periodicite, $nbMembres);
+        $dateFin = $this->calculerDateFinAutomatique($dateDebut, $cycle->periodicite, $nbMembres, (int) ($cycle->delai_tolerance_jours ?? 0));
 
         // Compter les relances existantes
         $relanceCount = Cycle::where('cycle_parent_id', $cycle->id)->count() + 1;
@@ -956,7 +1207,7 @@ class CycleController extends Controller
                 ->pluck('id');
 
             Cotisation::whereIn('tour_id', $toursFutursIds)
-                ->where('member_id', $membre->id)
+                ->where('membre_id', $membre->id)
                 ->where('montant_paye', 0)
                 ->delete();
 
@@ -974,7 +1225,7 @@ class CycleController extends Controller
 
             // Recalculer la date de fin du cycle selon le nouveau nombre de membres
             $nouveauNbMembres = max(1, $restants->count());
-            $nouvelleDateFin = $this->calculerDateFinAutomatique(Carbon::parse($cycle->date_debut), $cycle->periodicite, $nouveauNbMembres);
+            $nouvelleDateFin = $this->calculerDateFinAutomatique(Carbon::parse($cycle->date_debut), $cycle->periodicite, $nouveauNbMembres, (int) ($cycle->delai_tolerance_jours ?? 0));
             $cycle->update(['date_fin' => $nouvelleDateFin->toDateString()]);
 
             DB::commit();
@@ -988,18 +1239,10 @@ class CycleController extends Controller
 
     /**
      * Calcul automatique de la date de fin (Jamais saisie manuellement)
+     * Durée réelle du tour = Périodicité + Délai de tolérance
      */
-    public function calculerDateFinAutomatique(Carbon $dateDebut, string $periodicite, int $nbMembres): Carbon
+    public function calculerDateFinAutomatique(Carbon $dateDebut, string $periodicite, int $nbMembres, int $delaiToleranceJours = 0): Carbon
     {
-        $per = strtolower(trim($periodicite));
-
-        return match ($per) {
-            'journalier', 'quotidien'             => $dateDebut->copy()->addDays($nbMembres),
-            'hebdomadaire'                        => $dateDebut->copy()->addWeeks($nbMembres),
-            'trimestrielle', 'trimestriel'        => $dateDebut->copy()->addMonths($nbMembres * 3),
-            'semestrielle', 'semestriel'          => $dateDebut->copy()->addMonths($nbMembres * 6),
-            'annuelle', 'annuel'                  => $dateDebut->copy()->addYears($nbMembres),
-            default                               => $dateDebut->copy()->addMonths($nbMembres), // mensuelle
-        };
+        return (new TourService())->calculerDateFinCycle($dateDebut, $periodicite, $nbMembres, $delaiToleranceJours);
     }
 }

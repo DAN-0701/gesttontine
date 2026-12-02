@@ -52,14 +52,12 @@
 
                 <div class="grid grid-cols-2 gap-3">
                     <div>
-                        <label class="block text-xs font-semibold text-gray-900 mb-1">Mode</label>
+                        <label class="block text-xs font-semibold text-gray-900 mb-1">Moyen de paiement</label>
                         <select
-                            v-model="form.mode"
+                            v-model="form.moyen_paiement_id"
                             class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                         >
-                            <option value="Espèces">Espèces</option>
-                            <option value="Mobile Money">Mobile Money</option>
-                            <option value="Virement">Virement</option>
+                            <option v-for="mp in moyensList" :key="mp.id" :value="mp.id">{{ mp.nom_paiement }}</option>
                         </select>
                     </div>
                     <div>
@@ -71,6 +69,16 @@
                             class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                         />
                     </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-gray-900 mb-1">Commentaire</label>
+                    <input
+                        v-model="form.commentaire"
+                        type="text"
+                        placeholder="Observation éventuelle..."
+                        class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                    />
                 </div>
 
                 <!-- Historique des versements -->
@@ -108,18 +116,33 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
 const props = defineProps({
-    cotisation: Object
+    cotisation: Object,
+    moyensPaiement: Array,
+})
+
+const moyensList = computed(() => {
+    if (props.moyensPaiement && props.moyensPaiement.length > 0) {
+        return props.moyensPaiement
+    }
+    return [
+        { id: null, nom_paiement: 'Espèces' },
+        { id: null, nom_paiement: 'Virement Bancaire' },
+    ]
 })
 
 const form = useForm({
-    montant: 10000,
-    date: '2026-11-08',
-    mode: 'Espèces',
+    cotisation_id: props.cotisation?.id || null,
+    montant: props.cotisation?.reste_du || 10000,
+    date: new Date().toISOString().split('T')[0],
+    moyen_paiement_id: moyensList.value[0]?.id || null,
+    mode: moyensList.value[0]?.nom_paiement || 'Espèces',
     reference: '',
+    commentaire: '',
 })
 
 function submit() {

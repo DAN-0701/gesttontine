@@ -153,6 +153,7 @@ const navItems = [
     { href: '/super-admin/membres', label: 'Tous les Membres' },
     { href: '/super-admin/cycles', label: 'Tous les Cycles' },
     { href: '/super-admin/paiements', label: 'Tous les Paiements' },
+    { href: '/super-admin/moyens-paiement', label: 'Gestion des moyens de paiement' },
     { href: '/super-admin/types-pieces', label: 'Types de Pièces' },
     { href: '/super-admin/parametres', label: 'Paramètres Plateforme' },
     { href: '/super-admin/audit-logs', label: 'Journal d\'audit' },

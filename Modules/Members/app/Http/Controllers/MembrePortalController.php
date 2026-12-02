@@ -16,6 +16,7 @@ use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Models\Penalites;
 use Modules\Association\Models\Caution;
 use Modules\Association\Models\Charte;
+use Modules\Association\Models\MoyenPaiement;
 
 class MembrePortalController extends Controller
 {
@@ -29,22 +30,48 @@ class MembrePortalController extends Controller
     }
 
     /**
-     * Tableau de bord membre
+     * Tableau de bord membre (avec sélecteur de cycle si le membre participe à plusieurs cycles)
      */
-    public function dashboard()
+    public function dashboard(Request $request)
     {
         $member = $this->getAuthMember();
         if (!$member) {
             return redirect()->route('login');
         }
 
-        // Récupérer le cycle actif auquel participe le membre
-        $activeCycle = Cycle::withoutGlobalScopes()
-            ->where('association_id', $member->association_id)
-            ->where('statut', 'actif')
-            ->whereHas('membres', fn($q) => $q->where('members.id', $member->id))
-            ->with(['tours' => fn($q) => $q->orderBy('date_debut_prevue')])
-            ->first();
+        // Tous les cycles auxquels le membre participe
+        $allCycles = Cycle::withoutGlobalScopes()
+            ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+            ->orderBy('id', 'desc')
+            ->get(['id', 'libelle', 'statut', 'periodicite', 'montant_cotisation', 'association_id']);
+
+        $selectedCycleId = $request->input('cycle_id');
+        $activeCycle = null;
+
+        if ($selectedCycleId) {
+            $activeCycle = Cycle::withoutGlobalScopes()
+                ->where('id', $selectedCycleId)
+                ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+                ->with(['tours' => fn($q) => $q->orderBy('numero')])
+                ->first();
+        }
+
+        if (!$activeCycle) {
+            $activeCycle = Cycle::withoutGlobalScopes()
+                ->where('statut', 'actif')
+                ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+                ->with(['tours' => fn($q) => $q->orderBy('numero')])
+                ->latest('id')
+                ->first();
+        }
+
+        if (!$activeCycle) {
+            $activeCycle = Cycle::withoutGlobalScopes()
+                ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+                ->with(['tours' => fn($q) => $q->orderBy('numero')])
+                ->latest('id')
+                ->first();
+        }
 
         $position = null;
         $monTour = null;
@@ -94,6 +121,8 @@ class MembrePortalController extends Controller
         return Inertia::render('Membre/Dashboard', [
             'member'             => $member,
             'activeCycle'        => $activeCycle,
+            'availableCycles'    => $allCycles,
+            'selectedCycleId'    => $activeCycle ? $activeCycle->id : null,
             'position'           => $position,
             'monTour'            => $monTour,
             'prochainTour'       => $prochainTour,
@@ -115,9 +144,9 @@ class MembrePortalController extends Controller
         if (!$member) return redirect()->route('login');
 
         $cycles = Cycle::withoutGlobalScopes()
-            ->where('association_id', $member->association_id)
-            ->whereHas('membres', fn($q) => $q->where('members.id', $member->id))
+            ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
             ->withCount('membres')
+            ->orderBy('id', 'desc')
             ->get();
 
         return Inertia::render('Membre/Cycles/Index', [
@@ -127,7 +156,7 @@ class MembrePortalController extends Controller
     }
 
     /**
-     * Détail d'un cycle pour le membre
+     * Détail d'un cycle pour le membre (avec tableau matriciel identique à l'admin)
      */
     public function showCycle($id)
     {
@@ -135,15 +164,54 @@ class MembrePortalController extends Controller
         if (!$member) return redirect()->route('login');
 
         $cycle = Cycle::withoutGlobalScopes()
-            ->where('association_id', $member->association_id)
             ->where('id', $id)
-            ->with(['tours.beneficiaire', 'membres'])
+            ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+            ->with([
+                'membres' => fn($q) => $q->withoutGlobalScopes()->orderBy('cycle_member.rang'),
+                'tours'   => fn($q) => $q->orderBy('numero'),
+                'tours.beneficiaire',
+                'tours.cotisations.membre',
+                'tours.cotisations.paiements',
+            ])
             ->firstOrFail();
 
-        // Récupérer les cotisations du cycle pour voir l'état des paiements
-        $cotisations = Cotisation::withoutGlobalScopes()
-            ->whereHas('tour', fn($q) => $q->where('cycle_id', $cycle->id))
-            ->get();
+        $membresMatrix = $cycle->membres->map(fn($m) => [
+            'id'   => $m->id,
+            'nom'  => $m->prenom . ' ' . $m->nom,
+            'rang' => $m->pivot->rang,
+        ]);
+
+        $toursMatrix = $cycle->tours->map(function ($tour) use ($cycle) {
+            $toleranceJours = $cycle->delai_tolerance_jours ?? 0;
+            $isRetardApplicable = false;
+            if ($tour->date_prevue) {
+                $limite = \Carbon\Carbon::parse($tour->date_prevue)->addDays($toleranceJours);
+                $isRetardApplicable = \Carbon\Carbon::today()->greaterThan($limite);
+            }
+
+            return [
+                'id'                   => $tour->id,
+                'numero'               => $tour->numero,
+                'date_prevue'          => $tour->date_prevue,
+                'statut'               => $tour->statut,
+                'is_retard_applicable' => $isRetardApplicable,
+                'beneficiaire'         => $tour->beneficiaire ? [
+                    'id'  => $tour->beneficiaire->id,
+                    'nom' => $tour->beneficiaire->prenom . ' ' . $tour->beneficiaire->nom,
+                ] : null,
+                'cotisations'          => $tour->cotisations->map(function ($c) {
+                    $reste = max(0, $c->montant_attendu - $c->montant_paye);
+                    return [
+                        'id'              => $c->id,
+                        'membre_id'       => $c->membre_id,
+                        'montant_attendu' => $c->montant_attendu,
+                        'montant_paye'    => $c->montant_paye,
+                        'statut'          => $c->statut,
+                        'reste_du'        => $reste,
+                    ];
+                }),
+            ];
+        });
 
         // Mes cotisations dans ce cycle
         $mesCotisations = Cotisation::withoutGlobalScopes()
@@ -152,11 +220,21 @@ class MembrePortalController extends Controller
             ->with('tour')
             ->get();
 
+        $assocId = $cycle->association_id ?? $member->association_id;
+        $moyensPaiementEnLigne = MoyenPaiement::actifsPourAssociation($assocId, 'en_ligne');
+        $cautionCycle = Caution::withoutGlobalScopes()
+            ->where('cycle_id', $cycle->id)
+            ->where('member_id', $member->id)
+            ->first();
+
         return Inertia::render('Membre/Cycles/Show', [
-            'member'         => $member,
-            'cycle'          => $cycle,
-            'cotisations'    => $cotisations,
-            'mesCotisations' => $mesCotisations,
+            'member'                => $member,
+            'cycle'                 => $cycle,
+            'membresMatrix'         => $membresMatrix,
+            'toursMatrix'           => $toursMatrix,
+            'mesCotisations'        => $mesCotisations,
+            'moyensPaiementEnLigne' => $moyensPaiementEnLigne,
+            'cautionCycle'          => $cautionCycle,
         ]);
     }
 

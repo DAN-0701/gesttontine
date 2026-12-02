@@ -4,7 +4,9 @@ namespace Modules\Cycle\Services;
 
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use App\Models\Users;
 use Modules\Administration\Models\Notification;
+use Modules\Association\Models\Caution;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Penalites;
 use Modules\Cycle\Models\Cycle;
@@ -13,6 +15,38 @@ use Modules\Cycle\Models\Tours;
 
 class TourService
 {
+    /**
+     * Calcule la date de fin d'un tour : Périodicité + Délai de tolérance
+     */
+    public function calculerDateFinTour(Carbon $dateDebut, string $periodicite, int $delaiToleranceJours = 0): Carbon
+    {
+        $per = strtolower(trim($periodicite));
+
+        $finBase = match ($per) {
+            'journalier', 'quotidien'      => $dateDebut->copy()->addDay(),
+            'hebdomadaire'                 => $dateDebut->copy()->addWeek(),
+            'trimestrielle', 'trimestriel' => $dateDebut->copy()->addMonths(3),
+            'semestrielle', 'semestriel'   => $dateDebut->copy()->addMonths(6),
+            'annuelle', 'annuel'           => $dateDebut->copy()->addYear(),
+            default                        => $dateDebut->copy()->addMonth(), // mensuelle
+        };
+
+        return $finBase->addDays(max(0, $delaiToleranceJours));
+    }
+
+    /**
+     * Calcule la date de fin totale du cycle en enchaînant tous les tours
+     */
+    public function calculerDateFinCycle(Carbon $dateDebut, string $periodicite, int $nbMembres, int $delaiToleranceJours = 0): Carbon
+    {
+        $courant = $dateDebut->copy();
+        $count = max(1, $nbMembres);
+        for ($i = 0; $i < $count; $i++) {
+            $courant = $this->calculerDateFinTour($courant, $periodicite, $delaiToleranceJours);
+        }
+        return $courant;
+    }
+
     /**
      * Génère automatiquement les tours et cotisations pour un cycle
      */
@@ -26,37 +60,29 @@ class TourService
             return;
         }
 
-        $dateDebut = Carbon::parse($cycle->date_debut);
+        $courantDebut = Carbon::parse($cycle->date_debut);
+        $tolerance = (int) ($cycle->delai_tolerance_jours ?? 0);
+        $today = Carbon::today();
 
         foreach ($participants as $index => $participant) {
             $numero = $index + 1;
 
-            // Calcul date ouverture et échéance selon périodicité
-            $dateOuverture = match ($cycle->periodicite) {
-                'trimestrielle' => $dateDebut->copy()->addMonths($index * 3),
-                'semestrielle'  => $dateDebut->copy()->addMonths($index * 6),
-                'annuelle'      => $dateDebut->copy()->addYears($index),
-                default         => $dateDebut->copy()->addMonths($index), // mensuelle
-            };
+            // Chaque tour commence à la fin du précédent ; durée réelle = Périodicité + Tolérance
+            $dateOuverture = $courantDebut->copy();
+            $dateEcheance = $this->calculerDateFinTour($dateOuverture, $cycle->periodicite, $tolerance);
+            $courantDebut = $dateEcheance->copy();
 
-            $dateEcheance = match ($cycle->periodicite) {
-                'trimestrielle' => $dateOuverture->copy()->addMonths(3),
-                'semestrielle'  => $dateOuverture->copy()->addMonths(6),
-                'annuelle'      => $dateOuverture->copy()->addYears(1),
-                default         => $dateOuverture->copy()->addMonth(), // mensuelle
-            };
-
-            // Statut initial: si date ouverture <= aujourd'hui pour le tour 1, ouvert, sinon programme / en_attente
-            $today = Carbon::today();
+            // Statut initial: tour 1 ouvert si date_ouverture <= aujourd'hui (ou au démarrage), sinon brouillon
             $statut = ($numero === 1 && $dateOuverture->lessThanOrEqualTo($today)) ? 'ouvert' : 'brouillon';
 
             $tour = Tours::create([
+                'association_id'    => $cycle->association_id,
                 'cycle_id'          => $cycle->id,
                 'beneficiaire_id'   => $participant->member_id,
                 'numero'            => $numero,
                 'date_ouverture'    => $dateOuverture->toDateString(),
                 'date_echeance'     => $dateEcheance->toDateString(),
-                'date_prevue'       => $dateEcheance->toDateString(), // compatibilité
+                'date_prevue'       => $dateEcheance->toDateString(),
                 'montant_distribue' => 0,
                 'statut'            => $statut,
             ]);
@@ -64,6 +90,7 @@ class TourService
             // Génération des cotisations attendues
             foreach ($participants as $cotisant) {
                 Cotisation::create([
+                    'association_id'  => $cycle->association_id,
                     'tour_id'         => $tour->id,
                     'membre_id'       => $cotisant->member_id,
                     'montant_attendu' => $cycle->montant_cotisation,
@@ -72,6 +99,9 @@ class TourService
                 ]);
             }
         }
+
+        // Synchroniser la date_fin du cycle avec la date de fin du dernier tour
+        $cycle->update(['date_fin' => $courantDebut->toDateString()]);
     }
 
     /**
@@ -96,7 +126,7 @@ class TourService
             }
         }
 
-        // 2. Vérifier les échéances et appliquer le délai de tolérance
+        // 2. Vérifier les échéances (date_echeance inclut déjà périodicité + délai de tolérance)
         $toursOuverts = Tours::where('statut', 'ouvert')
             ->with(['cycle', 'cotisations.membre'])
             ->get();
@@ -108,22 +138,19 @@ class TourService
             $dateEcheance = $tour->date_echeance ? Carbon::parse($tour->date_echeance) : ($tour->date_prevue ? Carbon::parse($tour->date_prevue) : null);
             if (!$dateEcheance) continue;
 
-            $delaiTolerance = $cycle->delai_tolerance_jours ?? 0;
-            $dateLimiteReelle = $dateEcheance->copy()->addDays($delaiTolerance);
+            // Si la date limite réelle (date_echeance) est dépassée
+            if (Carbon::today()->greaterThan($dateEcheance)) {
+                foreach ($tour->cotisations as $cotisation) {
+                    $reste = max(0, $cotisation->montant_attendu - $cotisation->montant_paye);
+                    if ($reste > 0 && !in_array($cotisation->statut, ['paye', 'payee', 'couverte_par_caution'])) {
+                        $cotisation->update(['statut' => 'en_retard']);
 
-            // Si date limite dépassée
-            if (Carbon::today()->greaterThan($dateLimiteReelle)) {
-                // Appliquer pénalités sur les cotisations impayées
-                if ($cycle->montant_penalite > 0) {
-                    foreach ($tour->cotisations as $cotisation) {
-                        $reste = max(0, $cotisation->montant_attendu - $cotisation->montant_paye);
-                        if ($reste > 0 && !in_array($cotisation->statut, ['paye', 'payee'])) {
-                            $cotisation->update(['statut' => 'en_retard']);
-
-                            // Créer pénalité si pas déjà créée
+                        // Appliquer pénalité si configurée
+                        if ($cycle->montant_penalite > 0) {
                             $penaliteExiste = Penalites::where('cotisation_id', $cotisation->id)->exists();
                             if (!$penaliteExiste) {
                                 Penalites::create([
+                                    'association_id'   => $cycle->association_id,
                                     'cotisation_id'    => $cotisation->id,
                                     'membre_id'        => $cotisation->membre_id,
                                     'cycle_id'         => $cycle->id,
@@ -131,6 +158,45 @@ class TourService
                                     'montant'          => $cycle->montant_penalite,
                                     'statut'           => 'due',
                                     'date_application' => now()->toDateString(),
+                                ]);
+                            }
+                        }
+
+                        // Détecter l'impayé et notifier le trésorier + administrateur (sans prélèvement automatique)
+                        $cautionDispo = Caution::withoutGlobalScopes()
+                            ->where('cycle_id', $cycle->id)
+                            ->where('member_id', $cotisation->membre_id)
+                            ->where('montant_restant', '>', 0)
+                            ->whereIn('statut', ['active', 'partiellement_utilisee'])
+                            ->first();
+
+                        $membreNom = $cotisation->membre ? ($cotisation->membre->prenom . ' ' . $cotisation->membre->nom) : 'Membre #' . $cotisation->membre_id;
+                        $notifType = 'impaye_tour_' . $tour->id . '_membre_' . $cotisation->membre_id;
+                        $notifExiste = Notification::where('type', $notifType)->exists();
+
+                        if (!$notifExiste) {
+                            $destinataires = Users::withoutGlobalScopes()
+                                ->where('association_id', $cycle->association_id)
+                                ->where(function ($q) {
+                                    $q->whereIn('role', ['administrateur', 'tresorier'])
+                                      ->orWhereHas('roleModel', fn($rq) => $rq->whereIn('nom', ['administrateur', 'tresorier']));
+                                })
+                                ->get();
+
+                            $msgCaution = $cautionDispo
+                                ? " Une caution de " . number_format($cautionDispo->montant_restant, 0, ',', ' ') . " FCFA est disponible. Souhaitez-vous utiliser cette caution ?"
+                                : " Aucune caution disponible.";
+
+                            foreach ($destinataires as $dest) {
+                                Notification::create([
+                                    'association_id' => $cycle->association_id,
+                                    'user_id'        => $dest->id,
+                                    'type'           => $notifType,
+                                    'titre'          => "Impayé détecté — {$cycle->libelle} (Tour {$tour->numero})",
+                                    'message'        => "{$membreNom} n'a pas payé sa cotisation ({$reste} FCFA restants)." . $msgCaution,
+                                    'cycle_id'       => $cycle->id,
+                                    'tour_id'        => $tour->id,
+                                    'lue'            => false,
                                 ]);
                             }
                         }

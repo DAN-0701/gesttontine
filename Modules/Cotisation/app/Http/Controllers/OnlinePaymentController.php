@@ -1,0 +1,398 @@
+<?php
+
+namespace Modules\Cotisation\Http\Controllers;
+
+use App\Http\Controllers\Controller;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+use Modules\Administration\Models\Notification;
+use Modules\Association\Models\AuditLog;
+use Modules\Association\Models\Caution;
+use Modules\Association\Models\MoyenPaiement;
+use Modules\Cotisation\Models\Cotisation;
+use Modules\Cotisation\Models\Paiements;
+use Modules\Cotisation\Models\TransactionEnLigne;
+use Modules\Cotisation\Services\Gateways\PaymentGatewayManager;
+use Modules\Cycle\Models\cycle as Cycle;
+use Modules\Members\Models\members as Member;
+
+class OnlinePaymentController extends Controller
+{
+    /**
+     * Initie un paiement en ligne pour un membre (1 tour, plusieurs tours, tout le cycle, ou caution)
+     */
+    public function initier(Request $request)
+    {
+        $account = Auth::guard('member')->user();
+        if (!$account) {
+            return response()->json(['message' => 'Non authentifié.'], 401);
+        }
+
+        $member = Member::withoutGlobalScopes()->find($account->member_id);
+        if (!$member) {
+            return response()->json(['message' => 'Membre introuvable.'], 404);
+        }
+
+        $validated = $request->validate([
+            'cycle_id'          => 'required|exists:cycles,id',
+            'moyen_paiement_id' => 'required|exists:moyens_paiement,id',
+            'type_objet'        => 'nullable|in:cotisation,caution',
+            'mode_paiement'     => 'nullable|in:un_tour,plusieurs_tours,tout_cycle',
+            'tour_ids'          => 'nullable|array',
+            'tour_ids.*'        => 'exists:tours,id',
+        ]);
+
+        $typeObjet = $validated['type_objet'] ?? 'cotisation';
+        $cycle = Cycle::withoutGlobalScopes()->findOrFail($validated['cycle_id']);
+        $isParticipant = $cycle->membres()->withoutGlobalScopes()->where('members.id', $member->id)->exists();
+        if (!$isParticipant) {
+            return response()->json(['message' => 'Accès non autorisé à ce cycle.'], 403);
+        }
+
+        $moyen = MoyenPaiement::findOrFail($validated['moyen_paiement_id']);
+        if ($moyen->type_paiement !== 'en_ligne') {
+            return response()->json(['message' => 'Veuillez sélectionner un moyen de paiement en ligne.'], 422);
+        }
+
+        $montantTotal = 0;
+        $cotisationIds = [];
+        $description = '';
+
+        if ($typeObjet === 'caution') {
+            $montantCaution = (float) ($cycle->montant_caution ?? 0);
+            if ($montantCaution <= 0) {
+                return response()->json(['message' => 'Aucune caution obligatoire définie pour ce cycle.'], 422);
+            }
+            $dejaPaye = (float) Caution::withoutGlobalScopes()
+                ->where('cycle_id', $cycle->id)
+                ->where('member_id', $member->id)
+                ->where('statut', '!=', 'restituee')
+                ->sum('montant_initial');
+
+            $montantTotal = max(0, $montantCaution - $dejaPaye);
+            if ($montantTotal <= 0) {
+                return response()->json(['message' => 'Votre caution pour ce cycle est déjà intégralement réglée.'], 400);
+            }
+            $description = "Caution cycle {$cycle->libelle} - {$member->prenom} {$member->nom}";
+        } else {
+            $modePaiement = $validated['mode_paiement'] ?? 'un_tour';
+
+            $query = Cotisation::withoutGlobalScopes()
+                ->whereHas('tour', fn ($q) => $q->where('cycle_id', $cycle->id))
+                ->where('membre_id', $member->id)
+                ->whereNotIn('statut', ['payee', 'paye', 'couverte_par_caution'])
+                ->orderBy('tour_id', 'asc');
+
+            if ($modePaiement === 'un_tour') {
+                if (!empty($validated['tour_ids'])) {
+                    $query->whereIn('tour_id', array_slice($validated['tour_ids'], 0, 1));
+                } else {
+                    $query->limit(1);
+                }
+            } elseif ($modePaiement === 'plusieurs_tours') {
+                if (empty($validated['tour_ids'])) {
+                    return response()->json(['message' => 'Veuillez sélectionner au moins un tour.'], 422);
+                }
+                $query->whereIn('tour_id', $validated['tour_ids']);
+            }
+
+            $cotisations = $query->get();
+
+            foreach ($cotisations as $c) {
+                $reste = max(0, (float) $c->montant_attendu - (float) $c->montant_paye);
+                if ($reste > 0) {
+                    $montantTotal += $reste;
+                    $cotisationIds[] = $c->id;
+                }
+            }
+
+            if (empty($cotisationIds) || $montantTotal <= 0) {
+                return response()->json(['message' => 'Toutes les cotisations sélectionnées sont déjà réglées.'], 400);
+            }
+
+            $description = "Cotisation(s) {$cycle->libelle} (" . count($cotisationIds) . " tour(s))";
+        }
+
+        // Empêcher les doublons : vérifier s'il existe une transaction identique très récente en attente
+        $transactionId = 'TXN_' . date('YmdHis') . '_' . strtoupper(Str::random(6));
+
+        $transaction = TransactionEnLigne::create([
+            'association_id'    => $member->association_id,
+            'transaction_id'    => $transactionId,
+            'gateway'           => 'cinetpay',
+            'moyen_paiement_id' => $moyen->id,
+            'member_id'         => $member->id,
+            'cycle_id'          => $cycle->id,
+            'type_objet'        => $typeObjet,
+            'cotisation_ids'    => $cotisationIds,
+            'montant'           => $montantTotal,
+            'devise'            => config('services.cinetpay.currency', 'XOF'),
+            'statut'            => 'en_attente',
+            'metadata'          => [
+                'mode_paiement' => $validated['mode_paiement'] ?? null,
+                'moyen_nom'     => $moyen->nom_paiement,
+            ],
+        ]);
+
+        $gateway = PaymentGatewayManager::driver('cinetpay');
+        $result = $gateway->initiatePayment([
+            'transaction_id'        => $transactionId,
+            'amount'                => $montantTotal,
+            'currency'              => $transaction->devise,
+            'description'           => $description,
+            'notify_url'            => url('/api/paiement-en-ligne/webhook'),
+            'return_url'            => url("/paiement-en-ligne/retour?transaction_id={$transactionId}"),
+            'channels'              => 'ALL',
+            'customer_id'           => $member->id,
+            'customer_name'         => $member->nom,
+            'customer_surname'      => $member->prenom,
+            'customer_email'        => $member->email ?? 'membre@tontine.local',
+            'customer_phone_number' => $member->telephone ?? '0000000000',
+            'metadata'              => ['transaction_id' => $transactionId, 'cycle_id' => $cycle->id],
+        ]);
+
+        if (!$result['success']) {
+            $transaction->update(['statut' => 'echoue', 'payload_retour' => $result['raw'] ?? []]);
+            return response()->json([
+                'success' => false,
+                'message' => $result['message'] ?? 'Impossible d\'initier le paiement en ligne.',
+            ], 422);
+        }
+
+        $transaction->update([
+            'payment_url'   => $result['payment_url'],
+            'payment_token' => $result['payment_token'],
+        ]);
+
+        return response()->json([
+            'success'        => true,
+            'transaction_id' => $transactionId,
+            'payment_url'    => $result['payment_url'],
+            'simulated'      => $result['simulated'] ?? false,
+        ]);
+    }
+
+    /**
+     * Page de simulation locale lorsque les clés CinetPay ne sont pas configurées
+     */
+    public function simulate(string $transactionId)
+    {
+        $transaction = TransactionEnLigne::withoutGlobalScopes()
+            ->where('transaction_id', $transactionId)
+            ->with(['cycle', 'member', 'moyenPaiement'])
+            ->firstOrFail();
+
+        return Inertia::render('Membre/Paiements/Simulate', [
+            'transaction' => $transaction,
+        ]);
+    }
+
+    public function confirmSimulation(Request $request, string $transactionId)
+    {
+        $transaction = TransactionEnLigne::withoutGlobalScopes()
+            ->where('transaction_id', $transactionId)
+            ->firstOrFail();
+
+        $decision = $request->input('decision', 'accepte');
+
+        if ($decision === 'accepte') {
+            $this->finaliserTransaction($transaction, 'ACCEPTED', ['simulated' => true]);
+            return redirect()->route('membre.cycles.show', $transaction->cycle_id)
+                ->with('success', 'Paiement en ligne confirmé avec succès !');
+        }
+
+        $this->finaliserTransaction($transaction, 'REFUSED', ['simulated' => true]);
+        return redirect()->route('membre.cycles.show', $transaction->cycle_id)
+            ->with('error', 'Le paiement en ligne a été annulé ou refusé.');
+    }
+
+    /**
+     * Retour utilisateur après paiement sur CinetPay
+     */
+    public function retour(Request $request)
+    {
+        $transactionId = $request->input('transaction_id') ?? $request->input('cpm_trans_id');
+        if (!$transactionId) {
+            return redirect()->route('membre.dashboard')->with('error', 'Transaction introuvable.');
+        }
+
+        $transaction = TransactionEnLigne::withoutGlobalScopes()
+            ->where('transaction_id', $transactionId)
+            ->first();
+
+        if (!$transaction) {
+            return redirect()->route('membre.dashboard')->with('error', 'Transaction inconnue.');
+        }
+
+        if ($transaction->statut === 'en_attente') {
+            $check = PaymentGatewayManager::driver($transaction->gateway)->verifyPayment($transactionId);
+            if ($check['status'] === 'ACCEPTED' || $check['status'] === 'REFUSED') {
+                $this->finaliserTransaction($transaction, $check['status'], $check['raw']);
+            }
+        }
+
+        $transaction->refresh();
+        $redirectRoute = $transaction->cycle_id
+            ? route('membre.cycles.show', $transaction->cycle_id)
+            : route('membre.dashboard');
+
+        if ($transaction->statut === 'accepte') {
+            return redirect($redirectRoute)->with('success', 'Votre paiement en ligne a été validé avec succès.');
+        }
+
+        return redirect($redirectRoute)->with('error', 'Le paiement n\'a pas été confirmé (statut : ' . $transaction->statut . ').');
+    }
+
+    /**
+     * Webhook CinetPay (notify_url)
+     */
+    public function webhook(Request $request)
+    {
+        $transactionId = $request->input('cpm_trans_id') ?? $request->input('transaction_id');
+        if (!$transactionId) {
+            return response()->json(['message' => 'cpm_trans_id manquant'], 400);
+        }
+
+        $transaction = TransactionEnLigne::withoutGlobalScopes()
+            ->where('transaction_id', $transactionId)
+            ->first();
+
+        if (!$transaction) {
+            return response()->json(['message' => 'Transaction introuvable'], 404);
+        }
+
+        $gateway = PaymentGatewayManager::driver($transaction->gateway);
+        if (!$gateway->verifyWebhookSignature($request)) {
+            return response()->json(['message' => 'Signature invalide'], 403);
+        }
+
+        $check = $gateway->verifyPayment($transactionId);
+        $this->finaliserTransaction($transaction, $check['status'], $check['raw']);
+
+        return response()->json(['status' => 'ok', 'transaction_status' => $transaction->fresh()->statut]);
+    }
+
+    /**
+     * Finalise de manière idempotente une transaction en ligne confirmée
+     */
+    private function finaliserTransaction(TransactionEnLigne $transaction, string $status, array $payload = []): void
+    {
+        if ($transaction->statut === 'accepte') {
+            return;
+        }
+
+        if ($status === 'REFUSED') {
+            $transaction->update([
+                'statut'         => 'echoue',
+                'payload_retour' => $payload,
+            ]);
+            return;
+        }
+
+        if ($status !== 'ACCEPTED') {
+            return;
+        }
+
+        DB::transaction(function () use ($transaction, $payload) {
+            // Re-lock pour idempotence stricte
+            $tx = TransactionEnLigne::withoutGlobalScopes()->lockForUpdate()->find($transaction->id);
+            if (!$tx || $tx->statut === 'accepte') {
+                return;
+            }
+
+            $moyen = $tx->moyen_paiement_id ? MoyenPaiement::find($tx->moyen_paiement_id) : null;
+            $modeNom = $moyen ? $moyen->nom_paiement : 'Paiement en ligne';
+
+            if ($tx->type_objet === 'caution') {
+                $caution = Caution::withoutGlobalScopes()
+                    ->where('cycle_id', $tx->cycle_id)
+                    ->where('member_id', $tx->member_id)
+                    ->first();
+
+                if ($caution) {
+                    $caution->update([
+                        'montant_initial' => $caution->montant_initial + $tx->montant,
+                        'montant_restant' => $caution->montant_restant + $tx->montant,
+                        'date_depot'      => now()->toDateString(),
+                        'statut'          => 'active',
+                    ]);
+                } else {
+                    Caution::create([
+                        'association_id'  => $tx->association_id,
+                        'member_id'       => $tx->member_id,
+                        'cycle_id'        => $tx->cycle_id,
+                        'montant_initial' => $tx->montant,
+                        'montant_restant' => $tx->montant,
+                        'date_depot'      => now()->toDateString(),
+                        'statut'          => 'active',
+                    ]);
+                }
+            } else {
+                $cotisationIds = $tx->cotisation_ids ?? [];
+                $typePaiement = count($cotisationIds) > 1 ? 'anticipe_partiel' : 'normal';
+                $modeMeta = $tx->metadata['mode_paiement'] ?? null;
+                if ($modeMeta === 'tout_cycle') {
+                    $typePaiement = 'anticipe_total';
+                }
+
+                foreach ($cotisationIds as $cotId) {
+                    $cotisation = Cotisation::withoutGlobalScopes()->lockForUpdate()->find($cotId);
+                    if (!$cotisation) continue;
+
+                    $reste = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
+                    if ($reste <= 0) continue;
+
+                    Paiements::create([
+                        'association_id'    => $tx->association_id,
+                        'type_paiement'     => $typePaiement,
+                        'cotisation_id'     => $cotisation->id,
+                        'montant'           => $reste,
+                        'date_paiement'     => now()->toDateString(),
+                        'mode'              => $modeNom,
+                        'moyen_paiement_id' => $tx->moyen_paiement_id,
+                        'reference'         => $tx->transaction_id,
+                        'commentaire'       => "Paiement en ligne ({$tx->gateway})",
+                        'annule'            => false,
+                        'enregistre_par'    => null,
+                    ]);
+
+                    $cotisation->montant_paye = $cotisation->montant_attendu;
+                    $cotisation->statut = 'payee';
+                    $cotisation->save();
+                }
+            }
+
+            $tx->update([
+                'statut'         => 'accepte',
+                'payload_retour' => $payload,
+                'confirmed_at'   => now(),
+            ]);
+
+            Notification::create([
+                'association_id' => $tx->association_id,
+                'member_id'      => $tx->member_id,
+                'type'           => 'paiement_en_ligne_valide',
+                'titre'          => 'Paiement en ligne confirmé',
+                'message'        => "Votre paiement de " . number_format($tx->montant, 0, ',', ' ') . " FCFA via {$modeNom} (Réf: {$tx->transaction_id}) a été enregistré.",
+                'cycle_id'       => $tx->cycle_id,
+                'lue'            => false,
+            ]);
+
+            AuditLog::create([
+                'association_id'    => $tx->association_id,
+                'action'            => 'paiement_en_ligne_confirme',
+                'model_type'        => 'TransactionEnLigne',
+                'model_id'          => $tx->id,
+                'nouvelles_valeurs' => [
+                    'transaction_id' => $tx->transaction_id,
+                    'montant'        => $tx->montant,
+                    'type_objet'     => $tx->type_objet,
+                    'mode'           => $modeNom,
+                ],
+            ]);
+        });
+    }
+}

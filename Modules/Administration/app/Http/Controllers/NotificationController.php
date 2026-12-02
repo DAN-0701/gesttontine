@@ -14,7 +14,19 @@ class NotificationController extends Controller
      */
     public function index()
     {
-        $notifications = Notification::orderBy('created_at', 'desc')
+        $user = Auth::user();
+        $query = Notification::orderBy('created_at', 'desc');
+
+        if ($user && $user->association_id !== null) {
+            $query->where(function ($q) use ($user) {
+                $q->where('association_id', $user->association_id)
+                  ->orWhereNull('association_id');
+            })->where(function ($q) use ($user) {
+                $q->whereNull('user_id')->orWhere('user_id', $user->id);
+            });
+        }
+
+        $notifications = (clone $query)
             ->limit(30)
             ->get()
             ->map(fn($n) => [
@@ -28,7 +40,7 @@ class NotificationController extends Controller
                 'created_at' => $n->created_at ? $n->created_at->diffForHumans() : null,
             ]);
 
-        $nonLues = Notification::where('lue', false)->count();
+        $nonLues = (clone $query)->where('lue', false)->count();
 
         return response()->json([
             'notifications' => $notifications,
@@ -50,7 +62,15 @@ class NotificationController extends Controller
      */
     public function marquerToutesLues()
     {
-        Notification::where('lue', false)->update(['lue' => true]);
+        $user = Auth::user();
+        $query = Notification::where('lue', false);
+        if ($user && $user->association_id !== null) {
+            $query->where(function ($q) use ($user) {
+                $q->where('association_id', $user->association_id)
+                  ->orWhereNull('association_id');
+            });
+        }
+        $query->update(['lue' => true]);
         return response()->json(['success' => true, 'message' => 'Toutes les notifications marquées comme lues.']);
     }
 }

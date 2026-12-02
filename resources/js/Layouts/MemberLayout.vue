@@ -1,118 +1,79 @@
 <template>
     <div class="min-h-screen bg-[#F5F5F0] flex flex-col font-sans">
-        <!-- 1. Top Navbar -->
+        <!-- 1. Top Navbar (Identique aux autres espaces : Recherche + Notifications + ProfileDropdown) -->
         <header class="h-16 bg-white border-b border-gray-200 px-6 flex items-center justify-between sticky top-0 z-40">
-            <!-- Brand & Espace Membre -->
-            <div class="flex items-center gap-4">
+            <!-- Logo / Brand & Champ de recherche -->
+            <div class="flex items-center gap-6">
                 <Link href="/membre/dashboard" class="flex items-center gap-2 text-xl font-bold text-[#1B6B4A]">
                     <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
-                    <span>GestTontine</span>
-                </Link>
-                <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold border border-emerald-200">
-                    Espace Membre
-                </span>
-            </div>
-
-            <!-- Recherche & Profil -->
-            <div class="flex items-center gap-4">
-                <!-- Profil dropdown trigger -->
-                <div class="relative">
-                    <button
-                        type="button"
-                        @click="showProfileDrawer = !showProfileDrawer"
-                        class="flex items-center gap-2 p-1.5 pr-3 rounded-full border border-gray-200 bg-gray-50 hover:bg-white hover:border-[#1B6B4A] transition-all cursor-pointer"
-                    >
-                        <div class="w-8 h-8 rounded-full bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-xs">
-                            {{ initials }}
-                        </div>
-                        <span class="text-xs font-bold text-gray-800">{{ memberName }}</span>
-                        <svg class="w-3.5 h-3.5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                        </svg>
-                    </button>
-                </div>
-            </div>
-        </header>
-
-        <!-- Section Profil déroulante SOUS la navbar -->
-        <Transition name="slide-down">
-            <div v-if="showProfileDrawer" class="bg-white border-b border-gray-300 shadow-md p-6 z-30">
-                <div class="max-w-4xl mx-auto flex flex-col md:flex-row gap-8 justify-between">
-                    <div class="flex-1">
-                        <h3 class="text-base font-bold text-gray-900 mb-1">Mon profil participant</h3>
-                        <p class="text-xs text-gray-500 mb-4">Consultez et mettez à jour vos coordonnées personnelles.</p>
-
-                        <form @submit.prevent="updateProfile" class="space-y-4">
-                            <div class="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label class="block text-xs font-semibold text-gray-700 mb-1">Nom</label>
-                                    <input v-model="profileForm.nom" type="text" required class="w-full px-3 py-2 border rounded-lg text-xs" />
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-semibold text-gray-700 mb-1">Prénom</label>
-                                    <input v-model="profileForm.prenom" type="text" required class="w-full px-3 py-2 border rounded-lg text-xs" />
-                                </div>
-                            </div>
-
-                            <div class="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label class="block text-xs font-semibold text-gray-700 mb-1">Téléphone (10 chiffres)</label>
-                                    <input v-model="profileForm.telephone" type="text" maxlength="10" required class="w-full px-3 py-2 border rounded-lg text-xs" />
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-semibold text-gray-700 mb-1">Adresse</label>
-                                    <input v-model="profileForm.adresse" type="text" class="w-full px-3 py-2 border rounded-lg text-xs" />
-                                </div>
-                            </div>
-
-                            <!-- Changement de mot de passe avec ancien mot de passe obligatoire -->
-                            <div class="pt-3 border-t border-gray-100">
-                                <p class="text-xs font-bold text-gray-800 mb-2">Changer mon mot de passe (optionnel)</p>
-                                <div class="grid grid-cols-2 gap-4">
-                                    <div>
-                                        <label class="block text-xs font-semibold text-gray-700 mb-1">Ancien mot de passe</label>
-                                        <input v-model="profileForm.old_password" type="password" placeholder="Requis pour changer de mdp" class="w-full px-3 py-2 border rounded-lg text-xs" />
-                                    </div>
-                                    <div>
-                                        <label class="block text-xs font-semibold text-gray-700 mb-1">Nouveau mot de passe</label>
-                                        <input v-model="profileForm.new_password" type="password" placeholder="8 caractères minimum" class="w-full px-3 py-2 border rounded-lg text-xs" />
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="flex items-center gap-3 pt-2">
-                                <button type="submit" :disabled="profileForm.processing" class="px-5 py-2 rounded-lg bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold cursor-pointer">
-                                    {{ profileForm.processing ? 'Enregistrement...' : 'Enregistrer mes informations' }}
-                                </button>
-                                <button type="button" @click="showProfileDrawer = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50">
-                                    Fermer
-                                </button>
-                            </div>
-                        </form>
+                    <div class="flex flex-col">
+                        <span class="leading-tight">Tontine</span>
+                        <span class="text-[10px] text-gray-500 font-semibold leading-tight">
+                            {{ memberAssociation || 'Espace Membre' }}
+                        </span>
                     </div>
+                </Link>
 
-                    <!-- Déconnexion -->
-                    <div class="w-full md:w-64 border-t md:border-t-0 md:border-l border-gray-200 md:pl-6 flex flex-col justify-between">
-                        <div>
-                            <p class="text-xs font-bold text-gray-900 mb-1">Session active</p>
-                            <p class="text-xs text-gray-500">Connecté en tant que membre de votre tontine.</p>
-                        </div>
+                <!-- Champ de recherche menus Navbar -->
+                <div class="relative w-64 md:w-80 hidden sm:block">
+                    <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                        </svg>
+                    </div>
+                    <input
+                        v-model="navSearch"
+                        @focus="showSearchDropdown = true"
+                        type="text"
+                        placeholder="Rechercher un menu..."
+                        class="w-full pl-9 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] focus:bg-white transition-all"
+                    />
+                    <div
+                        v-if="showSearchDropdown && filteredNavItems.length > 0"
+                        class="absolute left-0 right-0 mt-1.5 bg-white border border-gray-100 rounded-xl shadow-lg z-50 py-1 overflow-hidden"
+                    >
                         <button
+                            v-for="item in filteredNavItems"
+                            :key="item.href"
                             type="button"
-                            @click="logout"
-                            class="w-full mt-4 py-2.5 px-4 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
+                            @click="selectMenuItem(item)"
+                            class="w-full text-left px-4 py-2.5 text-xs text-gray-700 hover:bg-[#E8F0EC] hover:text-[#1B6B4A] flex items-center justify-between transition-colors cursor-pointer"
                         >
-                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                            </svg>
-                            <span>Se déconnecter</span>
+                            <span class="font-semibold">{{ item.label }}</span>
+                            <span class="text-[10px] text-gray-400">Espace Membre</span>
                         </button>
                     </div>
                 </div>
             </div>
-        </Transition>
+
+            <!-- Partie Droite : Notifications + ProfileDropdown aligné à droite sous la navbar -->
+            <div class="flex items-center gap-3">
+                <div class="relative" ref="notifDropdownRef">
+                    <button
+                        type="button"
+                        @click="toggleNotifs"
+                        class="p-2 rounded-full border border-gray-200 bg-gray-50 hover:bg-white hover:border-[#1B6B4A] text-gray-600 hover:text-[#1B6B4A] transition-all relative cursor-pointer"
+                        title="Notifications"
+                    >
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                        </svg>
+                    </button>
+                    <div
+                        v-if="showNotifsDropdown"
+                        class="absolute right-0 mt-2 w-80 bg-white border border-gray-200 rounded-2xl shadow-xl z-50 p-4 text-xs text-gray-600"
+                    >
+                        <p class="font-bold text-gray-900 mb-2">Notifications</p>
+                        <p class="text-gray-400 text-center py-4">Consultez vos cycles et paiements pour voir les dernières alertes.</p>
+                    </div>
+                </div>
+
+                <!-- Menu Profil déroulant à droite sous la navbar (identique à Admin & Super Admin) -->
+                <ProfileDropdown />
+            </div>
+        </header>
 
         <!-- Main Body: Sidebar + Content -->
         <div class="flex flex-1">
@@ -155,20 +116,14 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
-import { Link, usePage, useForm } from '@inertiajs/vue3'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { Link, router, usePage } from '@inertiajs/vue3'
+import ProfileDropdown from '@/Components/ProfileDropdown.vue'
 
 const page = usePage()
-const showProfileDrawer = ref(false)
 
-const memberName = computed(() => {
-    return page.props.auth?.member?.name || page.props.member?.nom || 'Mon Profil'
-})
-
-const initials = computed(() => {
-    const n = memberName.value || 'MB'
-    const parts = n.split(' ')
-    return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : n.slice(0, 2).toUpperCase()
+const memberAssociation = computed(() => {
+    return page.props.auth?.member?.association_nom || null
 })
 
 const navItems = [
@@ -183,33 +138,36 @@ function isActive(href) {
     return page.url === href || page.url.startsWith(href)
 }
 
-const profileForm = useForm({
-    nom: page.props.member?.nom || '',
-    prenom: page.props.member?.prenom || '',
-    telephone: page.props.member?.telephone || '',
-    adresse: page.props.member?.adresse || '',
-    old_password: '',
-    new_password: '',
+const navSearch = ref('')
+const showSearchDropdown = ref(false)
+const showNotifsDropdown = ref(false)
+const notifDropdownRef = ref(null)
+
+const filteredNavItems = computed(() => {
+    const q = navSearch.value.trim().toLowerCase()
+    if (!q) return []
+    return navItems.filter(i => i.label.toLowerCase().includes(q))
 })
 
-function updateProfile() {
-    profileForm.post('/membre/profil', {
-        onSuccess: () => {
-            profileForm.old_password = ''
-            profileForm.new_password = ''
-            showProfileDrawer.value = false
-        }
-    })
+function selectMenuItem(item) {
+    navSearch.value = ''
+    showSearchDropdown.value = false
+    router.visit(item.href)
 }
 
-async function logout() {
-    await fetch('/logout', {
-        method: 'POST',
-        headers: {
-            'X-Requested-With': 'XMLHttpRequest',
-            'Content-Type': 'application/json',
-        }
-    })
-    window.location.href = '/login'
+function toggleNotifs() {
+    showNotifsDropdown.value = !showNotifsDropdown.value
 }
+
+function handleClickOutside(e) {
+    if (notifDropdownRef.value && !notifDropdownRef.value.contains(e.target)) {
+        showNotifsDropdown.value = false
+    }
+    if (!e.target.closest('.relative')) {
+        showSearchDropdown.value = false
+    }
+}
+
+onMounted(() => document.addEventListener('click', handleClickOutside))
+onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 </script>
