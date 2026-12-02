@@ -5,8 +5,13 @@ namespace Modules\Members\Http\Controllers;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Inertia\Inertia;
 use Modules\Members\Models\members;
+use Modules\Association\Models\MemberAccount;
+use Modules\Association\Models\StatutMembre;
+use Modules\Association\Models\TypePieceIdentite;
+use Modules\Association\Models\AuditLog;
 
 class MembersController extends Controller
 {
@@ -69,7 +74,19 @@ class MembersController extends Controller
     {
         $this->checkGestionnaire();
 
-        return Inertia::render('Membres/Create');
+        $assocId = Auth::user()?->association_id;
+        $statuts = StatutMembre::all();
+        $typesPieces = TypePieceIdentite::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->where('association_id', $assocId)->orWhereNull('association_id');
+            })
+            ->where('statut', true)
+            ->get();
+
+        return Inertia::render('Membres/Create', [
+            'statuts'     => $statuts,
+            'typesPieces' => $typesPieces,
+        ]);
     }
 
     /**
@@ -79,17 +96,69 @@ class MembersController extends Controller
     {
         $this->checkGestionnaire();
 
+        $assocId = Auth::user()?->association_id;
+
         $data = $request->validate([
-            'nom'           => 'required|string',
-            'prenom'        => 'required|string',
-            'email'         => 'nullable|email|unique:members,email',
-            'telephone'     => 'required|unique:members,telephone',
-            'adresse'       => 'required|string',
-            'date_adhesion' => 'required|date',
-            'statut'        => 'required|in:actif,desactive'
+            'nom'                    => 'required|string|max:100',
+            'prenom'                 => 'required|string|max:100',
+            'email'                  => 'required|email|unique:members,email',
+            'telephone'              => 'required|string|size:10|unique:members,telephone',
+            'adresse'                => 'required|string',
+            'date_adhesion'          => 'required|date',
+            'statut_id'              => 'nullable|exists:statuts_membres,id',
+            'statut'                 => 'nullable|in:actif,desactive,radie,suspendu',
+            'type_piece_identite'    => 'nullable|string',
+            'numero_piece_identite'  => 'nullable|string',
+            'password'               => 'nullable|string|min:8',
+        ], [
+            'telephone.size'         => 'Le numéro de téléphone doit comporter exactement 10 chiffres.',
+            'email.required'         => 'L\'adresse email est obligatoire pour créer le compte membre.',
+            'password.min'           => 'Le mot de passe du membre doit comporter au moins 8 caractères.',
         ]);
 
-        $member = members::create($data);
+        $statutCode = $data['statut'] ?? 'actif';
+        if (!empty($data['statut_id'])) {
+            $sm = StatutMembre::find($data['statut_id']);
+            if ($sm) $statutCode = $sm->code_statut;
+        }
+
+        $member = members::create([
+            'association_id'        => $assocId,
+            'nom'                   => $data['nom'],
+            'prenom'                => $data['prenom'],
+            'email'                 => $data['email'],
+            'telephone'             => $data['telephone'],
+            'adresse'               => $data['adresse'],
+            'date_adhesion'         => $data['date_adhesion'],
+            'statut'                => in_array($statutCode, ['actif', 'desactive']) ? $statutCode : 'actif',
+            'statut_id'             => $data['statut_id'] ?? null,
+            'type_piece_identite'   => $data['type_piece_identite'] ?? null,
+            'numero_piece_identite' => $data['numero_piece_identite'] ?? null,
+            'user_id'               => Auth::id(),
+        ]);
+
+        // Mot de passe du compte membre : défini par le gestionnaire ou généré par défaut
+        $memberPassword = !empty($data['password']) ? $data['password'] : 'Tontine2026!#';
+
+        // Création automatique du compte d'accès pour l'espace membre
+        MemberAccount::create([
+            'member_id'             => $member->id,
+            'login'                 => $member->email,
+            'password'              => Hash::make($memberPassword),
+            'actif'                 => true,
+            'force_password_change' => false,
+        ]);
+
+        // Journal d'audit
+        AuditLog::create([
+            'association_id'    => $assocId,
+            'user_id'           => Auth::id(),
+            'action'            => 'creation_membre',
+            'model_type'        => 'Member',
+            'model_id'          => $member->id,
+            'nouvelles_valeurs' => $member->toArray(),
+            'ip_address'        => $request->ip(),
+        ]);
 
         if ($request->wantsJson()) {
             return response()->json([
@@ -109,8 +178,19 @@ class MembersController extends Controller
     {
         $this->checkPermission('modifier_membre');
 
+        $assocId = Auth::user()?->association_id;
+        $statuts = StatutMembre::all();
+        $typesPieces = TypePieceIdentite::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->where('association_id', $assocId)->orWhereNull('association_id');
+            })
+            ->where('statut', true)
+            ->get();
+
         return Inertia::render('Membres/Edit', [
-            'member' => $member
+            'member'      => $member,
+            'statuts'     => $statuts,
+            'typesPieces' => $typesPieces,
         ]);
     }
 
@@ -127,13 +207,15 @@ class MembersController extends Controller
         $this->checkPermission('modifier_membre');
 
         $data = $request->validate([
-            'nom'           => 'required|string',
-            'prenom'        => 'required|string',
-            'telephone'     => 'required|unique:members,telephone,' . $member->id,
-            'email'         => 'nullable|email|unique:members,email,' . $member->id,
-            'adresse'       => 'required|string',
-            'date_adhesion' => 'required|date',
-            'statut'        => 'required|in:actif,desactive'
+            'nom'                   => 'required|string',
+            'prenom'                => 'required|string',
+            'telephone'             => 'required|unique:members,telephone,' . $member->id,
+            'email'                 => 'nullable|email|unique:members,email,' . $member->id,
+            'adresse'               => 'required|string',
+            'date_adhesion'         => 'required|date',
+            'statut'                => 'required|in:actif,desactive,radie,suspendu',
+            'type_piece_identite'   => 'nullable|string',
+            'numero_piece_identite' => 'nullable|string',
         ]);
 
         $member->update($data);

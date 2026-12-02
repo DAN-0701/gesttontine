@@ -84,7 +84,31 @@
                         <p v-if="form.errors.adresse" class="mt-1 text-xs text-red-600">{{ form.errors.adresse }}</p>
                     </div>
 
-                    <!-- Row 4: Date d'adhésion & Statut -->
+                    <!-- Row 4: Pièce d'identité dynamique -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-900 mb-1.5">Type de pièce d'identité</label>
+                            <select
+                                v-model="form.type_piece_identite"
+                                class="w-full px-4 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            >
+                                <option v-for="piece in typesPiecesList" :key="piece.code_piece" :value="piece.code_piece">
+                                    {{ piece.nom_piece }}
+                                </option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-900 mb-1.5">Numéro de pièce d'identité</label>
+                            <input
+                                v-model="form.numero_piece_identite"
+                                type="text"
+                                placeholder="ex: CI00293849"
+                                class="w-full px-4 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            />
+                        </div>
+                    </div>
+
+                    <!-- Row 5: Date d'adhésion & Statut -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div>
                             <label class="block text-xs font-semibold text-gray-900 mb-1.5">Date d'adhésion</label>
@@ -131,6 +155,7 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { Link, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
@@ -138,7 +163,21 @@ const props = defineProps({
     member: {
         type: Object,
         required: true,
+    },
+    statuts: Array,
+    typesPieces: Array,
+})
+
+const typesPiecesList = computed(() => {
+    if (props.typesPieces && props.typesPieces.length > 0) {
+        return props.typesPieces
     }
+    return [
+        { code_piece: 'CNI', nom_piece: 'Carte Nationale d\'Identité (CNI)' },
+        { code_piece: 'PASSEPORT', nom_piece: 'Passeport' },
+        { code_piece: 'PERMIS', nom_piece: 'Permis de conduire' },
+        { code_piece: 'AUTRE', nom_piece: 'Autre' },
+    ]
 })
 
 // Pré-remplissage avec les anciennes valeurs du membre
@@ -148,6 +187,8 @@ const form = useForm({
     telephone: props.member?.telephone || '',
     email: props.member?.email || '',
     adresse: props.member?.adresse || '',
+    type_piece_identite: props.member?.type_piece_identite || (typesPiecesList.value[0]?.code_piece || 'CNI'),
+    numero_piece_identite: props.member?.numero_piece_identite || '',
     date_adhesion: props.member?.date_adhesion || '',
     statut: props.member?.statut || 'actif',
 })

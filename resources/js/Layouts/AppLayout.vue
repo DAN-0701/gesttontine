@@ -11,7 +11,10 @@
                     <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
-                    <span>Tontine</span>
+                    <div class="flex flex-col">
+                        <span class="leading-tight">Tontine</span>
+                        <span v-if="currentUser.association_nom" class="text-[10px] text-gray-500 font-semibold leading-tight">{{ currentUser.association_nom }}</span>
+                    </div>
                 </Link>
 
                 <!-- Champ de recherche menus Navbar (Demande 2) -->
@@ -148,28 +151,8 @@
                     </Transition>
                 </div>
 
-                <button
-                    type="button"
-                    @click="showProfileModal = true"
-                    class="flex items-center gap-2.5 p-1.5 pr-3 rounded-full border border-gray-200 bg-gray-50 hover:bg-white hover:border-[#1B6B4A] transition-all cursor-pointer group"
-                    title="Mon compte"
-                >
-                    <!-- Icône User -->
-                    <div class="w-8 h-8 rounded-full bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-xs shadow-xs">
-                        {{ userInitials }}
-                    </div>
-                    <div class="text-left hidden sm:block">
-                        <p class="text-xs font-bold text-gray-900 group-hover:text-[#1B6B4A] leading-tight">
-                            {{ currentUser.name }}
-                        </p>
-                        <p class="text-[10px] text-gray-500 capitalize leading-tight">
-                            {{ currentUser.role }}
-                        </p>
-                    </div>
-                    <svg class="w-3.5 h-3.5 text-gray-400 group-hover:text-[#1B6B4A]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                    </svg>
-                </button>
+                <!-- Volet Profil à Droite (options modif & déconnexion) -->
+                <ProfileDropdown />
             </div>
         </header>
 
@@ -250,140 +233,6 @@
                 <slot />
             </main>
         </div>
-
-        <!-- 4. Modal Détails & Édition Utilisateur (Demande 2) -->
-        <div
-            v-if="showProfileModal"
-            class="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 backdrop-blur-xs animate-in fade-in duration-150"
-            @click.self="showProfileModal = false"
-        >
-            <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5">
-                <!-- En-tête -->
-                <div class="flex items-center justify-between border-b border-gray-100 pb-3">
-                    <h3 class="text-lg font-bold text-gray-900">
-                        {{ isEditingProfile ? 'Modifier mes informations' : 'Mon profil utilisateur' }}
-                    </h3>
-                    <button
-                        @click="showProfileModal = false"
-                        class="text-gray-400 hover:text-gray-600 text-sm font-bold p-1 cursor-pointer"
-                    >
-                        &times;
-                    </button>
-                </div>
-
-                <!-- Mode Consultation du Profil -->
-                <div v-if="!isEditingProfile" class="space-y-4">
-                    <div>
-                        <span class="text-xs text-gray-400 font-medium">Nom complet</span>
-                        <p class="text-sm font-bold text-gray-900">{{ currentUser.name }}</p>
-                    </div>
-
-                    <div>
-                        <span class="text-xs text-gray-400 font-medium">Adresse email</span>
-                        <p class="text-sm font-medium text-gray-800">{{ currentUser.email }}</p>
-                    </div>
-
-                    <div>
-                        <span class="text-xs text-gray-400 font-medium">Rôle</span>
-                        <div class="mt-1">
-                            <span
-                                :class="[
-                                    'inline-block px-3 py-0.5 rounded-full text-xs font-semibold',
-                                    currentUser.role === 'administrateur'
-                                        ? 'bg-purple-100 text-purple-700'
-                                        : currentUser.role === 'gestionnaire'
-                                        ? 'bg-[#155A3E] text-white'
-                                        : 'bg-blue-100 text-blue-700'
-                                ]"
-                            >
-                                {{ currentUser.role === 'administrateur' ? 'Super Administrateur' : (currentUser.role === 'gestionnaire' ? 'Gestionnaire' : 'Trésorier') }}
-                            </span>
-                        </div>
-                    </div>
-
-                    <!-- Actions -->
-                    <div class="pt-3 border-t border-gray-100 flex flex-col gap-2">
-                        <button
-                            type="button"
-                            @click="startEditProfile"
-                            class="w-full py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                            </svg>
-                            Modifier mes informations
-                        </button>
-
-                        <button
-                            type="button"
-                            @click="handleLogout"
-                            :disabled="isLoggingOut"
-                            class="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg shadow-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                            </svg>
-                            {{ isLoggingOut ? 'Déconnexion...' : 'Se déconnecter' }}
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Mode Édition du Profil (Demande 2: updateall + déconnexion auto) -->
-                <form v-else @submit.prevent="submitProfileUpdate" class="space-y-4">
-                    <div>
-                        <label class="block text-xs font-semibold text-gray-800 mb-1">Nom complet</label>
-                        <input
-                            v-model="profileForm.name"
-                            type="text"
-                            required
-                            class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm font-medium focus:ring-2 focus:ring-[#1B6B4A]"
-                        />
-                    </div>
-
-                    <div>
-                        <label class="block text-xs font-semibold text-gray-800 mb-1">Adresse email</label>
-                        <input
-                            v-model="profileForm.email"
-                            type="email"
-                            required
-                            class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm font-medium focus:ring-2 focus:ring-[#1B6B4A]"
-                        />
-                    </div>
-
-                    <div>
-                        <label class="block text-xs font-semibold text-gray-800 mb-1">Nouveau mot de passe (facultatif)</label>
-                        <input
-                            v-model="profileForm.password"
-                            type="password"
-                            placeholder="Laisser vide pour conserver le mot de passe actuel"
-                            class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm font-medium focus:ring-2 focus:ring-[#1B6B4A]"
-                        />
-                        <p class="text-[11px] text-gray-500 mt-1">Au moins 8 caractères si modifié.</p>
-                    </div>
-
-                    <div class="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">
-                        Attention : après la mise à jour, vous serez automatiquement déconnecté et redirigé vers la page de connexion.
-                    </div>
-
-                    <div class="flex items-center gap-3 pt-2">
-                        <button
-                            type="submit"
-                            :disabled="profileForm.processing"
-                            class="flex-1 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
-                        >
-                            {{ profileForm.processing ? 'Enregistrement...' : 'Enregistrer et se reconnecter' }}
-                        </button>
-                        <button
-                            type="button"
-                            @click="isEditingProfile = false"
-                            class="px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
-                        >
-                            Annuler
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
     </div>
 </template>
 
@@ -391,6 +240,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Link, router, usePage, useForm } from '@inertiajs/vue3'
 import ProgressBar from '@/Components/ProgressBar.vue'
+import ProfileDropdown from '@/Components/ProfileDropdown.vue'
 
 const page = usePage()
 
@@ -418,17 +268,36 @@ const userInitials = computed(() => {
 const menuItems = computed(() => {
     const items = [
         { href: '/dashboard', label: 'Tableau de bord', icon: 'dashboard', category: 'Navigation' },
-        { href: '/membres', label: 'Membres', icon: 'members', category: 'Gestion' },
-        { href: '/cycles', label: 'Cycles', icon: 'cycles', category: 'Gestion' },
     ]
-    const canAccessUsers = currentUser.value.role === 'administrateur' ||
-        (page.props.auth?.user?.permissions ? !!page.props.auth.user.permissions.creer_utilisateur : currentUser.value.role === 'gestionnaire')
-    if (canAccessUsers) {
+    const userPerms = page.props.auth?.user?.permissions || {}
+    const isAdmin = currentUser.value.role === 'administrateur' || currentUser.value.is_association_admin || currentUser.value.is_super_admin
+
+    // Membres
+    if (isAdmin || userPerms.creer_membre || userPerms.consulter) {
+        items.push({ href: '/membres', label: 'Membres', icon: 'members', category: 'Gestion' })
+    }
+
+    // Cycles
+    if (isAdmin || userPerms.creer_cycle || userPerms.demarrer_cycle || userPerms.consulter) {
+        items.push({ href: '/cycles', label: 'Cycles', icon: 'cycles', category: 'Gestion' })
+    }
+
+    // Utilisateurs
+    if (isAdmin || userPerms.creer_utilisateur) {
         items.push({ href: '/utilisateurs', label: 'Utilisateurs', icon: 'users', category: 'Administration' })
     }
-    if (currentUser.value.role === 'administrateur') {
-        items.push({ href: '/administration', label: 'Permissions', icon: 'admin', category: 'Administration' })
+
+    // Administration Association (visible uniquement pour administrateur de l'association)
+    if (isAdmin) {
+        items.push({ href: '/administration/roles', label: 'Rôles & Droits', icon: 'admin', category: 'Administration' })
+        items.push({ href: '/administration/statuts-membres', label: 'Statuts Membres', icon: 'admin', category: 'Administration' })
+        items.push({ href: '/administration/types-pieces', label: 'Types de Pièces', icon: 'admin', category: 'Administration' })
+        items.push({ href: '/administration/periodicites', label: 'Périodicités', icon: 'admin', category: 'Administration' })
+        items.push({ href: '/administration/devises', label: 'Devises', icon: 'admin', category: 'Administration' })
+        items.push({ href: '/administration/penalites-regles', label: 'Règles Pénalités', icon: 'admin', category: 'Administration' })
+        items.push({ href: '/administration/charte', label: 'Charte & Organigramme', icon: 'admin', category: 'Administration' })
     }
+
     return items
 })
 

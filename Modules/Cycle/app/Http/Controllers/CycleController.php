@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Modules\Administration\Models\Notification;
 use Modules\Cotisation\Models\Cotisation;
@@ -265,25 +266,11 @@ class CycleController extends Controller
             $periodicite = 'mensuelle';
         }
 
-        // Calcul automatique de la date de fin si non fournie
+        // Calcul automatique obligatoire de la date de fin (jamais saisie manuellement)
         $membresIds = $request->input('membres', []);
         $nbMembres = max(1, count($membresIds));
         $dateDebut = Carbon::parse($data['date_debut']);
-
-        if (empty($data['date_fin'])) {
-            // Un cycle dure le nombre de tours (1 mois pour mensuelle par défaut si 1 membre ou non spécifié)
-            if ($periodicite === 'mensuelle') {
-                $dateFin = $dateDebut->copy()->addMonths($nbMembres);
-            } elseif ($periodicite === 'trimestrielle') {
-                $dateFin = $dateDebut->copy()->addMonths($nbMembres * 3);
-            } elseif ($periodicite === 'semestrielle') {
-                $dateFin = $dateDebut->copy()->addMonths($nbMembres * 6);
-            } else {
-                $dateFin = $dateDebut->copy()->addYears($nbMembres);
-            }
-        } else {
-            $dateFin = Carbon::parse($data['date_fin']);
-        }
+        $dateFin = $this->calculerDateFinAutomatique($dateDebut, $periodicite, $nbMembres);
 
         $userId = Auth::id() ?? 1;
 
@@ -883,5 +870,136 @@ class CycleController extends Controller
         }
 
         return $count;
+    }
+
+    /**
+     * Relancer un cycle terminé (Crée une nouvelle version du cycle pour l'association)
+     */
+    public function relancerCycle(Cycle $cycle)
+    {
+        $this->checkPermission('creer_cycle');
+
+        if ($cycle->statut !== 'termine') {
+            return redirect()->back()->with('error', 'Seul un cycle terminé peut être relancé.');
+        }
+
+        $membres = $cycle->membres()->orderBy('cycle_member.rang')->get();
+        $nbMembres = max(1, $membres->count());
+
+        $dateDebut = Carbon::today()->addDay();
+        $dateFin = $this->calculerDateFinAutomatique($dateDebut, $cycle->periodicite, $nbMembres);
+
+        // Compter les relances existantes
+        $relanceCount = Cycle::where('cycle_parent_id', $cycle->id)->count() + 1;
+        $nouveauLibelle = "{$cycle->libelle} (Édition {$relanceCount})";
+
+        DB::beginTransaction();
+        try {
+            $nouveauCycle = Cycle::create([
+                'association_id'        => $cycle->association_id,
+                'cycle_parent_id'       => $cycle->id,
+                'libelle'               => $nouveauLibelle,
+                'montant_cotisation'    => $cycle->montant_cotisation,
+                'periodicite'           => $cycle->periodicite,
+                'date_debut'            => $dateDebut->toDateString(),
+                'date_fin'              => $dateFin->toDateString(),
+                'delai_tolerance_jours' => $cycle->delai_tolerance_jours,
+                'montant_penalite'      => $cycle->montant_penalite,
+                'frais_gestion'         => $cycle->frais_gestion,
+                'statut'                => 'brouillon',
+                'createur_id'           => Auth::id() ?? $cycle->createur_id,
+            ]);
+
+            // Copier les membres avec leurs rangs
+            foreach ($membres as $m) {
+                CycleMembers::create([
+                    'cycle_id'  => $nouveauCycle->id,
+                    'member_id' => $m->id,
+                    'rang'      => $m->pivot->rang,
+                ]);
+            }
+
+            DB::commit();
+
+            return redirect()->route('cycles.show', $nouveauCycle->id)->with('success', "Le cycle a été relancé avec succès : {$nouveauLibelle}.");
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->with('error', 'Erreur lors de la relance du cycle : ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Retirer un membre d'un cycle actif (Possible UNIQUEMENT s'il n'a pas été bénéficiaire d'un tour passé)
+     */
+    public function retirerMembre(Request $request, Cycle $cycle, members $membre)
+    {
+        $this->checkPermission('modifier_membre');
+
+        // Vérifier si le membre a déjà été bénéficiaire d'un tour passé
+        $aEteBeneficiairePasse = Tours::where('cycle_id', $cycle->id)
+            ->where('beneficiaire_id', $membre->id)
+            ->whereIn('statut', ['ferme', 'cloture', 'cloture_forcee', 'distribue'])
+            ->exists();
+
+        if ($aEteBeneficiairePasse) {
+            return redirect()->back()->with('error', 'Impossible de retirer ce membre : il a déjà été bénéficiaire d\'un tour passé dans ce cycle.');
+        }
+
+        DB::beginTransaction();
+        try {
+            // Retirer le membre du cycle
+            CycleMembers::where('cycle_id', $cycle->id)->where('member_id', $membre->id)->delete();
+
+            // Supprimer ses cotisations sur les tours non encore passés
+            $toursFutursIds = Tours::where('cycle_id', $cycle->id)
+                ->whereIn('statut', ['brouillon', 'en_attente', 'ouvert'])
+                ->pluck('id');
+
+            Cotisation::whereIn('tour_id', $toursFutursIds)
+                ->where('member_id', $membre->id)
+                ->where('montant_paye', 0)
+                ->delete();
+
+            // Si le membre était prévu comme bénéficiaire d'un tour futur, libérer ce tour
+            Tours::where('cycle_id', $cycle->id)
+                ->where('beneficiaire_id', $membre->id)
+                ->whereIn('statut', ['brouillon', 'en_attente'])
+                ->update(['beneficiaire_id' => null]);
+
+            // Réordonner les rangs restants
+            $restants = CycleMembers::where('cycle_id', $cycle->id)->orderBy('rang')->get();
+            foreach ($restants as $idx => $cm) {
+                $cm->update(['rang' => $idx + 1]);
+            }
+
+            // Recalculer la date de fin du cycle selon le nouveau nombre de membres
+            $nouveauNbMembres = max(1, $restants->count());
+            $nouvelleDateFin = $this->calculerDateFinAutomatique(Carbon::parse($cycle->date_debut), $cycle->periodicite, $nouveauNbMembres);
+            $cycle->update(['date_fin' => $nouvelleDateFin->toDateString()]);
+
+            DB::commit();
+
+            return redirect()->back()->with('success', "Le membre {$membre->prenom} {$membre->nom} a été retiré du cycle avec succès.");
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->with('error', 'Erreur lors du retrait du membre : ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Calcul automatique de la date de fin (Jamais saisie manuellement)
+     */
+    public function calculerDateFinAutomatique(Carbon $dateDebut, string $periodicite, int $nbMembres): Carbon
+    {
+        $per = strtolower(trim($periodicite));
+
+        return match ($per) {
+            'journalier', 'quotidien'             => $dateDebut->copy()->addDays($nbMembres),
+            'hebdomadaire'                        => $dateDebut->copy()->addWeeks($nbMembres),
+            'trimestrielle', 'trimestriel'        => $dateDebut->copy()->addMonths($nbMembres * 3),
+            'semestrielle', 'semestriel'          => $dateDebut->copy()->addMonths($nbMembres * 6),
+            'annuelle', 'annuel'                  => $dateDebut->copy()->addYears($nbMembres),
+            default                               => $dateDebut->copy()->addMonths($nbMembres), // mensuelle
+        };
     }
 }

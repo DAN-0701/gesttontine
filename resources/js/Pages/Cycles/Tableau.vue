@@ -26,6 +26,19 @@
                         </span>
                     </div>
 
+                    <!-- Action Relancer le cycle si terminé -->
+                    <button
+                        v-if="cycle?.statut === 'termine'"
+                        type="button"
+                        @click="relancerCycle"
+                        class="inline-flex items-center gap-2 px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
+                    >
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                        <span>Relancer ce cycle</span>
+                    </button>
+
                     <!-- Action Clôturer le tour courant -->
                     <button
                         v-if="canClotureTour && tourOuvert"
@@ -228,8 +241,13 @@
                                     type="number"
                                     required
                                     min="1"
-                                    class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs font-medium focus:ring-2 focus:ring-[#1B6B4A]"
+                                    :max="activeCotisation?.reste_du || cycle?.montant_cotisation"
+                                    :disabled="activeCotisation?.reste_du <= 0"
+                                    class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs font-medium focus:ring-2 focus:ring-[#1B6B4A] disabled:bg-gray-100 disabled:text-gray-400"
                                 />
+                                <p v-if="activeCotisation?.reste_du <= 0" class="text-[10px] text-emerald-600 font-semibold mt-0.5">
+                                    ✓ Montant intégralement versé pour ce tour.
+                                </p>
                             </div>
                             <div>
                                 <label class="block text-xs font-semibold text-gray-900 mb-1">Mode de règlement</label>
@@ -247,13 +265,16 @@
                         <div class="flex items-center gap-3 pt-2">
                             <button
                                 type="submit"
-                                :disabled="paymentLoading"
-                                class="flex-1 inline-flex items-center justify-center gap-2 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
+                                :disabled="paymentLoading || (activeCotisation?.reste_du <= 0)"
+                                :class="[
+                                    'flex-1 inline-flex items-center justify-center gap-2 py-2.5 text-white text-xs font-semibold rounded-lg transition-colors',
+                                    activeCotisation?.reste_du <= 0 ? 'bg-gray-400 cursor-not-allowed' : 'bg-[#1B6B4A] hover:bg-[#155A3E] cursor-pointer'
+                                ]"
                             >
                                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
                                 </svg>
-                                <span>{{ paymentLoading ? 'Enregistrement...' : 'Enregistrer le paiement' }}</span>
+                                <span>{{ activeCotisation?.reste_du <= 0 ? 'Cotisation réglée en totalité' : (paymentLoading ? 'Enregistrement...' : 'Enregistrer le paiement') }}</span>
                             </button>
                             <button
                                 type="button"
@@ -688,6 +709,12 @@ function swapMemberRang(membre, direction) {
             swapLoading.value = false
         }
     })
+}
+
+function relancerCycle() {
+    if (confirm('Confirmer la relance de ce cycle terminé ? Une nouvelle édition sera créée pour votre association.')) {
+        router.post(`/cycles/${props.cycle.id}/relancer`)
+    }
 }
 
 function formatMoney(amount) {

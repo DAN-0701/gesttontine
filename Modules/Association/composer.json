@@ -1,0 +1,30 @@
+{
+    "name": "nwidart/association",
+    "description": "",
+    "authors": [
+        {
+            "name": "Nicolas Widart",
+            "email": "n.widart@gmail.com"
+        }
+    ],
+    "extra": {
+        "laravel": {
+            "providers": [],
+            "aliases": {
+
+            }
+        }
+    },
+    "autoload": {
+        "psr-4": {
+            "Modules\\Association\\": "app/",
+            "Modules\\Association\\Database\\Factories\\": "database/factories/",
+            "Modules\\Association\\Database\\Seeders\\": "database/seeders/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Modules\\Association\\Tests\\": "tests/"
+        }
+    }
+}

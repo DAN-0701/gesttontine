@@ -2,5 +2,6 @@
     "Members": true,
     "Cycle": true,
     "Cotisation": true,
-    "Administration": true
+    "Administration": true,
+    "Association": true
 }

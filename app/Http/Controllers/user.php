@@ -8,6 +8,10 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Inertia;
 use Modules\Members\Models\members;
+use Modules\Association\Models\Role;
+use Modules\Association\Models\StatutUser;
+use Modules\Association\Models\AuditLog;
+use Modules\Association\Models\MemberAccount;
 
 class user extends Controller
 {
@@ -18,17 +22,33 @@ class user extends Controller
     {
         $authUser = Auth::user();
         if ($authUser && method_exists($authUser, 'hasPermission')) {
-            if (!$authUser->hasPermission('creer_utilisateur') && $authUser->role !== 'administrateur') {
+            if (!$authUser->hasPermission('creer_utilisateur') && $authUser->role !== 'administrateur' && !$authUser->isAssociationAdmin()) {
                 abort(403, "Action non autorisée : permission 'creer_utilisateur' requise.");
             }
         }
 
-        $users = Users::all()->map(fn ($u) => [
-            'id'    => $u->id,
-            'name'  => $u->name,
-            'email' => $u->email,
-            'role'  => $u->role,
-        ]);
+        $users = Users::with('roleModel', 'statutModel')
+            ->when($authUser && $authUser->association_id, fn($q) => $q->where('association_id', $authUser->association_id))
+            ->get()
+            ->map(fn ($u) => [
+                'id'          => $u->id,
+                'name'        => $u->name,
+                'email'       => $u->email,
+                'role'        => $u->roleModel ? $u->roleModel->nom : $u->role,
+                'role_id'     => $u->role_id,
+                'statut_id'   => $u->statut_id,
+                'statut_nom'  => $u->statutModel ? ($u->statutModel->description_statut ?: $u->statutModel->code_statut) : 'Actif',
+            ]);
+
+        $roles = Role::where(function($q) use ($authUser) {
+            $q->where('association_id', $authUser?->association_id)
+              ->orWhereNull('association_id');
+        })->where('statut', true)->get();
+
+        $statutsUsers = StatutUser::where(function($q) use ($authUser) {
+            $q->where('association_id', $authUser?->association_id)
+              ->orWhereNull('association_id');
+        })->get();
 
         $membres = members::where('statut', 'actif')->get()->map(fn ($m) => [
             'id'  => $m->id,
@@ -36,18 +56,21 @@ class user extends Controller
         ]);
 
         return Inertia::render('Utilisateurs/Index', [
-            'users'   => $users,
-            'membres' => $membres,
+            'users'        => $users,
+            'roles'        => $roles,
+            'statutsUsers' => $statutsUsers,
+            'membres'      => $membres,
         ]);
     }
 
     /**
      * Création d'un nouvel utilisateur
      */
-    public function store(Request $request){
+    public function store(Request $request)
+    {
         $authUser = Auth::user();
         if ($authUser && method_exists($authUser, 'hasPermission')) {
-            if (!$authUser->hasPermission('creer_utilisateur')) {
+            if (!$authUser->hasPermission('creer_utilisateur') && !$authUser->isAssociationAdmin()) {
                 abort(403, "Action non autorisée : permission 'creer_utilisateur' requise.");
             }
         }
@@ -56,63 +79,144 @@ class user extends Controller
             'name'      => 'required|string',
             'email'     => 'required|email|unique:users,email',
             'password'  => 'required|string|min:8',
-            'role'      => 'required|in:administrateur,gestionnaire,tresorier',
+            'role_id'   => 'nullable|exists:roles,id',
+            'role'      => 'nullable|string',
+            'statut_id' => 'nullable|exists:statuts_users,id',
             'member_id' => 'nullable|integer',
         ]);
 
-        // Seul un administrateur peut créer un autre administrateur
-        if ($data['role'] === 'administrateur' && (!$authUser || $authUser->role !== 'administrateur')) {
-            abort(403, 'Seul un administrateur peut créer un compte avec le rôle Administrateur.');
+        $roleName = $data['role'] ?? 'gestionnaire';
+        if (!empty($data['role_id'])) {
+            $r = Role::find($data['role_id']);
+            if ($r) $roleName = $r->nom;
         }
 
-        Users::create([
-            'name'     => $data['name'],
-            'email'    => $data['email'],
-            'password' => Hash::make($data['password']),
-            'role'     => $data['role'],
+        $newUser = Users::create([
+            'association_id'        => $authUser?->association_id,
+            'name'                  => $data['name'],
+            'email'                 => $data['email'],
+            'password'              => Hash::make($data['password']),
+            'role_id'               => $data['role_id'] ?? null,
+            'statut_id'             => $data['statut_id'] ?? null,
+            'role'                  => $roleName,
+            'force_password_change' => false,
+        ]);
+
+        // Audit Log
+        AuditLog::create([
+            'association_id'    => $authUser?->association_id,
+            'user_id'           => $authUser?->id,
+            'action'            => 'creation_utilisateur',
+            'model_type'        => 'Users',
+            'model_id'          => $newUser->id,
+            'nouvelles_valeurs' => ['email' => $newUser->email, 'role' => $roleName],
+            'ip_address'        => $request->ip(),
         ]);
 
         return redirect()->back()->with('success', 'Utilisateur créé avec succès.');
     }
 
     /**
-     * Connexion utilisateur
+     * Connexion multi-portails (Super Admin, Gestionnaires/Admins d'association, Membres)
      */
     public function login(Request $request)
     {
         $data = $request->validate([
             'email'    => 'required|email',
-            'password' => 'required',
+            'password' => 'required|string',
         ]);
 
-        if (!Auth::attempt($data)) {
+        // 1. Essayer d'abord la connexion Utilisateur / Super Admin / Gestionnaire (guard 'web')
+        if (Auth::guard('web')->attempt(['email' => $data['email'], 'password' => $data['password']])) {
+            $request->session()->regenerate();
+            $authUser = Auth::guard('web')->user();
+
+            // Vérifier si l'association est suspendue
+            if ($authUser->association && $authUser->association->statut === 'suspendue') {
+                Auth::guard('web')->logout();
+                return response()->json([
+                    'message' => 'L\'accès pour cette association est temporairement suspendu. Veuillez contacter l\'administration.'
+                ], 403);
+            }
+
+            // Déterminer la redirection
+            $redirect = '/dashboard';
+            if ($authUser->isSuperAdmin()) {
+                $redirect = '/super-admin/dashboard';
+            } elseif ($authUser->force_password_change) {
+                $redirect = '/mot-de-passe-obligatoire';
+            }
+
+            // Audit log connexion
+            AuditLog::create([
+                'association_id' => $authUser->association_id,
+                'user_id'        => $authUser->id,
+                'action'         => 'connexion_utilisateur',
+                'ip_address'     => $request->ip(),
+            ]);
+
             return response()->json([
-                'message' => 'identifiants incorrect'
-            ], 401);
+                'message'               => 'connexion reussi',
+                'user'                  => $authUser,
+                'user_type'             => $authUser->isSuperAdmin() ? 'super_admin' : 'association_user',
+                'force_password_change' => (bool) $authUser->force_password_change,
+                'redirect'              => $redirect,
+            ]);
         }
 
-        $request->session()->regenerate();
+        // 2. Si échec, essayer la connexion Membre (guard 'member')
+        if (Auth::guard('member')->attempt(['login' => $data['email'], 'password' => $data['password']])) {
+            $request->session()->regenerate();
+            $memberAccount = Auth::guard('member')->user();
+            $member = $memberAccount->member;
 
-        $authUser = Auth::user();
+            // Vérifier si l'association du membre est suspendue
+            if ($member && $member->association && $member->association->statut === 'suspendue') {
+                Auth::guard('member')->logout();
+                return response()->json([
+                    'message' => 'L\'accès pour votre association est temporairement suspendu.'
+                ], 403);
+            }
+
+            $redirect = $memberAccount->force_password_change ? '/mot-de-passe-obligatoire' : '/membre/dashboard';
+
+            return response()->json([
+                'message'               => 'connexion reussi',
+                'user'                  => [
+                    'id'    => $memberAccount->id,
+                    'name'  => $member ? "{$member->prenom} {$member->nom}" : $memberAccount->login,
+                    'email' => $memberAccount->login,
+                    'role'  => 'membre',
+                ],
+                'user_type'             => 'membre',
+                'force_password_change' => (bool) $memberAccount->force_password_change,
+                'redirect'              => $redirect,
+            ]);
+        }
 
         return response()->json([
-            'message'               => 'connexion reussi',
-            'user'                  => $authUser,
-            'force_password_change' => (bool) $authUser->force_password_change,
-            'redirect'              => $authUser->force_password_change ? '/mot-de-passe-obligatoire' : '/dashboard'
-        ]);
+            'message' => 'Identifiants incorrects. Veuillez vérifier votre adresse email et votre mot de passe.'
+        ], 401);
     }
 
     /**
-     * Déconnexion utilisateur
+     * Déconnexion utilisateur ou membre
      */
     public function logout(Request $request)
     {
-        Auth::logout();
+        if (Auth::guard('web')->check()) {
+            Auth::guard('web')->logout();
+        }
+        if (Auth::guard('member')->check()) {
+            Auth::guard('member')->logout();
+        }
+
         $request->session()->invalidate();
+        $request->session()->regenerateToken();
 
         return response()->json([
-            'message' => 'deconnexion reussi'
+            'message'  => 'deconnexion reussi',
+            'redirect' => '/login'
         ]);
     }
 
@@ -137,22 +241,22 @@ class user extends Controller
             'password' => $data['password']
         ]);
     }
+
     /**
      * Modification du profil utilisateur connecté
-     * (Exécute updateall puis déconnecte l'utilisateur et le renvoie sur "/")
      */
     public function updateall(Request $request, Users $user)
     {
-        // Seul l'utilisateur lui-même ou un administrateur peut modifier ses infos
         $authUser = Auth::user();
-        if (!$authUser || ($authUser->id !== $user->id && $authUser->role !== 'administrateur')) {
+        if (!$authUser || ($authUser->id !== $user->id && $authUser->role !== 'administrateur' && !$authUser->isAssociationAdmin())) {
             abort(403, 'Action non autorisée.');
         }
 
         $data = $request->validate([
-            'name'      => 'required|string',
-            'email'     => 'required|email|unique:users,email,' . $user->id,
-            'password'  => 'nullable|string|min:8',
+            'name'         => 'required|string',
+            'email'        => 'required|email|unique:users,email,' . $user->id,
+            'password'     => 'nullable|string|min:8',
+            'old_password' => 'nullable|string',
         ]);
 
         $updateData = [
@@ -161,23 +265,14 @@ class user extends Controller
         ];
 
         if (!empty($data['password'])) {
+            if (empty($data['old_password']) || !Hash::check($data['old_password'], $user->password)) {
+                return back()->withErrors(['old_password' => 'L\'ancien mot de passe est obligatoire et doit être correct pour changer de mot de passe.']);
+            }
             $updateData['password'] = Hash::make($data['password']);
         }
 
         $user->update($updateData);
 
-        // Déconnexion automatique de l'utilisateur après modification de ses infos
-        Auth::logout();
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
-
-        if ($request->wantsJson()) {
-            return response()->json([
-                'message'  => 'Profil mis à jour avec succès. Veuillez vous reconnecter.',
-                'redirect' => '/'
-            ]);
-        }
-
-        return redirect('/')->with('success', 'Profil mis à jour avec succès. Veuillez vous reconnecter.');
+        return back()->with('success', 'Profil mis à jour avec succès.');
     }
 }

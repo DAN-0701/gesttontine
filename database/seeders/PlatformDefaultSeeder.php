@@ -1,0 +1,173 @@
+<?php
+
+namespace Database\Seeders;
+
+use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use App\Models\Users;
+use Modules\Association\Models\CleAcces;
+use Modules\Association\Models\Role;
+use Modules\Association\Models\Permission;
+use Modules\Association\Models\StatutMembre;
+use Modules\Association\Models\StatutUser;
+use Modules\Association\Models\Periodicite;
+use Modules\Association\Models\Devise;
+use Modules\Association\Models\RolePermission;
+
+class PlatformDefaultSeeder extends Seeder
+{
+    public function run(): void
+    {
+        // Assouplir la colonne role de users si elle était un enum restreint
+        try {
+            DB::statement('ALTER TABLE users MODIFY COLUMN role VARCHAR(50) NULL');
+        } catch (\Exception $e) {}
+
+        // 1. Clés d'accès entreprise pour créer des associations
+        $cles = [
+            'KEY-DEMO-2026-001',
+            'KEY-DEMO-2026-002',
+            'KEY-DEMO-2026-003',
+            'KEY-DEMO-2026-004',
+            'KEY-DEMO-2026-005',
+        ];
+        foreach ($cles as $cle) {
+            CleAcces::firstOrCreate(['cle' => $cle], ['statut' => 'non_utilise']);
+        }
+
+        // 2. Rôles par défaut
+        $defaultRoles = [
+            ['nom' => 'administrateur', 'description' => 'Administrateur de l\'association - Pleins pouvoirs', 'statut' => true, 'est_defaut' => true],
+            ['nom' => 'gestionnaire', 'description' => 'Gestionnaire des cycles et des membres', 'statut' => true, 'est_defaut' => true],
+            ['nom' => 'tresorier', 'description' => 'Gestion des paiements et trésorerie', 'statut' => true, 'est_defaut' => true],
+        ];
+        $roleModels = [];
+        foreach ($defaultRoles as $r) {
+            $roleModels[$r['nom']] = Role::firstOrCreate(
+                ['nom' => $r['nom'], 'association_id' => null],
+                $r
+            );
+        }
+
+        // 3. Permissions globales par défaut
+        $permissionsList = [
+            ['nom' => 'creer_membre', 'description' => 'Créer un membre', 'groupe' => 'membres'],
+            ['nom' => 'modifier_membre', 'description' => 'Modifier un membre', 'groupe' => 'membres'],
+            ['nom' => 'supprimer_membre', 'description' => 'Supprimer ou radier un membre', 'groupe' => 'membres'],
+            ['nom' => 'creer_cycle', 'description' => 'Créer un cycle de tontine', 'groupe' => 'cycles'],
+            ['nom' => 'demarrer_cycle', 'description' => 'Démarrer un cycle', 'groupe' => 'cycles'],
+            ['nom' => 'cloturer_cycle', 'description' => 'Clôturer un cycle', 'groupe' => 'cycles'],
+            ['nom' => 'cloturer_tour', 'description' => 'Clôturer un tour de cotisation', 'groupe' => 'cycles'],
+            ['nom' => 'changer_beneficiaire', 'description' => 'Changer l\'ordre ou le bénéficiaire d\'un tour', 'groupe' => 'cycles'],
+            ['nom' => 'relancer_cycle', 'description' => 'Relancer un cycle terminé', 'groupe' => 'cycles'],
+            ['nom' => 'retirer_membre', 'description' => 'Retirer un membre d\'un cycle actif', 'groupe' => 'cycles'],
+            ['nom' => 'enregistrer_paiement', 'description' => 'Enregistrer un paiement de cotisation', 'groupe' => 'paiements'],
+            ['nom' => 'corriger_paiement', 'description' => 'Corriger un paiement', 'groupe' => 'paiements'],
+            ['nom' => 'annuler_paiement', 'description' => 'Annuler un paiement', 'groupe' => 'paiements'],
+            ['nom' => 'payer_penalite', 'description' => 'Régler une pénalité', 'groupe' => 'penalites'],
+            ['nom' => 'annuler_penalite', 'description' => 'Annuler une pénalité', 'groupe' => 'penalites'],
+            ['nom' => 'creer_utilisateur', 'description' => 'Créer un utilisateur pour l\'association', 'groupe' => 'utilisateurs'],
+            ['nom' => 'gerer_roles', 'description' => 'Gérer les rôles et permissions', 'groupe' => 'administration'],
+            ['nom' => 'gerer_charte', 'description' => 'Gérer la charte et organigramme', 'groupe' => 'administration'],
+            ['nom' => 'consulter', 'description' => 'Consulter les données générales', 'groupe' => 'general'],
+        ];
+
+        foreach ($permissionsList as $p) {
+            $perm = Permission::firstOrCreate(
+                ['nom' => $p['nom'], 'association_id' => null],
+                array_merge($p, ['est_defaut' => true])
+            );
+
+            // Associer aux rôles par défaut
+            if (isset($roleModels['administrateur'])) {
+                RolePermission::firstOrCreate(['role_id' => $roleModels['administrateur']->id, 'permission_id' => $perm->id]);
+            }
+
+            if (isset($roleModels['gestionnaire']) && in_array($p['nom'], [
+                'creer_membre', 'modifier_membre', 'creer_cycle', 'demarrer_cycle',
+                'cloturer_cycle', 'cloturer_tour', 'changer_beneficiaire', 'relancer_cycle',
+                'retirer_membre', 'consulter'
+            ])) {
+                RolePermission::firstOrCreate(['role_id' => $roleModels['gestionnaire']->id, 'permission_id' => $perm->id]);
+            }
+
+            if (isset($roleModels['tresorier']) && in_array($p['nom'], [
+                'enregistrer_paiement', 'corriger_paiement', 'annuler_paiement',
+                'payer_penalite', 'annuler_penalite', 'consulter'
+            ])) {
+                RolePermission::firstOrCreate(['role_id' => $roleModels['tresorier']->id, 'permission_id' => $perm->id]);
+            }
+        }
+
+        // 4. Statuts Membres
+        $statutsMembres = [
+            ['code_statut' => 'actif', 'description_statut' => 'Membre actif'],
+            ['code_statut' => 'desactive', 'description_statut' => 'Membre temporairement désactivé'],
+            ['code_statut' => 'suspendu', 'description_statut' => 'Membre suspendu'],
+            ['code_statut' => 'radie', 'description_statut' => 'Membre radié'],
+        ];
+        foreach ($statutsMembres as $sm) {
+            StatutMembre::firstOrCreate(
+                ['code_statut' => $sm['code_statut'], 'association_id' => null],
+                array_merge($sm, ['est_defaut' => true])
+            );
+        }
+
+        // 5. Statuts Utilisateurs
+        $statutsUsers = [
+            ['code_statut' => 'actif', 'description_statut' => 'Utilisateur actif'],
+            ['code_statut' => 'desactive', 'description_statut' => 'Utilisateur désactivé'],
+            ['code_statut' => 'bloque', 'description_statut' => 'Utilisateur bloqué'],
+        ];
+        foreach ($statutsUsers as $su) {
+            StatutUser::firstOrCreate(
+                ['code_statut' => $su['code_statut'], 'association_id' => null],
+                array_merge($su, ['est_defaut' => true])
+            );
+        }
+
+        // 6. Périodicités
+        $periodicites = [
+            ['code_periodicite' => 'journalier', 'description' => 'Tous les jours', 'duree_jours' => 1, 'duree_mois' => 0],
+            ['code_periodicite' => 'hebdomadaire', 'description' => 'Toutes les semaines', 'duree_jours' => 7, 'duree_mois' => 0],
+            ['code_periodicite' => 'mensuelle', 'description' => 'Tous les mois', 'duree_jours' => 30, 'duree_mois' => 1],
+            ['code_periodicite' => 'trimestrielle', 'description' => 'Tous les 3 mois', 'duree_jours' => 90, 'duree_mois' => 3],
+            ['code_periodicite' => 'semestrielle', 'description' => 'Tous les 6 mois', 'duree_jours' => 180, 'duree_mois' => 6],
+            ['code_periodicite' => 'annuelle', 'description' => 'Tous les ans', 'duree_jours' => 365, 'duree_mois' => 12],
+        ];
+        foreach ($periodicites as $per) {
+            Periodicite::firstOrCreate(
+                ['code_periodicite' => $per['code_periodicite'], 'association_id' => null],
+                array_merge($per, ['est_defaut' => true])
+            );
+        }
+
+        // 7. Devises
+        $devises = [
+            ['code_devise' => 'FCFA', 'nom_devise' => 'Franc CFA (XOF/XAF)'],
+            ['code_devise' => 'EUR', 'nom_devise' => 'Euro (€)'],
+            ['code_devise' => 'USD', 'nom_devise' => 'Dollar US ($)'],
+        ];
+        foreach ($devises as $dev) {
+            Devise::firstOrCreate(
+                ['code_devise' => $dev['code_devise'], 'association_id' => null],
+                array_merge($dev, ['est_defaut' => true])
+            );
+        }
+
+        // 8. Super Administrateur de la plateforme (association_id = null)
+        $superAdmin = Users::whereNull('association_id')->where('email', 'superadmin@gesttontine.com')->first();
+        if (!$superAdmin) {
+            Users::create([
+                'association_id' => null,
+                'role_id' => $roleModels['administrateur']->id ?? null,
+                'name' => 'Super Administrateur Plateforme',
+                'email' => 'superadmin@gesttontine.com',
+                'password' => Hash::make('SuperAdmin2026!#'),
+                'role' => 'administrateur',
+                'force_password_change' => false,
+            ]);
+        }
+    }
+}

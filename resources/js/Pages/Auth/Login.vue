@@ -93,6 +93,16 @@
                         >
                             {{ loading ? 'Connexion en cours...' : 'Se connecter' }}
                         </button>
+
+                        <div class="mt-6 pt-4 border-t border-gray-200 text-center space-y-2">
+                            <p class="text-xs text-gray-500">
+                                Nouvelle association ?
+                                <a href="/creer-association" class="text-[#1B6B4A] font-bold hover:underline">Créer une association</a>
+                            </p>
+                            <p class="text-xs text-gray-400">
+                                <a href="/" class="hover:underline">← Retour à l'accueil</a>
+                            </p>
+                        </div>
                     </form>
                 </div>
 
@@ -237,7 +247,7 @@ async function handleLogin() {
             if (data.force_password_change || data.redirect === '/mot-de-passe-obligatoire') {
                 window.location.href = '/mot-de-passe-obligatoire'
             } else {
-                window.location.href = '/dashboard'
+                window.location.href = data.redirect || '/dashboard'
             }
         } else {
             errorMessage.value = data.message || 'Identifiants incorrects'

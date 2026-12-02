@@ -152,4 +152,100 @@ class PaiementController extends Controller
 
         return redirect()->back()->with('success', 'Paiement annulé avec succès.');
     }
+
+    /**
+     * Paiement Anticipé (1 tour, plusieurs tours, ou tout le cycle)
+     */
+    public function payerAnticipe(Request $request)
+    {
+        $user = Auth::user();
+        if ($user && method_exists($user, 'hasPermission')) {
+            if (!$user->hasPermission('enregistrer_paiement')) {
+                abort(403, "Action non autorisée : permission 'enregistrer_paiement' requise.");
+            }
+        }
+
+        $validated = $request->validate([
+            'member_id'         => 'required|exists:members,id',
+            'cycle_id'          => 'required|exists:cycles,id',
+            'mode_anticipation' => 'required|in:un_tour,plusieurs_tours,tout_cycle',
+            'tour_ids'          => 'nullable|array',
+            'tour_ids.*'        => 'exists:tours,id',
+            'mode'              => 'nullable|string',
+            'reference'         => 'nullable|string',
+        ]);
+
+        $query = Cotisation::where('cycle_id', $validated['cycle_id'])
+            ->where('member_id', $validated['member_id'])
+            ->where('statut', '!=', 'payee');
+
+        if ($validated['mode_anticipation'] === 'un_tour') {
+            if (!empty($validated['tour_ids'])) {
+                $query->whereIn('tour_id', array_slice($validated['tour_ids'], 0, 1));
+            } else {
+                $query->orderBy('tour_id', 'asc')->limit(1);
+            }
+        } elseif ($validated['mode_anticipation'] === 'plusieurs_tours') {
+            if (empty($validated['tour_ids'])) {
+                return redirect()->back()->with('error', 'Veuillez sélectionner au moins un tour à régler.');
+            }
+            $query->whereIn('tour_id', $validated['tour_ids']);
+        }
+        // si 'tout_cycle', prend toutes les cotisations restantes du cycle
+
+        $cotisationsAPayer = $query->get();
+
+        if ($cotisationsAPayer->isEmpty()) {
+            return redirect()->back()->with('error', 'Toutes les cotisations sélectionnées sont déjà réglées.');
+        }
+
+        \Illuminate\Support\Facades\DB::beginTransaction();
+        try {
+            $totalPaye = 0;
+            $typePaiement = match ($validated['mode_anticipation']) {
+                'tout_cycle'      => 'anticipe_total',
+                'plusieurs_tours' => 'anticipe_partiel',
+                default           => 'normal',
+            };
+
+            foreach ($cotisationsAPayer as $cotisation) {
+                $montantDu = $cotisation->montant_attendu - $cotisation->montant_paye;
+                if ($montantDu <= 0) continue;
+
+                Paiements::create([
+                    'cotisation_id'  => $cotisation->id,
+                    'cycle_id'       => $validated['cycle_id'],
+                    'tour_id'        => $cotisation->tour_id,
+                    'member_id'      => $validated['member_id'],
+                    'montant'        => $montantDu,
+                    'date_paiement'  => now()->toDateString(),
+                    'mode'           => $validated['mode'] ?? 'especes',
+                    'reference'      => $validated['reference'] ?? null,
+                    'type_paiement'  => $typePaiement,
+                    'annule'         => false,
+                    'enregistre_par' => Auth::id() ?? 1,
+                ]);
+
+                $cotisation->montant_paye = $cotisation->montant_attendu;
+                $cotisation->statut = 'payee';
+                $cotisation->save();
+
+                $totalPaye += $montantDu;
+            }
+
+            \Illuminate\Support\Facades\DB::commit();
+
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Paiement anticipé de ' . number_format($totalPaye, 0, ',', ' ') . ' FCFA enregistré avec succès.',
+                ]);
+            }
+
+            return redirect()->back()->with('success', 'Paiement anticipé de ' . number_format($totalPaye, 0, ',', ' ') . ' FCFA enregistré avec succès.');
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\DB::rollBack();
+            return redirect()->back()->with('error', 'Erreur lors du paiement anticipé : ' . $e->getMessage());
+        }
+    }
 }
