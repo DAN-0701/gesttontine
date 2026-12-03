@@ -3,5 +3,6 @@
     "Cycle": true,
     "Cotisation": true,
     "Administration": true,
-    "Association": true
+    "Association": true,
+    "Abonnement": true
 }

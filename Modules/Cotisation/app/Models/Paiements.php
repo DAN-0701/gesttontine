@@ -2,11 +2,14 @@
 
 namespace Modules\Cotisation\Models;
 
+use App\Traits\BelongsToAssociation;
 use Illuminate\Database\Eloquent\Model;
 use App\Models\Users;
 
 class Paiements extends Model
 {
+    use BelongsToAssociation;
+
     public $timestamps = false;
 
     protected $fillable = [
@@ -23,6 +26,11 @@ class Paiements extends Model
         'motif_annulation',
         'enregistre_par'
     ];
+
+    public function association()
+    {
+        return $this->belongsTo(\Modules\Association\Models\Association::class, 'association_id');
+    }
 
     public function moyenPaiement()
     {

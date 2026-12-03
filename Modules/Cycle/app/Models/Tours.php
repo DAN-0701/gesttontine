@@ -2,13 +2,17 @@
 
 namespace Modules\Cycle\Models;
 
+use App\Traits\BelongsToAssociation;
 use Illuminate\Database\Eloquent\Model;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Members\Models\members;
 
 class Tours extends Model
 {
+    use BelongsToAssociation;
+
     protected $fillable = [
+        'association_id',
         'cycle_id',
         'beneficiaire_id',
         'numero',

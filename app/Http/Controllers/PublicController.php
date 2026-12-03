@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Inertia\Inertia;
+use Modules\Abonnement\Models\Abonnement;
 use Modules\Association\Models\Association;
 
 class PublicController extends Controller
@@ -18,8 +19,13 @@ class PublicController extends Controller
             'platform_version'   => '2.0 SaaS',
         ];
 
+        $abonnements = Abonnement::where('statut', 'actif')
+            ->orderBy('montant', 'asc')
+            ->get();
+
         return Inertia::render('Landing/Index', [
-            'stats' => $stats,
+            'stats'       => $stats,
+            'abonnements' => $abonnements,
         ]);
     }
 }

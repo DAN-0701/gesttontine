@@ -8,6 +8,9 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
+use Modules\Abonnement\Models\AssociationAbonnement;
+use Modules\Abonnement\Models\SouscriptionAbonnement;
+use Modules\Administration\Models\Notification;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\CleAcces;
 use Modules\Association\Models\Role;
@@ -73,8 +76,34 @@ class AssociationRegistrationController extends Controller
                 'statut'         => 'utilise',
             ]);
 
+            // Associer l'abonnement lié à cette clé (si souscription payée)
+            $souscription = SouscriptionAbonnement::where('cle_acces_id', $cle->id)
+                ->where('statut', 'paye')
+                ->with('abonnement')
+                ->first();
+
+            if ($souscription && $souscription->abonnement) {
+                $dureeMois = max(1, (int) $souscription->abonnement->duree_mois);
+                AssociationAbonnement::create([
+                    'association_id' => $association->id,
+                    'abonnement_id'  => $souscription->abonnement_id,
+                    'date_debut'     => now()->toDateString(),
+                    'date_fin'       => now()->addMonths($dureeMois)->toDateString(),
+                    'statut'         => 'actif',
+                ]);
+            }
+
             // Cloner ou créer les rôles et permissions par défaut pour cette association
             $this->seedDefaultAssociationData($association->id);
+
+            // Notification création association
+            Notification::create([
+                'association_id' => $association->id,
+                'type'           => 'creation_association',
+                'titre'          => "Nouvelle association créée : {$association->nom}",
+                'message'        => "L'association « {$association->nom} » a été créée avec la clé {$cle->cle}.",
+                'lue'            => false,
+            ]);
 
             // Audit log
             AuditLog::create([

@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use App\Models\Users;
 use Modules\Administration\Models\Notification;
+use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Penalites;
@@ -72,8 +73,9 @@ class TourService
             $dateEcheance = $this->calculerDateFinTour($dateOuverture, $cycle->periodicite, $tolerance);
             $courantDebut = $dateEcheance->copy();
 
-            // Statut initial: tour 1 ouvert si date_ouverture <= aujourd'hui (ou au démarrage), sinon brouillon
-            $statut = ($numero === 1 && $dateOuverture->lessThanOrEqualTo($today)) ? 'ouvert' : 'brouillon';
+            // Dès que les tours sont générés au démarrage d'un cycle, le Tour 1 doit être 'ouvert'
+            // pour permettre immédiatement les paiements, la gestion du bénéficiaire et la clôture.
+            $statut = ($numero === 1) ? 'ouvert' : 'brouillon';
 
             $tour = Tours::create([
                 'association_id'    => $cycle->association_id,
@@ -238,15 +240,64 @@ class TourService
                 'lue'      => false,
             ]);
         } else {
-            // Dernier tour : terminer le cycle
+            // Dernier tour : terminer le cycle et restituer les cautions restantes
             $cycle->update(['statut' => 'termine']);
 
+            self::restituerCautionsCycle($cycle);
+
             Notification::create([
-                'type'     => 'cycle_termine',
-                'titre'    => "Cycle terminé : {$cycle->libelle}",
-                'message'  => "Tous les tours du cycle « {$cycle->libelle} » ont été clôturés. Le cycle est terminé.",
-                'cycle_id' => $cycle->id,
-                'lue'      => false,
+                'association_id' => $cycle->association_id,
+                'type'           => 'cycle_termine',
+                'titre'          => "Cycle terminé : {$cycle->libelle}",
+                'message'        => "Tous les tours du cycle « {$cycle->libelle} » ont été clôturés. Le cycle est terminé.",
+                'cycle_id'       => $cycle->id,
+                'lue'            => false,
+            ]);
+        }
+    }
+
+    /**
+     * Restituer les cautions restantes à la fin d'un cycle
+     */
+    public static function restituerCautionsCycle(Cycle $cycle, ?int $userId = null): void
+    {
+        $cautions = Caution::withoutGlobalScopes()
+            ->where('cycle_id', $cycle->id)
+            ->where('montant_restant', '>', 0)
+            ->where('statut', '!=', 'restituee')
+            ->get();
+
+        foreach ($cautions as $caution) {
+            $montantRestitue = (float) $caution->montant_restant;
+            $caution->update([
+                'statut'           => 'restituee',
+                'date_restitution' => now(),
+            ]);
+
+            $montantFmt = number_format($montantRestitue, 0, ',', ' ');
+
+            Notification::create([
+                'association_id' => $cycle->association_id,
+                'member_id'      => $caution->member_id,
+                'type'           => 'restitution_caution',
+                'titre'          => "Caution restituée — {$cycle->libelle}",
+                'message'        => "Votre caution du cycle {$cycle->libelle} a été restituée. Montant restitué : {$montantFmt} FCFA.",
+                'cycle_id'       => $cycle->id,
+                'lue'            => false,
+            ]);
+
+            AuditLog::create([
+                'association_id'    => $cycle->association_id,
+                'user_id'           => $userId,
+                'action'            => 'restitution_caution_fin_cycle',
+                'model_type'        => 'Caution',
+                'model_id'          => $caution->id,
+                'nouvelles_valeurs' => [
+                    'cycle_id'         => $cycle->id,
+                    'member_id'        => $caution->member_id,
+                    'montant_restitue' => $montantRestitue,
+                    'date_restitution' => now()->toDateTimeString(),
+                ],
             ]);
         }
     }

@@ -2,12 +2,16 @@
 
 namespace Modules\Cotisation\Models;
 
+use App\Traits\BelongsToAssociation;
 use Illuminate\Database\Eloquent\Model;
 use App\Models\Users;
 
 class Penalites extends Model
 {
+    use BelongsToAssociation;
+
     protected $fillable = [
+        'association_id',
         'membre_id',
         'cycle_id',
         'tour_id',

@@ -20,13 +20,15 @@ class Caution extends Model
         'montant_initial',
         'montant_restant',
         'date_depot',
+        'date_restitution',
         'statut',
     ];
 
     protected $casts = [
-        'montant_initial' => 'decimal:2',
-        'montant_restant' => 'decimal:2',
-        'date_depot' => 'date',
+        'montant_initial'  => 'decimal:2',
+        'montant_restant'  => 'decimal:2',
+        'date_depot'       => 'date',
+        'date_restitution' => 'datetime',
     ];
 
     public function member()

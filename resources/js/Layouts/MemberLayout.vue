@@ -57,16 +57,72 @@
                         class="p-2 rounded-full border border-gray-200 bg-gray-50 hover:bg-white hover:border-[#1B6B4A] text-gray-600 hover:text-[#1B6B4A] transition-all relative cursor-pointer"
                         title="Notifications"
                     >
-                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-                        </svg>
+                        <Bell class="w-4 h-4" />
+                        <span
+                            v-if="notifNonLues > 0"
+                            class="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1 leading-none"
+                        >
+                            {{ notifNonLues > 99 ? '99+' : notifNonLues }}
+                        </span>
                     </button>
                     <div
                         v-if="showNotifsDropdown"
-                        class="absolute right-0 mt-2 w-80 bg-white border border-gray-200 rounded-2xl shadow-xl z-50 p-4 text-xs text-gray-600"
+                        class="absolute right-0 mt-2 w-80 md:w-96 bg-white border border-gray-200 rounded-2xl shadow-xl z-50 overflow-hidden"
                     >
-                        <p class="font-bold text-gray-900 mb-2">Notifications</p>
-                        <p class="text-gray-400 text-center py-4">Consultez vos cycles et paiements pour voir les dernières alertes.</p>
+                        <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100 bg-gray-50">
+                            <span class="text-xs font-bold text-gray-900">Notifications</span>
+                            <div class="flex items-center gap-2.5">
+                                <button
+                                    v-if="notifNonLues > 0"
+                                    type="button"
+                                    @click="marquerToutesLues"
+                                    class="text-xs text-[#1B6B4A] hover:underline font-semibold cursor-pointer"
+                                >
+                                    Tout marquer lu
+                                </button>
+                                <button
+                                    v-if="notifications.length > 0"
+                                    type="button"
+                                    @click="supprimerToutesNotifs"
+                                    class="text-xs text-red-600 hover:underline font-semibold cursor-pointer"
+                                >
+                                    Tout effacer
+                                </button>
+                            </div>
+                        </div>
+                        <div class="max-h-80 overflow-y-auto divide-y divide-gray-50">
+                            <div v-if="notifications.length === 0" class="py-8 text-center text-xs text-gray-400">
+                                Aucune notification.
+                            </div>
+                            <div
+                                v-for="notif in notifications"
+                                :key="notif.id"
+                                @click="marquerLue(notif)"
+                                :class="[
+                                    'px-4 py-3 cursor-pointer transition-colors',
+                                    !notif.lue ? 'bg-[#E8F5EE] hover:bg-[#D6EEE0]' : 'hover:bg-gray-50'
+                                ]"
+                            >
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="min-w-0 flex-1">
+                                        <p class="text-xs font-bold text-gray-900 truncate">{{ notif.titre }}</p>
+                                        <p class="text-[11px] text-gray-600 mt-0.5 line-clamp-2">{{ notif.message }}</p>
+                                        <p class="text-[10px] text-gray-400 mt-1">{{ notif.created_at }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <span v-if="!notif.lue" class="w-2 h-2 bg-[#1B6B4A] rounded-full"></span>
+                                        <button
+                                            type="button"
+                                            @click.stop="supprimerNotif(notif)"
+                                            title="Effacer"
+                                            class="text-gray-400 hover:text-red-600 p-0.5 rounded cursor-pointer"
+                                        >
+                                            <X class="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -92,6 +148,7 @@
                                 : 'text-gray-700 hover:bg-[#DFE1DC] hover:text-[#1B6B4A]'
                         ]"
                     >
+                        <component :is="item.icon" class="w-4 h-4 shrink-0" />
                         <span>{{ item.label }}</span>
                     </Link>
                 </nav>
@@ -118,6 +175,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
+import { LayoutDashboard, RefreshCw, Receipt, ShieldCheck, AlertTriangle, Bell, X } from 'lucide-vue-next'
 import ProfileDropdown from '@/Components/ProfileDropdown.vue'
 
 const page = usePage()
@@ -127,11 +185,11 @@ const memberAssociation = computed(() => {
 })
 
 const navItems = [
-    { href: '/membre/dashboard', label: 'Tableau de bord' },
-    { href: '/membre/cycles', label: 'Mes cycles' },
-    { href: '/membre/paiements', label: 'Historique des paiements' },
-    { href: '/membre/cautions', label: 'Mes cautions' },
-    { href: '/membre/penalites', label: 'Mes pénalités' },
+    { href: '/membre/dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
+    { href: '/membre/cycles', label: 'Mes cycles', icon: RefreshCw },
+    { href: '/membre/paiements', label: 'Historique des paiements', icon: Receipt },
+    { href: '/membre/cautions', label: 'Mes cautions', icon: ShieldCheck },
+    { href: '/membre/penalites', label: 'Mes pénalités', icon: AlertTriangle },
 ]
 
 function isActive(href) {
@@ -141,6 +199,8 @@ function isActive(href) {
 const navSearch = ref('')
 const showSearchDropdown = ref(false)
 const showNotifsDropdown = ref(false)
+const notifications = ref([])
+const notifNonLues = ref(0)
 const notifDropdownRef = ref(null)
 
 const filteredNavItems = computed(() => {
@@ -155,8 +215,88 @@ function selectMenuItem(item) {
     router.visit(item.href)
 }
 
+async function fetchNotifications() {
+    try {
+        const res = await fetch('/notifications', {
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+        })
+        if (res.ok) {
+            const data = await res.json()
+            notifications.value = data.notifications || []
+            notifNonLues.value = data.non_lues || 0
+        }
+    } catch (e) {}
+}
+
 function toggleNotifs() {
     showNotifsDropdown.value = !showNotifsDropdown.value
+    if (showNotifsDropdown.value) fetchNotifications()
+}
+
+async function marquerLue(notif) {
+    if (!notif.lue) {
+        notif.lue = true
+        notifNonLues.value = Math.max(0, notifNonLues.value - 1)
+        try {
+            await fetch(`/notifications/${notif.id}/lue`, {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                }
+            })
+        } catch (e) {}
+    }
+    if (notif.cycle_id) {
+        showNotifsDropdown.value = false
+        router.visit(`/membre/cycles/${notif.cycle_id}`)
+    }
+}
+
+async function marquerToutesLues() {
+    notifications.value.forEach(n => { n.lue = true })
+    notifNonLues.value = 0
+    try {
+        await fetch('/notifications/lire-toutes', {
+            method: 'POST',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+            }
+        })
+    } catch (e) {}
+}
+
+async function supprimerNotif(notif) {
+    notifications.value = notifications.value.filter(n => n.id !== notif.id)
+    if (!notif.lue) notifNonLues.value = Math.max(0, notifNonLues.value - 1)
+    try {
+        await fetch(`/notifications/${notif.id}`, {
+            method: 'DELETE',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+            }
+        })
+    } catch (e) {}
+}
+
+async function supprimerToutesNotifs() {
+    notifications.value = []
+    notifNonLues.value = 0
+    try {
+        await fetch('/notifications', {
+            method: 'DELETE',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+            }
+        })
+    } catch (e) {}
 }
 
 function handleClickOutside(e) {
@@ -168,6 +308,14 @@ function handleClickOutside(e) {
     }
 }
 
-onMounted(() => document.addEventListener('click', handleClickOutside))
-onUnmounted(() => document.removeEventListener('click', handleClickOutside))
+let notifInterval = null
+onMounted(() => {
+    fetchNotifications()
+    notifInterval = setInterval(fetchNotifications, 60000)
+    document.addEventListener('click', handleClickOutside)
+})
+onUnmounted(() => {
+    if (notifInterval) clearInterval(notifInterval)
+    document.removeEventListener('click', handleClickOutside)
+})
 </script>

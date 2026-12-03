@@ -3,22 +3,24 @@
 namespace Modules\Cycle\Models;
 
 use App\Models\Users;
+use App\Traits\BelongsToAssociation;
 use Illuminate\Database\Eloquent\Model;
 use Modules\Members\Models\members;
 
 class cycle extends Model
 {
+    use BelongsToAssociation;
     public $timestamps = false;
 
     protected $fillable = [
         'association_id',
+        'cycle_parent_id',
         'libelle',
         'montant_cotisation',
         'montant_caution',
         'periodicite',
         'periodicite_id',
         'devise_id',
-        'cycle_parent_id',
         'date_debut',
         'date_fin',
         'delai_tolerance_jours',

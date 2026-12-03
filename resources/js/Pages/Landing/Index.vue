@@ -20,6 +20,7 @@
                 <nav class="hidden md:flex items-center gap-8 text-sm font-semibold text-gray-700">
                     <a href="#accueil" class="hover:text-[#1B6B4A] transition-colors">Accueil</a>
                     <a href="#fonctionnalites" class="hover:text-[#1B6B4A] transition-colors">Fonctionnalités</a>
+                    <a href="#abonnements" class="hover:text-[#1B6B4A] transition-colors">Abonnements</a>
                     <a href="#comment-ca-marche" class="hover:text-[#1B6B4A] transition-colors">Comment ça marche</a>
                     <a href="#contact" class="hover:text-[#1B6B4A] transition-colors">Contact</a>
                 </nav>
@@ -213,6 +214,126 @@
             </div>
         </section>
 
+        <!-- 4b. Nos Abonnements -->
+        <section id="abonnements" class="py-20 bg-[#F5F5F0]">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="text-center max-w-2xl mx-auto mb-14">
+                    <span class="inline-block px-3 py-1 rounded-full bg-[#1B6B4A]/10 text-[#1B6B4A] text-xs font-bold uppercase tracking-wider mb-3">Tarifs SaaS</span>
+                    <h2 class="text-3xl sm:text-4xl font-extrabold text-gray-900 mb-4">Nos abonnements</h2>
+                    <p class="text-gray-600 text-base">Choisissez votre formule, réglez en ligne et recevez immédiatement votre clé d'accès par email pour créer votre association.</p>
+                </div>
+
+                <div v-if="abonnements && abonnements.length" class="grid grid-cols-1 md:grid-cols-3 gap-8">
+                    <div
+                        v-for="pack in abonnements"
+                        :key="pack.id"
+                        class="bg-white rounded-2xl border border-gray-200 shadow-sm hover:shadow-xl transition-all p-8 flex flex-col justify-between"
+                    >
+                        <div>
+                            <div class="flex items-center justify-between mb-4">
+                                <h3 class="text-xl font-extrabold text-gray-900">{{ pack.nom }}</h3>
+                                <span class="px-3 py-1 rounded-full bg-[#1B6B4A]/10 text-[#1B6B4A] text-xs font-bold">
+                                    {{ pack.duree_mois }} mois
+                                </span>
+                            </div>
+                            <p class="text-sm text-gray-600 mb-6 min-h-[3rem]">{{ pack.description }}</p>
+
+                            <div class="mb-6 pb-6 border-b border-gray-100">
+                                <div class="flex items-baseline gap-1">
+                                    <span class="text-4xl font-extrabold text-[#1B6B4A]">{{ formatMontant(pack.montant) }}</span>
+                                    <span class="text-sm font-semibold text-gray-500">FCFA</span>
+                                </div>
+                                <p class="text-xs text-gray-500 mt-1">Pour {{ pack.duree_mois }} mois d'accès complet</p>
+                            </div>
+
+                            <ul class="space-y-3 text-sm text-gray-700 mb-8">
+                                <li class="flex items-center gap-2.5">
+                                    <svg class="w-4 h-4 text-[#1B6B4A] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                                    <span>Frais de gestion : <strong>{{ formatMontant(pack.frais_gestion_cycle) }} FCFA</strong> / cycle</span>
+                                </li>
+                                <li class="flex items-center gap-2.5">
+                                    <svg class="w-4 h-4 text-[#1B6B4A] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                                    <span>Clé d'accès envoyée par email</span>
+                                </li>
+                                <li class="flex items-center gap-2.5">
+                                    <svg class="w-4 h-4 text-[#1B6B4A] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                                    <span>Cycles, cautions & paiements illimités</span>
+                                </li>
+                            </ul>
+                        </div>
+
+                        <button
+                            type="button"
+                            @click="openSubscribeModal(pack)"
+                            class="w-full py-3 px-4 rounded-xl bg-[#1B6B4A] hover:bg-[#145238] text-white font-bold text-sm transition-colors shadow-sm cursor-pointer"
+                        >
+                            Souscrire
+                        </button>
+                    </div>
+                </div>
+                <div v-else class="text-center text-gray-500 py-8">
+                    Aucun abonnement disponible pour le moment.
+                </div>
+            </div>
+        </section>
+
+        <!-- Modal Souscription -->
+        <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+            <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 sm:p-8 relative">
+                <button
+                    type="button"
+                    @click="closeModal"
+                    class="absolute top-4 right-4 text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+
+                <div class="mb-6">
+                    <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#1B6B4A]/10 text-[#1B6B4A] text-xs font-bold mb-2">Souscription</span>
+                    <h3 class="text-xl font-extrabold text-gray-900">{{ selectedPack?.nom }}</h3>
+                    <p class="text-sm text-gray-600 mt-1">
+                        Montant à payer : <strong class="text-[#1B6B4A]">{{ formatMontant(selectedPack?.montant) }} FCFA</strong>
+                        ({{ selectedPack?.duree_mois }} mois)
+                    </p>
+                </div>
+
+                <div v-if="subscribeError" class="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
+                    {{ subscribeError }}
+                </div>
+
+                <form @submit.prevent="submitSubscription" class="space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">Nom *</label>
+                            <input v-model="form.nom" type="text" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]" placeholder="Ex: Dupont" />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">Prénom *</label>
+                            <input v-model="form.prenom" type="text" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]" placeholder="Ex: Jean" />
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 mb-1">Email *</label>
+                        <input v-model="form.email" type="email" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]" placeholder="jean.dupont@email.com" />
+                        <p class="text-[11px] text-gray-500 mt-1">Votre clé d'accès sera envoyée à cette adresse.</p>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 mb-1">Téléphone *</label>
+                        <input v-model="form.telephone" type="text" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]" placeholder="+237 6XX XXX XXX" />
+                    </div>
+
+                    <div class="pt-2 flex items-center justify-end gap-3">
+                        <button type="button" @click="closeModal" class="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer">
+                            Annuler
+                        </button>
+                        <button type="submit" :disabled="submitting" class="px-5 py-2.5 rounded-lg bg-[#1B6B4A] hover:bg-[#145238] text-white text-sm font-bold disabled:opacity-50 cursor-pointer">
+                            {{ submitting ? 'Redirection...' : 'Procéder au paiement' }}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
         <!-- 5. Contact Section -->
         <section id="contact" class="py-20 bg-gray-900 text-white">
             <div class="max-w-7xl mx-auto px-6 text-center">
@@ -235,9 +356,83 @@
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { Link } from '@inertiajs/vue3'
 
 defineProps({
     stats: Object,
+    abonnements: {
+        type: Array,
+        default: () => [],
+    },
 })
+
+const showModal = ref(false)
+const selectedPack = ref(null)
+const submitting = ref(false)
+const subscribeError = ref('')
+
+const form = ref({
+    nom: '',
+    prenom: '',
+    email: '',
+    telephone: '',
+})
+
+function formatMontant(val) {
+    return Number(val || 0).toLocaleString('fr-FR')
+}
+
+function openSubscribeModal(pack) {
+    selectedPack.value = pack
+    subscribeError.value = ''
+    showModal.value = true
+}
+
+function closeModal() {
+    showModal.value = false
+    selectedPack.value = null
+    subscribeError.value = ''
+}
+
+async function submitSubscription() {
+    if (!selectedPack.value || submitting.value) return
+    submitting.value = true
+    subscribeError.value = ''
+
+    try {
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || ''
+        const response = await fetch('/abonnements/souscrire', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': csrfToken,
+            },
+            body: JSON.stringify({
+                abonnement_id: selectedPack.value.id,
+                nom: form.value.nom,
+                prenom: form.value.prenom,
+                email: form.value.email,
+                telephone: form.value.telephone,
+            }),
+        })
+
+        const data = await response.json()
+        if (!response.ok || !data.success) {
+            subscribeError.value = data.message || 'Une erreur est survenue lors de la souscription.'
+            return
+        }
+
+        if (data.payment_url) {
+            window.location.href = data.payment_url
+        } else {
+            subscribeError.value = 'URL de paiement introuvable.'
+        }
+    } catch (err) {
+        subscribeError.value = 'Erreur réseau lors de la connexion au service de paiement.'
+    } finally {
+        submitting.value = false
+    }
+}
 </script>

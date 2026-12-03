@@ -11,7 +11,6 @@
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
                             <tr>
-                                <th class="p-3.5">ID</th>
                                 <th class="p-3.5">Date</th>
                                 <th class="p-3.5">Association</th>
                                 <th class="p-3.5">Cycle</th>
@@ -22,12 +21,11 @@
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
                             <tr v-for="p in paiements.data" :key="p.id" class="hover:bg-gray-50">
-                                <td class="p-3.5 text-gray-400 font-mono">#{{ p.id }}</td>
                                 <td class="p-3.5 text-gray-600">{{ p.date_paiement }}</td>
                                 <td class="p-3.5 font-bold text-gray-900">
                                     {{ p.association ? p.association.nom : '-' }}
                                 </td>
-                                <td class="p-3.5">{{ p.cycle ? p.cycle.libelle : '-' }}</td>
+                                <td class="p-3.5">{{ p.cotisation?.tour?.cycle?.libelle || '-' }}</td>
                                 <td class="p-3.5 font-black text-emerald-700">{{ formatMontant(p.montant) }} FCFA</td>
                                 <td class="p-3.5">
                                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-700">

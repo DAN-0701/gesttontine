@@ -17,11 +17,11 @@ use App\Traits\BelongsToAssociation;
 
 class Users extends Authenticatable
 {
-    use HasFactory, Notifiable;
+    use HasFactory, Notifiable, BelongsToAssociation;
 
     protected $table = 'users';
 
-    public $timestamps = false;
+    public $timestamps = true;
 
     /**
      * The attributes that are mass assignable.
@@ -34,7 +34,8 @@ class Users extends Authenticatable
         'email',
         'password',
         'role',
-        'force_password_change'
+        'force_password_change',
+        'last_login_at',
     ];
 
     protected $hidden = [
@@ -47,6 +48,7 @@ class Users extends Authenticatable
         return [
             'password' => 'hashed',
             'force_password_change' => 'boolean',
+            'last_login_at' => 'datetime',
         ];
     }
 

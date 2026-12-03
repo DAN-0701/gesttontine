@@ -11,6 +11,7 @@ use Modules\Administration\Http\Controllers\AssociationAdminController;
 use Modules\Cycle\Http\Controllers\CycleController;
 use Modules\Cotisation\Http\Controllers\PaiementController;
 use Modules\Cotisation\Http\Controllers\OnlinePaymentController;
+use Modules\Abonnement\Http\Controllers\AbonnementController;
 
 /*
 |--------------------------------------------------------------------------
@@ -30,6 +31,7 @@ Route::post('/users/{user}/updateall', [user::class, 'updateall'])->name('users.
 
 Route::get('/utilisateurs', [user::class, 'index'])->name('utilisateurs.index');
 Route::post('/utilisateurs', [user::class, 'store'])->name('utilisateurs.store');
+Route::post('/utilisateurs/{user}/role', [user::class, 'assignRole'])->name('utilisateurs.assign-role');
 
 Route::post('/password/forgot', [\App\Http\Controllers\PasswordResetController::class, 'forgotPassword'])->name('password.forgot');
 Route::get('/mot-de-passe-obligatoire', [\App\Http\Controllers\PasswordResetController::class, 'showChangeRequired'])->name('password.change-required');
@@ -48,6 +50,17 @@ Route::post('/creer-association/{association}/administrateur', [AssociationRegis
 
 Route::get('/creer-association/{association}/charte', [AssociationRegistrationController::class, 'showStep3'])->name('association.step3');
 Route::post('/creer-association/{association}/charte', [AssociationRegistrationController::class, 'postStep3']);
+
+/*
+|--------------------------------------------------------------------------
+| 2b. Souscription Publique aux Abonnements SaaS (CinetPay)
+|--------------------------------------------------------------------------
+*/
+Route::post('/abonnements/souscrire', [AbonnementController::class, 'souscrire'])->name('abonnements.souscrire');
+Route::get('/abonnements/retour', [AbonnementController::class, 'retour'])->name('abonnements.retour');
+Route::get('/abonnements/simulate/{reference}', [AbonnementController::class, 'simulate'])->name('abonnements.simulate');
+Route::post('/abonnements/simulate/{reference}', [AbonnementController::class, 'confirmSimulation'])->name('abonnements.simulate.confirm');
+Route::get('/abonnements/resultat/{reference}', [AbonnementController::class, 'resultat'])->name('abonnements.resultat');
 
 /*
 |--------------------------------------------------------------------------
@@ -95,6 +108,20 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::post('/moyens-paiement', [PlatformAdminController::class, 'storeMoyenPaiement'])->name('superadmin.moyens-paiement.store');
     Route::post('/moyens-paiement/{moyen}', [PlatformAdminController::class, 'updateMoyenPaiement'])->name('superadmin.moyens-paiement.update');
     Route::post('/moyens-paiement/{moyen}/toggle', [PlatformAdminController::class, 'toggleMoyenPaiement'])->name('superadmin.moyens-paiement.toggle');
+
+    Route::get('/devises', [PlatformAdminController::class, 'devises'])->name('superadmin.devises');
+    Route::post('/devises', [PlatformAdminController::class, 'storeDevise'])->name('superadmin.devises.store');
+    Route::post('/devises/{devise}', [PlatformAdminController::class, 'updateDevise'])->name('superadmin.devises.update');
+    Route::post('/devises/{devise}/toggle', [PlatformAdminController::class, 'toggleDevise'])->name('superadmin.devises.toggle');
+    Route::get('/abonnements', [PlatformAdminController::class, 'abonnements'])->name('superadmin.abonnements');
+    Route::post('/abonnements', [PlatformAdminController::class, 'storeAbonnement'])->name('superadmin.abonnements.store');
+    Route::post('/abonnements/{abonnement}', [PlatformAdminController::class, 'updateAbonnement'])->name('superadmin.abonnements.update');
+    Route::post('/abonnements/{abonnement}/toggle', [PlatformAdminController::class, 'toggleAbonnement'])->name('superadmin.abonnements.toggle');
+    Route::get('/souscriptions', [PlatformAdminController::class, 'souscriptions'])->name('superadmin.souscriptions');
+    Route::post('/souscriptions', [PlatformAdminController::class, 'storeSouscription'])->name('superadmin.souscriptions.store');
+    Route::post('/souscriptions/{souscription}/renvoyer-cle', [PlatformAdminController::class, 'renvoyerCleSouscription'])->name('superadmin.souscriptions.renvoyer');
+    Route::post('/souscriptions/{souscription}/regenerer-cle', [PlatformAdminController::class, 'regenererCleSouscription'])->name('superadmin.souscriptions.regenerer');
+    Route::post('/souscriptions/{souscription}/revoquer-cle', [PlatformAdminController::class, 'revoquerCleSouscription'])->name('superadmin.souscriptions.revoquer');
     Route::get('/audit-logs', [PlatformAdminController::class, 'auditLogs'])->name('superadmin.audit-logs');
 });
 
@@ -106,6 +133,8 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
 Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function () {
     Route::get('/roles', [AssociationAdminController::class, 'roles'])->name('admin.roles');
     Route::post('/roles', [AssociationAdminController::class, 'storeRole'])->name('admin.roles.store');
+    Route::post('/roles/{role}', [AssociationAdminController::class, 'updateRole'])->name('admin.roles.update');
+    Route::post('/roles/{role}/toggle', [AssociationAdminController::class, 'toggleRole'])->name('admin.roles.toggle');
     Route::post('/roles/{role}/permissions', [AssociationAdminController::class, 'updateRolePermissions'])->name('admin.roles.permissions');
 
     Route::get('/statuts-membres', [AssociationAdminController::class, 'statutsMembres'])->name('admin.statuts-membres');
@@ -127,6 +156,8 @@ Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function
 
     Route::get('/devises', [AssociationAdminController::class, 'devises'])->name('admin.devises');
     Route::post('/devises', [AssociationAdminController::class, 'storeDevise'])->name('admin.devises.store');
+    Route::post('/devises/{devise}/toggle', [AssociationAdminController::class, 'toggleDevise'])->name('admin.devises.toggle');
+    Route::post('/devises/{devise}/defaut', [AssociationAdminController::class, 'setDefautDevise'])->name('admin.devises.defaut');
 
     Route::get('/penalites-regles', [AssociationAdminController::class, 'penalitesRegles'])->name('admin.penalites-regles');
     Route::post('/penalites-regles', [AssociationAdminController::class, 'storePenaliteRegle'])->name('admin.penalites-regles.store');
@@ -144,6 +175,7 @@ Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function
 |--------------------------------------------------------------------------
 */
 Route::middleware(['web', 'auth:web'])->group(function () {
+    Route::get('/cycles/{cycle}/relancer-form', [CycleController::class, 'relancerForm'])->name('cycles.relancer-form');
     Route::post('/cycles/{cycle}/relancer', [CycleController::class, 'relancerCycle'])->name('cycles.relancer');
     Route::post('/cycles/{cycle}/membres/{membre}/retirer', [CycleController::class, 'retirerMembre'])->name('cycles.membres.retirer');
     Route::post('/cycles/{cycle}/caution', [CycleController::class, 'enregistrerCaution'])->name('cycles.caution.store');

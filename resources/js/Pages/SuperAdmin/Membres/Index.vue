@@ -11,7 +11,6 @@
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
                             <tr>
-                                <th class="p-3.5">ID</th>
                                 <th class="p-3.5">Nom et Prénom</th>
                                 <th class="p-3.5">Téléphone</th>
                                 <th class="p-3.5">Email</th>
@@ -21,7 +20,6 @@
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
                             <tr v-for="m in members.data" :key="m.id" class="hover:bg-gray-50">
-                                <td class="p-3.5 text-gray-400 font-mono">#{{ m.id }}</td>
                                 <td class="p-3.5 font-bold text-gray-900">{{ m.prenom }} {{ m.nom }}</td>
                                 <td class="p-3.5 font-mono">{{ m.telephone }}</td>
                                 <td class="p-3.5">{{ m.email || '-' }}</td>

@@ -136,22 +136,83 @@ class MembrePortalController extends Controller
     }
 
     /**
-     * Cycles du membre
+     * Cycles du membre (avec recherche, filtres par statut, tri, et sécurité association_id + member_id)
      */
-    public function cycles()
+    public function cycles(Request $request)
     {
         $member = $this->getAuthMember();
         if (!$member) return redirect()->route('login');
 
-        $cycles = Cycle::withoutGlobalScopes()
+        $search = trim((string) $request->input('search', ''));
+        $statut = $request->input('statut', 'tous');
+        $sort   = $request->input('sort', 'id_desc');
+
+        $query = Cycle::withoutGlobalScopes()
             ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+            ->when($member->association_id !== null, function ($q) use ($member) {
+                $q->where('association_id', $member->association_id);
+            })
             ->withCount('membres')
-            ->orderBy('id', 'desc')
-            ->get();
+            ->with(['tours' => fn($q) => $q->orderBy('numero')->with('beneficiaire')]);
+
+        if ($statut && $statut !== 'tous') {
+            $query->where('statut', $statut);
+        }
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('libelle', 'like', "%{$search}%")
+                  ->orWhere('periodicite', 'like', "%{$search}%")
+                  ->orWhere('statut', 'like', "%{$search}%")
+                  ->orWhereHas('tours', function ($tq) use ($search) {
+                      $tq->whereHas('beneficiaire', function ($bq) use ($search) {
+                          $bq->withoutGlobalScopes()
+                             ->where('nom', 'like', "%{$search}%")
+                             ->orWhere('prenom', 'like', "%{$search}%");
+                      });
+                  });
+            });
+        }
+
+        match ($sort) {
+            'date_debut_asc'  => $query->orderBy('date_debut', 'asc'),
+            'date_debut_desc' => $query->orderBy('date_debut', 'desc'),
+            'date_fin_asc'    => $query->orderBy('date_fin', 'asc'),
+            'date_fin_desc'   => $query->orderBy('date_fin', 'desc'),
+            'statut'          => $query->orderBy('statut', 'asc')->orderBy('id', 'desc'),
+            default           => $query->orderBy('id', 'desc'),
+        };
+
+        $cycles = $query->get()->map(function ($c) {
+            $tourOuvert = $c->tours->where('statut', 'ouvert')->first()
+                ?? $c->tours->whereIn('statut', ['brouillon', 'en_attente'])->first();
+
+            return [
+                'id'                   => $c->id,
+                'libelle'              => $c->libelle,
+                'statut'               => $c->statut,
+                'membres_count'        => $c->membres_count,
+                'montant_cotisation'   => (float) $c->montant_cotisation,
+                'montant_caution'      => (float) ($c->montant_caution ?? 0),
+                'periodicite'          => $c->periodicite,
+                'date_debut'           => $c->date_debut,
+                'date_fin'             => $c->date_fin,
+                'total_tours'          => $c->tours->count(),
+                'prochain_tour'        => $tourOuvert ? $tourOuvert->numero : null,
+                'beneficiaire_courant' => $tourOuvert && $tourOuvert->beneficiaire
+                    ? ($tourOuvert->beneficiaire->prenom . ' ' . $tourOuvert->beneficiaire->nom)
+                    : null,
+            ];
+        });
 
         return Inertia::render('Membre/Cycles/Index', [
-            'member' => $member,
-            'cycles' => $cycles,
+            'member'  => $member,
+            'cycles'  => $cycles,
+            'filters' => [
+                'search' => $search,
+                'statut' => $statut,
+                'sort'   => $sort,
+            ],
         ]);
     }
 

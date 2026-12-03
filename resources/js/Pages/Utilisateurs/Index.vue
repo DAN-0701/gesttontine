@@ -4,9 +4,12 @@
             <!-- Header avec titre et bouton Nouvel Utilisateur -->
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
-                    <h1 class="text-2xl font-bold text-gray-900">Utilisateurs de l'Association</h1>
+                    <h1 class="text-2xl font-bold text-gray-900 flex items-center gap-2.5">
+                        <Users class="w-6 h-6 text-[#1B6B4A]" />
+                        <span>Utilisateurs de l'Association</span>
+                    </h1>
                     <p class="text-sm text-gray-500 mt-1">
-                        Gestion des comptes utilisateurs, statuts et permissions individuelles.
+                        Gestion des comptes utilisateurs, rôles attribués, statuts et permissions individuelles.
                     </p>
                 </div>
                 <button
@@ -15,79 +18,118 @@
                     @click="showCreateModal = true"
                     class="px-4 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white font-bold text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer"
                 >
-                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-                    </svg>
+                    <UserPlus class="w-4 h-4" />
                     <span>Nouvel Utilisateur</span>
                 </button>
             </div>
 
-            <!-- ============================================== -->
-            <!--  SECTION 1 : Liste des utilisateurs             -->
-            <!-- ============================================== -->
-            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
-                <h2 class="text-sm font-bold text-gray-800 mb-4 flex items-center gap-2">
-                    <svg class="w-4 h-4 text-[#1B6B4A]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-                    </svg>
-                    Liste des utilisateurs
-                </h2>
+            <!-- SECTION 1 : Liste des utilisateurs avec filtres -->
+            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
+                <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                    <h2 class="text-sm font-bold text-gray-800 flex items-center gap-2">
+                        <Users class="w-4 h-4 text-[#1B6B4A]" />
+                        <span>Liste des utilisateurs ({{ filteredUsers.length }})</span>
+                    </h2>
+
+                    <!-- Barre de recherche et filtres -->
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="relative">
+                            <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                                v-model="searchQuery"
+                                type="text"
+                                placeholder="Rechercher par nom ou email..."
+                                class="pl-8 pr-3 py-1.5 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] w-56"
+                            />
+                        </div>
+
+                        <select
+                            v-model="roleFilter"
+                            class="px-3 py-1.5 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize"
+                        >
+                            <option value="">Tous les rôles</option>
+                            <option v-for="r in distinctRoleNames" :key="r" :value="r">{{ r }}</option>
+                        </select>
+
+                        <select
+                            v-model="statutFilter"
+                            class="px-3 py-1.5 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        >
+                            <option value="">Tous les statuts</option>
+                            <option v-for="st in distinctStatutNames" :key="st" :value="st">{{ st }}</option>
+                        </select>
+                    </div>
+                </div>
+
                 <div class="overflow-x-auto">
-                    <table class="w-full text-left text-sm">
+                    <table class="w-full text-left text-xs">
                         <thead>
-                            <tr class="text-gray-400 text-xs border-b border-gray-100">
-                                <th class="pb-3 font-semibold">Nom</th>
-                                <th class="pb-3 font-semibold">Email</th>
-                                <th class="pb-3 font-semibold">Rôle</th>
-                                <th class="pb-3 font-semibold">Statut</th>
-                                <th class="pb-3 text-right font-semibold">Permissions</th>
+                            <tr class="text-gray-400 border-b border-gray-100 uppercase text-[10px] font-bold">
+                                <th class="pb-3 pr-3">Nom</th>
+                                <th class="pb-3 pr-3">Email</th>
+                                <th class="pb-3 pr-3">Rôle actuel</th>
+                                <th class="pb-3 pr-3">Statut</th>
+                                <th class="pb-3 pr-3">Date création</th>
+                                <th class="pb-3 pr-3">Dernière connexion</th>
+                                <th class="pb-3 text-right">Actions</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-50">
                             <tr
-                                v-for="u in (users || [])"
+                                v-for="u in filteredUsers"
                                 :key="u.id"
-                                class="hover:bg-gray-50/50 transition-colors"
+                                class="hover:bg-gray-50/70 transition-colors"
                             >
-                                <td class="py-3.5 font-semibold text-gray-900">{{ u.name }}</td>
-                                <td class="py-3.5 text-gray-600 font-mono text-xs">{{ u.email }}</td>
-                                <td class="py-3.5">
-                                    <span
-                                        :class="[
-                                            'inline-block px-3 py-0.5 rounded-full text-xs font-semibold capitalize',
-                                            u.role === 'administrateur'
-                                                ? 'bg-purple-100 text-purple-700'
-                                                : u.role === 'gestionnaire'
-                                                ? 'bg-[#155A3E] text-white'
-                                                : 'bg-blue-100 text-blue-700'
-                                        ]"
-                                    >
-                                        {{ u.role }}
+                                <td class="py-3.5 pr-3 font-bold text-gray-900">{{ u.name }}</td>
+                                <td class="py-3.5 pr-3 text-gray-600 font-mono">{{ u.email }}</td>
+                                <td class="py-3.5 pr-3">
+                                    <span :class="['inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold capitalize', roleBadgeClass(u.role)]">
+                                        <Shield class="w-3 h-3" />
+                                        <span>{{ u.role }}</span>
                                     </span>
                                 </td>
-                                <td class="py-3.5">
-                                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">
+                                <td class="py-3.5 pr-3">
+                                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">
                                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                                         {{ u.statut_nom || 'Actif' }}
                                     </span>
                                 </td>
+                                <td class="py-3.5 pr-3 text-gray-500">
+                                    <span class="inline-flex items-center gap-1">
+                                        <Calendar class="w-3 h-3 text-gray-400" />
+                                        {{ u.created_at || '-' }}
+                                    </span>
+                                </td>
+                                <td class="py-3.5 pr-3 text-gray-500">
+                                    <span class="inline-flex items-center gap-1">
+                                        <Clock class="w-3 h-3 text-gray-400" />
+                                        {{ u.last_login_at || 'Jamais' }}
+                                    </span>
+                                </td>
                                 <td class="py-3.5 text-right">
-                                    <Link
-                                        v-if="isAdmin"
-                                        :href="`/administration/utilisateurs/${u.id}/permissions`"
-                                        class="inline-flex items-center gap-1 text-xs text-[#1B6B4A] hover:underline font-bold px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 transition-colors"
-                                    >
-                                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
-                                        </svg>
-                                        <span>Gérer les droits</span>
-                                    </Link>
+                                    <div v-if="isAdmin" class="inline-flex items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            @click="openRoleModal(u)"
+                                            class="inline-flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 hover:bg-amber-100 font-bold px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                                        >
+                                            <ShieldCheck class="w-3.5 h-3.5" />
+                                            <span>Rôle</span>
+                                        </button>
+                                        <Link
+                                            :href="`/administration/utilisateurs/${u.id}/permissions`"
+                                            class="inline-flex items-center gap-1 text-[11px] text-[#1B6B4A] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 transition-colors"
+                                        >
+                                            <SlidersHorizontal class="w-3.5 h-3.5" />
+                                            <span>Droits</span>
+                                        </Link>
+                                    </div>
                                     <span v-else class="text-xs text-gray-400 font-medium">Standard</span>
                                 </td>
                             </tr>
-                            <tr v-if="!users || users.length === 0">
-                                <td colspan="5" class="py-8 text-center text-gray-400">
-                                    Aucun utilisateur enregistré dans cette association.
+                            <tr v-if="filteredUsers.length === 0">
+                                <td colspan="7" class="py-8 text-center text-gray-400">
+                                    Aucun utilisateur ne correspond aux critères de recherche.
                                 </td>
                             </tr>
                         </tbody>
@@ -95,20 +137,15 @@
                 </div>
             </div>
 
-            <!-- ============================================== -->
-            <!--  SECTION 2 : Statuts Utilisateurs               -->
-            <!-- ============================================== -->
+            <!-- SECTION 2 : Statuts Utilisateurs -->
             <div v-if="isAdmin" class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5">
                     <h2 class="text-sm font-bold text-gray-800 flex items-center gap-2">
-                        <svg class="w-4 h-4 text-[#1B6B4A]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        Statuts Utilisateurs
+                        <CheckCircle2 class="w-4 h-4 text-[#1B6B4A]" />
+                        <span>Statuts Utilisateurs</span>
                     </h2>
 
-                    <!-- Formulaire inline de création de statut -->
-                    <form @submit.prevent="submitStatut" class="flex items-center gap-2">
+                    <form @submit.prevent="submitStatut" class="flex items-center gap-2 flex-wrap">
                         <input
                             v-model="statutForm.code_statut"
                             type="text"
@@ -126,9 +163,10 @@
                         <button
                             type="submit"
                             :disabled="statutForm.processing"
-                            class="px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-xl shadow-xs transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                            class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-xl shadow-xs transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
                         >
-                            + Ajouter statut
+                            <Plus class="w-3.5 h-3.5" />
+                            <span>Ajouter statut</span>
                         </button>
                     </form>
                 </div>
@@ -165,26 +203,92 @@
                 </div>
             </div>
 
-            <!-- ============================================== -->
-            <!--  Modal Création Utilisateur                     -->
-            <!-- ============================================== -->
+            <!-- MODAL ATTRIBUTION / MODIFICATION DE RÔLE -->
+            <div
+                v-if="showRoleModal && selectedUser"
+                class="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 backdrop-blur-xs"
+                @click.self="showRoleModal = false"
+            >
+                <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5">
+                    <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                        <div>
+                            <h2 class="text-base font-bold text-gray-900 flex items-center gap-2">
+                                <ShieldCheck class="w-4 h-4 text-[#1B6B4A]" />
+                                <span>Attribuer un rôle</span>
+                            </h2>
+                            <p class="text-xs text-gray-500 mt-0.5">{{ selectedUser.name }} ({{ selectedUser.email }})</p>
+                        </div>
+                        <button type="button" @click="showRoleModal = false" class="text-gray-400 hover:text-gray-600 cursor-pointer">
+                            <X class="w-5 h-5" />
+                        </button>
+                    </div>
+
+                    <div class="p-3.5 rounded-xl bg-[#F8F9FA] border border-gray-200 flex items-center justify-between">
+                        <span class="text-xs font-semibold text-gray-600">Rôle actuel :</span>
+                        <span :class="['inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold capitalize', roleBadgeClass(selectedUser.role)]">
+                            <Shield class="w-3.5 h-3.5" />
+                            <span>{{ selectedUser.role }}</span>
+                        </span>
+                    </div>
+
+                    <form @submit.prevent="submitRoleAssignment" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-800 mb-1.5">Nouveau rôle *</label>
+                            <select
+                                v-model="roleAssignForm.role_id"
+                                required
+                                class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize"
+                            >
+                                <option v-for="r in rolesList" :key="r.id" :value="r.id">
+                                    {{ r.nom }} {{ r.id === selectedUser.role_id ? '(Actuel)' : '' }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-800 mb-1.5">Statut du compte</label>
+                            <select
+                                v-model="roleAssignForm.statut_id"
+                                class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize"
+                            >
+                                <option :value="null">Actif (par défaut)</option>
+                                <option v-for="s in statutsUsers" :key="s.id" :value="s.id">
+                                    {{ s.code_statut }} - {{ s.description_statut || s.code_statut }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
+                            <button type="button" @click="showRoleModal = false" class="inline-flex items-center gap-1.5 px-4 py-2 border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-semibold rounded-lg cursor-pointer">
+                                <X class="w-3.5 h-3.5" />
+                                <span>Annuler</span>
+                            </button>
+                            <button type="submit" :disabled="roleAssignForm.processing" class="inline-flex items-center gap-1.5 px-5 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-lg disabled:opacity-50 cursor-pointer">
+                                <Save class="w-3.5 h-3.5" />
+                                <span>Enregistrer</span>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Modal Création Utilisateur -->
             <div
                 v-if="showCreateModal"
-                class="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 backdrop-blur-xs animate-in fade-in duration-150"
+                class="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 backdrop-blur-xs"
                 @click.self="showCreateModal = false"
             >
                 <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg p-6 space-y-5">
                     <div class="flex items-center justify-between border-b border-gray-100 pb-3">
                         <div>
-                            <h2 class="text-base font-bold text-gray-900">Créer un nouvel utilisateur</h2>
+                            <h2 class="text-base font-bold text-gray-900 flex items-center gap-2">
+                                <UserPlus class="w-4 h-4 text-[#1B6B4A]" />
+                                <span>Créer un nouvel utilisateur</span>
+                            </h2>
                             <p class="text-xs text-gray-500 mt-0.5">Attribuez un rôle et les identifiants de connexion.</p>
                         </div>
-                        <button
-                            type="button"
-                            @click="showCreateModal = false"
-                            class="text-gray-400 hover:text-gray-600 text-lg font-bold p-1 cursor-pointer"
-                        >
-                            &times;
+                        <button type="button" @click="showCreateModal = false" class="text-gray-400 hover:text-gray-600 p-1 cursor-pointer">
+                            <X class="w-5 h-5" />
                         </button>
                     </div>
 
@@ -230,19 +334,13 @@
                                     class="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 focus:outline-none cursor-pointer"
                                     :title="showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'"
                                 >
-                                    <svg v-if="!showPassword" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                                    </svg>
-                                    <svg v-else class="w-4 h-4 text-[#1B6B4A]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-                                    </svg>
+                                    <Eye v-if="!showPassword" class="w-4 h-4" />
+                                    <EyeOff v-else class="w-4 h-4 text-[#1B6B4A]" />
                                 </button>
                             </div>
                             <p v-if="form.errors.password" class="mt-1 text-xs text-red-600">{{ form.errors.password }}</p>
                         </div>
 
-                        <!-- Rôle dynamique -->
                         <div>
                             <label class="block text-xs font-semibold text-gray-800 mb-1.5">Rôle initial <span class="text-red-500 font-bold">*</span></label>
                             <select
@@ -257,7 +355,6 @@
                             <p v-if="form.errors.role_id" class="mt-1 text-xs text-red-600">{{ form.errors.role_id }}</p>
                         </div>
 
-                        <!-- Statut Utilisateur -->
                         <div>
                             <label class="block text-xs font-semibold text-gray-800 mb-1.5">Statut</label>
                             <select
@@ -275,16 +372,18 @@
                             <button
                                 type="submit"
                                 :disabled="form.processing"
-                                class="flex-1 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+                                class="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
                             >
-                                {{ form.processing ? 'Création...' : 'Créer l\'utilisateur' }}
+                                <Save class="w-4 h-4" />
+                                <span>{{ form.processing ? 'Création...' : 'Créer l\'utilisateur' }}</span>
                             </button>
                             <button
                                 type="button"
                                 @click="showCreateModal = false"
-                                class="px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+                                class="inline-flex items-center gap-1.5 px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
                             >
-                                Annuler
+                                <X class="w-4 h-4" />
+                                <span>Annuler</span>
                             </button>
                         </div>
                     </form>
@@ -297,6 +396,10 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { Link, useForm, usePage } from '@inertiajs/vue3'
+import {
+    Users, UserPlus, Search, Shield, ShieldCheck, SlidersHorizontal,
+    Calendar, Clock, CheckCircle2, Plus, Save, X, Eye, EyeOff
+} from 'lucide-vue-next'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
 const page = usePage()
@@ -310,6 +413,12 @@ const props = defineProps({
 
 const showPassword = ref(false)
 const showCreateModal = ref(false)
+const showRoleModal = ref(false)
+const selectedUser = ref(null)
+
+const searchQuery = ref('')
+const roleFilter = ref('')
+const statutFilter = ref('')
 
 const canCreateUser = computed(() => {
     if (page.props.auth?.user?.permissions) {
@@ -331,6 +440,35 @@ const rolesList = computed(() => {
     ]
 })
 
+const distinctRoleNames = computed(() => {
+    return [...new Set((props.users || []).map(u => u.role).filter(Boolean))]
+})
+
+const distinctStatutNames = computed(() => {
+    return [...new Set((props.users || []).map(u => u.statut_nom || 'Actif'))]
+})
+
+const filteredUsers = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase()
+    return (props.users || []).filter(u => {
+        const matchesSearch = !q ||
+            (u.name || '').toLowerCase().includes(q) ||
+            (u.email || '').toLowerCase().includes(q)
+        const matchesRole = !roleFilter.value || (u.role || '').toLowerCase() === roleFilter.value.toLowerCase()
+        const matchesStatut = !statutFilter.value || (u.statut_nom || 'Actif') === statutFilter.value
+        return matchesSearch && matchesRole && matchesStatut
+    })
+})
+
+function roleBadgeClass(role) {
+    const r = (role || '').toLowerCase()
+    if (r === 'administrateur') return 'bg-purple-100 text-purple-700'
+    if (r === 'gestionnaire') return 'bg-[#155A3E] text-white'
+    if (r === 'tresorier' || r === 'trésorier') return 'bg-amber-100 text-amber-800'
+    if (r === 'secretaire' || r === 'secrétaire') return 'bg-cyan-100 text-cyan-800'
+    return 'bg-blue-100 text-blue-700'
+}
+
 const form = useForm({
     name: '',
     email: '',
@@ -339,10 +477,33 @@ const form = useForm({
     statut_id: null,
 })
 
+const roleAssignForm = useForm({
+    role_id: null,
+    statut_id: null,
+})
+
 const statutForm = useForm({
     code_statut: '',
     description_statut: '',
 })
+
+function openRoleModal(u) {
+    selectedUser.value = u
+    roleAssignForm.role_id = u.role_id || (rolesList.value.find(r => r.nom === u.role)?.id ?? rolesList.value[0]?.id ?? null)
+    roleAssignForm.statut_id = u.statut_id ?? null
+    showRoleModal.value = true
+}
+
+function submitRoleAssignment() {
+    if (!selectedUser.value) return
+    roleAssignForm.post(`/utilisateurs/${selectedUser.value.id}/role`, {
+        preserveScroll: true,
+        onSuccess: () => {
+            showRoleModal.value = false
+            selectedUser.value = null
+        },
+    })
+}
 
 function submit() {
     form.post('/utilisateurs', {

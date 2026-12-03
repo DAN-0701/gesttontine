@@ -1,0 +1,11 @@
+{
+    "name": "Abonnement",
+    "alias": "abonnement",
+    "description": "",
+    "keywords": [],
+    "priority": 0,
+    "providers": [
+        "Modules\\Abonnement\\Providers\\AbonnementServiceProvider"
+    ],
+    "files": []
+}

@@ -2,34 +2,57 @@
     <SuperAdminLayout>
         <div class="max-w-7xl mx-auto space-y-8">
             <div>
-                <h1 class="text-2xl font-black text-gray-900">Tableau de bord Plateforme SaaS</h1>
+                <h1 class="text-2xl font-black text-gray-900 flex items-center gap-2.5">
+                    <LayoutDashboard class="w-6 h-6 text-[#1B6B4A]" />
+                    <span>Tableau de bord Plateforme SaaS</span>
+                </h1>
                 <p class="text-xs text-gray-500 mt-1">Supervision globale de l'ensemble des associations, membres, cycles et paiements.</p>
             </div>
 
             <!-- KPI Cards Grid -->
             <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs">
-                    <p class="text-xs font-semibold text-gray-500">Total Associations</p>
-                    <p class="text-3xl font-black text-gray-900 mt-1">{{ stats.total_associations }}</p>
-                    <p class="text-[11px] text-emerald-600 font-semibold mt-1">{{ stats.associations_actives }} actives</p>
+                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-start justify-between gap-3">
+                    <div>
+                        <p class="text-xs font-semibold text-gray-500">Total Associations</p>
+                        <p class="text-3xl font-black text-gray-900 mt-1">{{ stats.total_associations }}</p>
+                        <p class="text-[11px] text-emerald-600 font-semibold mt-1">{{ stats.associations_actives }} actives</p>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-[#1B6B4A]/10 text-[#1B6B4A]">
+                        <Building2 class="w-5 h-5" />
+                    </div>
                 </div>
 
-                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs">
-                    <p class="text-xs font-semibold text-gray-500">Total Participants</p>
-                    <p class="text-3xl font-black text-gray-900 mt-1">{{ stats.total_membres }}</p>
-                    <p class="text-[11px] text-gray-400 mt-1">Sur toutes les associations</p>
+                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-start justify-between gap-3">
+                    <div>
+                        <p class="text-xs font-semibold text-gray-500">Total Participants</p>
+                        <p class="text-3xl font-black text-gray-900 mt-1">{{ stats.total_membres }}</p>
+                        <p class="text-[11px] text-gray-400 mt-1">Sur toutes les associations</p>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-blue-50 text-blue-600">
+                        <Users class="w-5 h-5" />
+                    </div>
                 </div>
 
-                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs">
-                    <p class="text-xs font-semibold text-gray-500">Cycles Actifs</p>
-                    <p class="text-3xl font-black text-[#1B6B4A] mt-1">{{ stats.cycles_actifs }}</p>
-                    <p class="text-[11px] text-gray-400 mt-1">{{ stats.total_cycles }} créés au total</p>
+                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-start justify-between gap-3">
+                    <div>
+                        <p class="text-xs font-semibold text-gray-500">Cycles Actifs</p>
+                        <p class="text-3xl font-black text-[#1B6B4A] mt-1">{{ stats.cycles_actifs }}</p>
+                        <p class="text-[11px] text-gray-400 mt-1">{{ stats.total_cycles }} créés au total</p>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-emerald-50 text-[#1B6B4A]">
+                        <RefreshCw class="w-5 h-5" />
+                    </div>
                 </div>
 
-                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs">
-                    <p class="text-xs font-semibold text-gray-500">Volume Collecté</p>
-                    <p class="text-2xl font-black text-gray-900 mt-1">{{ formatMontant(stats.volume_collecte) }} FCFA</p>
-                    <p class="text-[11px] text-gray-400 mt-1">{{ stats.total_paiements }} transactions</p>
+                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-start justify-between gap-3">
+                    <div>
+                        <p class="text-xs font-semibold text-gray-500">Volume Collecté</p>
+                        <p class="text-2xl font-black text-gray-900 mt-1">{{ formatMontant(stats.volume_collecte) }} FCFA</p>
+                        <p class="text-[11px] text-gray-400 mt-1">{{ stats.total_paiements }} transactions</p>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-amber-50 text-amber-600">
+                        <Wallet class="w-5 h-5" />
+                    </div>
                 </div>
             </div>
 
@@ -118,6 +141,7 @@
 
 <script setup>
 import { Link } from '@inertiajs/vue3'
+import { LayoutDashboard, Building2, Users, RefreshCw, Wallet } from 'lucide-vue-next'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 
 defineProps({

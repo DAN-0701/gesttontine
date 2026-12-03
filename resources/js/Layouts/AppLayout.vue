@@ -83,14 +83,24 @@
                             <!-- Header dropdown -->
                             <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
                                 <span class="text-sm font-bold text-gray-900">Notifications</span>
-                                <button
-                                    v-if="notifNonLues > 0"
-                                    type="button"
-                                    @click="marquerToutesLues"
-                                    class="text-xs text-[#1B6B4A] hover:underline font-semibold cursor-pointer"
-                                >
-                                    Tout marquer comme lu
-                                </button>
+                                <div class="flex items-center gap-3">
+                                    <button
+                                        v-if="notifNonLues > 0"
+                                        type="button"
+                                        @click="marquerToutesLues"
+                                        class="text-xs text-[#1B6B4A] hover:underline font-semibold cursor-pointer"
+                                    >
+                                        Tout marquer lu
+                                    </button>
+                                    <button
+                                        v-if="notifications.length > 0"
+                                        type="button"
+                                        @click="supprimerToutesNotifs"
+                                        class="text-xs text-red-600 hover:underline font-semibold cursor-pointer"
+                                    >
+                                        Tout effacer
+                                    </button>
+                                </div>
                             </div>
 
                             <!-- Liste notifications -->
@@ -139,7 +149,19 @@
                                         <div class="flex-1 min-w-0">
                                             <div class="flex items-center justify-between gap-2">
                                                 <p class="text-xs font-bold text-gray-900 truncate">{{ notif.titre }}</p>
-                                                <span v-if="!notif.lue" class="shrink-0 w-2 h-2 bg-[#1B6B4A] rounded-full"></span>
+                                                <div class="flex items-center gap-1.5 shrink-0">
+                                                    <span v-if="!notif.lue" class="w-2 h-2 bg-[#1B6B4A] rounded-full"></span>
+                                                    <button
+                                                        type="button"
+                                                        @click.stop="supprimerNotif(notif)"
+                                                        title="Effacer cette notification"
+                                                        class="text-gray-400 hover:text-red-600 p-0.5 rounded transition-colors cursor-pointer"
+                                                    >
+                                                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                                                        </svg>
+                                                    </button>
+                                                </div>
                                             </div>
                                             <p class="text-[11px] text-gray-500 mt-0.5 line-clamp-2">{{ notif.message }}</p>
                                             <p class="text-[10px] text-gray-400 mt-1">{{ notif.created_at }}</p>
@@ -435,6 +457,38 @@ async function marquerToutesLues() {
     try {
         await fetch('/notifications/lire-toutes', {
             method: 'POST',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+            }
+        })
+    } catch (e) {}
+}
+
+async function supprimerNotif(notif) {
+    notifications.value = notifications.value.filter(n => n.id !== notif.id)
+    if (!notif.lue) {
+        notifNonLues.value = Math.max(0, notifNonLues.value - 1)
+    }
+    try {
+        await fetch(`/notifications/${notif.id}`, {
+            method: 'DELETE',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+            }
+        })
+    } catch (e) {}
+}
+
+async function supprimerToutesNotifs() {
+    notifications.value = []
+    notifNonLues.value = 0
+    try {
+        await fetch('/notifications', {
+            method: 'DELETE',
             headers: {
                 'Accept': 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',

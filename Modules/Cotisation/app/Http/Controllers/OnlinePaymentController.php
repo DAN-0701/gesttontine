@@ -11,6 +11,7 @@ use Inertia\Inertia;
 use Modules\Administration\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
+use Modules\Association\Models\Devise;
 use Modules\Association\Models\MoyenPaiement;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Paiements;
@@ -53,8 +54,20 @@ class OnlinePaymentController extends Controller
         }
 
         $moyen = MoyenPaiement::findOrFail($validated['moyen_paiement_id']);
-        if ($moyen->type_paiement !== 'en_ligne') {
-            return response()->json(['message' => 'Veuillez sélectionner un moyen de paiement en ligne.'], 422);
+        if ($moyen->statut !== 'actif' || $moyen->type_paiement !== 'en_ligne' || ($moyen->fournisseur && $moyen->fournisseur !== 'cinetpay')) {
+            return response()->json(['message' => 'Veuillez sélectionner un moyen de paiement en ligne actif et compatible CinetPay.'], 422);
+        }
+
+        // Vérification de la devise pour les paiements CinetPay
+        $associationIdCheck = $member->association_id ?? $cycle->association_id;
+        $devise = $cycle->devise_id
+            ? Devise::find($cycle->devise_id)
+            : Devise::defautPourAssociation($associationIdCheck);
+
+        if (!$devise || !$devise->supporte_cinetpay) {
+            return response()->json([
+                'message' => 'La devise actuellement sélectionnée n\'est pas compatible avec les paiements en ligne.'
+            ], 422);
         }
 
         $montantTotal = 0;
@@ -116,11 +129,20 @@ class OnlinePaymentController extends Controller
             $description = "Cotisation(s) {$cycle->libelle} (" . count($cotisationIds) . " tour(s))";
         }
 
+        // Toujours garantir un association_id non null (membre -> cycle)
+        $associationId = $member->association_id ?? $cycle->association_id;
+        if (!$associationId) {
+            return response()->json(['message' => 'Association introuvable pour ce paiement.'], 422);
+        }
+        if ($member->association_id === null) {
+            $member->update(['association_id' => $associationId]);
+        }
+
         // Empêcher les doublons : vérifier s'il existe une transaction identique très récente en attente
         $transactionId = 'TXN_' . date('YmdHis') . '_' . strtoupper(Str::random(6));
 
         $transaction = TransactionEnLigne::create([
-            'association_id'    => $member->association_id,
+            'association_id'    => $associationId,
             'transaction_id'    => $transactionId,
             'gateway'           => 'cinetpay',
             'moyen_paiement_id' => $moyen->id,
@@ -129,7 +151,7 @@ class OnlinePaymentController extends Controller
             'type_objet'        => $typeObjet,
             'cotisation_ids'    => $cotisationIds,
             'montant'           => $montantTotal,
-            'devise'            => config('services.cinetpay.currency', 'XOF'),
+            'devise'            => $devise->code_devise,
             'statut'            => 'en_attente',
             'metadata'          => [
                 'mode_paiement' => $validated['mode_paiement'] ?? null,
@@ -307,6 +329,10 @@ class OnlinePaymentController extends Controller
             $modeNom = $moyen ? $moyen->nom_paiement : 'Paiement en ligne';
 
             if ($tx->type_objet === 'caution') {
+                $assocId = $tx->association_id
+                    ?? Member::withoutGlobalScopes()->where('id', $tx->member_id)->value('association_id')
+                    ?? Cycle::withoutGlobalScopes()->where('id', $tx->cycle_id)->value('association_id');
+
                 $caution = Caution::withoutGlobalScopes()
                     ->where('cycle_id', $tx->cycle_id)
                     ->where('member_id', $tx->member_id)
@@ -314,6 +340,7 @@ class OnlinePaymentController extends Controller
 
                 if ($caution) {
                     $caution->update([
+                        'association_id'  => $caution->association_id ?? $assocId,
                         'montant_initial' => $caution->montant_initial + $tx->montant,
                         'montant_restant' => $caution->montant_restant + $tx->montant,
                         'date_depot'      => now()->toDateString(),
@@ -321,7 +348,7 @@ class OnlinePaymentController extends Controller
                     ]);
                 } else {
                     Caution::create([
-                        'association_id'  => $tx->association_id,
+                        'association_id'  => $assocId,
                         'member_id'       => $tx->member_id,
                         'cycle_id'        => $tx->cycle_id,
                         'montant_initial' => $tx->montant,

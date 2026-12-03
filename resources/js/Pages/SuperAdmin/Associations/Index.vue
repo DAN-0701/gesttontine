@@ -35,7 +35,6 @@
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
                             <tr>
-                                <th class="p-3.5">ID</th>
                                 <th class="p-3.5">Association</th>
                                 <th class="p-3.5">Adresse</th>
                                 <th class="p-3.5">Moyen paiement</th>
@@ -47,7 +46,6 @@
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
                             <tr v-for="a in associations.data" :key="a.id" class="hover:bg-gray-50">
-                                <td class="p-3.5 text-gray-400 font-mono">#{{ a.id }}</td>
                                 <td class="p-3.5 font-bold text-gray-900">{{ a.nom }}</td>
                                 <td class="p-3.5">{{ a.adresse || '-' }}</td>
                                 <td class="p-3.5">{{ a.moyen_paiement || '-' }}</td>

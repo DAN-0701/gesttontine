@@ -14,6 +14,7 @@ class MoyenPaiement extends Model
         'nom_paiement',
         'description',
         'type_paiement',
+        'fournisseur',
         'est_global',
         'statut',
     ];
@@ -38,18 +39,15 @@ class MoyenPaiement extends Model
      */
     public static function actifsPourAssociation(?int $associationId, ?string $type = null)
     {
-        $query = self::where(function ($q) use ($associationId) {
+        $query = self::where(function ($q) {
             $q->where('est_global', true)->orWhereNull('association_id');
-            if ($associationId) {
-                $q->orWhere('association_id', $associationId);
-            }
         });
 
         if ($type) {
             $query->where('type_paiement', $type);
         }
 
-        $moyens = $query->orderBy('est_global', 'desc')->orderBy('nom_paiement')->get();
+        $moyens = $query->orderBy('nom_paiement')->get();
 
         $overrides = $associationId
             ? AssociationMoyenPaiement::where('association_id', $associationId)
@@ -58,16 +56,10 @@ class MoyenPaiement extends Model
             : [];
 
         return $moyens->filter(function ($m) use ($overrides) {
-            if ($m->est_global || $m->association_id === null) {
-                if ($m->statut !== 'actif') {
-                    return false;
-                }
-                if (isset($overrides[$m->id])) {
-                    return $overrides[$m->id] === 'actif';
-                }
-                return true;
+            if ($m->statut !== 'actif') {
+                return false;
             }
-            return $m->statut === 'actif';
+            return ($overrides[$m->id] ?? 'actif') === 'actif';
         })->values();
     }
 }

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Modules\Administration\Models\Notification;
+use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
 use Modules\Association\Models\MoyenPaiement;
@@ -224,6 +225,41 @@ class CycleController extends Controller
         ]);
     }
 
+    private function getAbonnementInfo(?int $associationId): array
+    {
+        if (!$associationId) {
+            return ['frais_gestion' => 0, 'abonnement_nom' => null, 'has_abonnement' => false];
+        }
+
+        $assocAbo = AssociationAbonnement::where('association_id', $associationId)
+            ->where('statut', 'actif')
+            ->with('abonnement')
+            ->latest('id')
+            ->first();
+
+        if ($assocAbo && $assocAbo->date_fin && $assocAbo->date_fin->lt(Carbon::today())) {
+            $assocAbo->update(['statut' => 'expire']);
+            Notification::create([
+                'association_id' => $associationId,
+                'type'           => 'abonnement_expire',
+                'titre'          => 'Abonnement expiré',
+                'message'        => "Votre abonnement ({$assocAbo->abonnement?->nom}) a expiré le {$assocAbo->date_fin->format('d/m/Y')}.",
+                'lue'            => false,
+            ]);
+            $assocAbo = null;
+        }
+
+        if ($assocAbo && $assocAbo->abonnement) {
+            return [
+                'frais_gestion'  => (float) $assocAbo->abonnement->frais_gestion_cycle,
+                'abonnement_nom' => $assocAbo->abonnement->nom,
+                'has_abonnement' => true,
+            ];
+        }
+
+        return ['frais_gestion' => 0, 'abonnement_nom' => null, 'has_abonnement' => false];
+    }
+
     /**
      * Formulaire nouveau cycle (Image 06)
      */
@@ -238,9 +274,13 @@ class CycleController extends Controller
             'dans_cycle' => false,
         ]);
 
+        $aboInfo = $this->getAbonnementInfo(Auth::user()?->association_id);
+
         return Inertia::render('Cycles/Create', [
-            'membresDisponibles' => $membresDisponibles,
-            'membresDuCycle'     => [],
+            'membresDisponibles'     => $membresDisponibles,
+            'membresDuCycle'         => [],
+            'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
+            'abonnementActifNom'     => $aboInfo['abonnement_nom'],
         ]);
     }
 
@@ -252,6 +292,7 @@ class CycleController extends Controller
         $this->checkGestionnaire();
 
         $data = $request->validate([
+            'cycle_parent_id'       => 'nullable|exists:cycles,id',
             'libelle'               => 'required|string',
             'montant_cotisation'    => 'required|numeric|min:1',
             'montant_caution'       => 'nullable|numeric|min:0',
@@ -279,9 +320,18 @@ class CycleController extends Controller
         $dateFin = $this->calculerDateFinAutomatique($dateDebut, $periodicite, $nbMembres, $tolerance);
 
         $userId = Auth::id() ?? 1;
+        $assocId = Auth::user()?->association_id;
+        if (!$assocId && !empty($data['cycle_parent_id'])) {
+            $assocId = Cycle::where('id', $data['cycle_parent_id'])->value('association_id');
+        }
+
+        // Frais de gestion imposés par l'abonnement actif de l'association
+        $aboInfo = $this->getAbonnementInfo($assocId);
+        $fraisGestion = $aboInfo['has_abonnement'] ? $aboInfo['frais_gestion'] : ($data['frais_gestion'] ?? 0);
 
         $cycle = Cycle::create([
-            'association_id'        => Auth::user()?->association_id,
+            'association_id'        => $assocId,
+            'cycle_parent_id'       => $data['cycle_parent_id'] ?? null,
             'libelle'               => $data['libelle'],
             'montant_cotisation'    => $data['montant_cotisation'],
             'montant_caution'       => $data['montant_caution'] ?? 0,
@@ -290,7 +340,7 @@ class CycleController extends Controller
             'date_fin'              => $dateFin->toDateString(),
             'delai_tolerance_jours' => $tolerance,
             'montant_penalite'      => $data['montant_penalite'] ?? 0,
-            'frais_gestion'         => $data['frais_gestion'] ?? 0,
+            'frais_gestion'         => $fraisGestion,
             'statut'                => 'brouillon',
             'createur_id'           => $userId,
         ]);
@@ -306,10 +356,26 @@ class CycleController extends Controller
             }
         }
 
-        // Si la date de début est aujourd'hui ou antérieure, démarrer immédiatement le cycle
+        if (!empty($data['cycle_parent_id'])) {
+            AuditLog::create([
+                'association_id'    => $assocId,
+                'user_id'           => Auth::id(),
+                'action'            => 'relance_cycle',
+                'model_type'        => 'Cycle',
+                'model_id'          => $cycle->id,
+                'nouvelles_valeurs' => ['cycle_parent_id' => $data['cycle_parent_id'], 'libelle' => $cycle->libelle],
+                'ip_address'        => $request->ip(),
+            ]);
+        }
+
+        // Si la date de début est aujourd'hui ou antérieure, démarrer immédiatement le cycle (si cautions OK)
         $this->traiterDemarrageAutomatique();
 
-        return redirect()->route('cycles.index')->with('success', 'Cycle créé avec succès.');
+        $msg = !empty($data['cycle_parent_id'])
+            ? "Le cycle « {$cycle->libelle} » a été relancé avec succès."
+            : 'Cycle créé avec succès.';
+
+        return redirect()->route('cycles.index')->with('success', $msg);
     }
 
     /**
@@ -317,6 +383,14 @@ class CycleController extends Controller
      */
     public function show(Cycle $cycle)
     {
+        // Auto-réparation si un cycle actif n'a aucun tour ouvert et a un tour 1 en brouillon (ex: relance)
+        if ($cycle->statut === 'actif' && !$cycle->tours()->where('statut', 'ouvert')->exists()) {
+            $premierTourBrouillon = $cycle->tours()->whereIn('statut', ['brouillon', 'en_attente'])->orderBy('numero')->first();
+            if ($premierTourBrouillon) {
+                $premierTourBrouillon->update(['statut' => 'ouvert']);
+            }
+        }
+
         $cycle->load([
             'membres' => fn ($q) => $q->orderBy('cycle_member.rang'),
             'tours'   => fn ($q) => $q->orderBy('numero'),
@@ -341,10 +415,11 @@ class CycleController extends Controller
             }
 
             return [
-                'id'            => $tour->id,
-                'numero'        => $tour->numero,
-                'date_prevue'   => $tour->date_prevue,
-                'statut'        => $tour->statut,
+                'id'                   => $tour->id,
+                'numero'               => $tour->numero,
+                'date_prevue'          => $tour->date_prevue,
+                'statut'               => $tour->statut,
+                'distribue_le'         => $tour->distribue_le,
                 'is_retard_applicable' => $isRetardApplicable,
                 'beneficiaire'  => $tour->beneficiaire ? [
                     'id'  => $tour->beneficiaire->id,
@@ -455,10 +530,14 @@ class CycleController extends Controller
                 'dans_cycle' => in_array($m->id, $membresIds),
             ]);
 
+        $aboInfo = $this->getAbonnementInfo($cycle->association_id ?? Auth::user()?->association_id);
+
         return Inertia::render('Cycles/Create', [
-            'cycle'              => $cycle,
-            'membresDuCycle'     => $membresDuCycle,
-            'membresDisponibles' => $membresDisponibles,
+            'cycle'                  => $cycle,
+            'membresDuCycle'         => $membresDuCycle,
+            'membresDisponibles'     => $membresDisponibles,
+            'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
+            'abonnementActifNom'     => $aboInfo['abonnement_nom'],
         ]);
     }
 
@@ -778,15 +857,16 @@ class CycleController extends Controller
     }
 
     /**
-     * Clôturer le cycle
+     * Clôturer le cycle et restituer les cautions restantes
      */
     public function cloturer(Cycle $cycle)
     {
         $this->checkPermission('cloturer_cycle');
 
         $cycle->update(['statut' => 'termine']);
+        TourService::restituerCautionsCycle($cycle, Auth::id());
 
-        return redirect()->back()->with('success', 'Cycle clôturé avec succès.');
+        return redirect()->back()->with('success', 'Cycle clôturé et cautions restantes restituées avec succès.');
     }
 
     /**
@@ -861,6 +941,9 @@ class CycleController extends Controller
         $dateDebut = Carbon::parse($data['date_debut']);
         $dateFin = $this->calculerDateFinAutomatique($dateDebut, $periodicite, $nbMembres, $tolerance);
 
+        $aboInfo = $this->getAbonnementInfo($cycle->association_id ?? Auth::user()?->association_id);
+        $fraisGestion = $aboInfo['has_abonnement'] ? $aboInfo['frais_gestion'] : ($data['frais_gestion'] ?? 0);
+
         $cycle->update([
             'libelle'               => $data['libelle'],
             'montant_cotisation'    => $data['montant_cotisation'],
@@ -870,7 +953,7 @@ class CycleController extends Controller
             'date_fin'              => $dateFin->toDateString(),
             'delai_tolerance_jours' => $tolerance,
             'montant_penalite'      => $data['montant_penalite'] ?? 0,
-            'frais_gestion'         => $data['frais_gestion'] ?? 0,
+            'frais_gestion'         => $fraisGestion,
         ]);
 
         // Mise à jour des membres du cycle si fourni
@@ -1116,6 +1199,7 @@ class CycleController extends Controller
 
             if ($tousToursClotures || $dateFinAtteinte) {
                 $cycle->update(['statut' => 'termine']);
+                TourService::restituerCautionsCycle($cycle);
                 $count++;
             }
         }
@@ -1124,7 +1208,65 @@ class CycleController extends Controller
     }
 
     /**
-     * Relancer un cycle terminé (Crée une nouvelle version du cycle pour l'association)
+     * Ouvrir le formulaire pré-rempli pour relancer un cycle terminé (sans relancer immédiatement)
+     */
+    public function relancerForm(Cycle $cycle)
+    {
+        $this->checkPermission('creer_cycle');
+
+        if ($cycle->statut !== 'termine') {
+            return redirect()->route('cycles.index')->with('error', 'Seul un cycle terminé peut être relancé.');
+        }
+
+        $cycle->load(['membres' => fn($q) => $q->orderBy('cycle_member.rang')]);
+
+        $relanceCount = Cycle::where('cycle_parent_id', $cycle->id)->count() + 1;
+        $dateDebut = Carbon::today()->addDay()->toDateString();
+
+        $membresDuCycle = $cycle->membres->map(fn($m) => [
+            'id'        => $m->id,
+            'nom'       => $m->prenom . ' ' . $m->nom,
+            'telephone' => $m->telephone,
+            'rang'      => $m->pivot->rang,
+        ]);
+
+        $membresIds = $cycle->membres->pluck('id')->toArray();
+
+        $membresDisponibles = members::where('statut', 'actif')
+            ->get()
+            ->map(fn($m) => [
+                'id'         => $m->id,
+                'nom'        => $m->prenom . ' ' . $m->nom,
+                'telephone'  => $m->telephone,
+                'dans_cycle' => in_array($m->id, $membresIds),
+            ]);
+
+        $aboInfo = $this->getAbonnementInfo($cycle->association_id ?? Auth::user()?->association_id);
+        $fraisGestion = $aboInfo['has_abonnement'] ? $aboInfo['frais_gestion'] : $cycle->frais_gestion;
+
+        return Inertia::render('Cycles/Create', [
+            'isRelance'              => true,
+            'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
+            'abonnementActifNom'     => $aboInfo['abonnement_nom'],
+            'cycle'                  => [
+                'id'                    => null,
+                'cycle_parent_id'       => $cycle->id,
+                'libelle'               => "{$cycle->libelle} (Édition {$relanceCount})",
+                'montant_cotisation'    => $cycle->montant_cotisation,
+                'montant_caution'       => (float) ($cycle->montant_caution ?? 0),
+                'periodicite'           => $cycle->periodicite,
+                'date_debut'            => $dateDebut,
+                'delai_tolerance_jours' => (int) ($cycle->delai_tolerance_jours ?? 0),
+                'montant_penalite'      => $cycle->montant_penalite,
+                'frais_gestion'         => $fraisGestion,
+            ],
+            'membresDuCycle'     => $membresDuCycle,
+            'membresDisponibles' => $membresDisponibles,
+        ]);
+    }
+
+    /**
+     * Relancer un cycle terminé (Crée un nouveau cycle complet en brouillon)
      */
     public function relancerCycle(Cycle $cycle)
     {
@@ -1147,10 +1289,11 @@ class CycleController extends Controller
         DB::beginTransaction();
         try {
             $nouveauCycle = Cycle::create([
-                'association_id'        => $cycle->association_id,
+                'association_id'        => $cycle->association_id ?? Auth::user()?->association_id,
                 'cycle_parent_id'       => $cycle->id,
                 'libelle'               => $nouveauLibelle,
                 'montant_cotisation'    => $cycle->montant_cotisation,
+                'montant_caution'       => $cycle->montant_caution ?? 0,
                 'periodicite'           => $cycle->periodicite,
                 'date_debut'            => $dateDebut->toDateString(),
                 'date_fin'              => $dateFin->toDateString(),
@@ -1170,6 +1313,15 @@ class CycleController extends Controller
                 ]);
             }
 
+            AuditLog::create([
+                'association_id'    => $nouveauCycle->association_id,
+                'user_id'           => Auth::id(),
+                'action'            => 'relance_cycle',
+                'model_type'        => 'Cycle',
+                'model_id'          => $nouveauCycle->id,
+                'nouvelles_valeurs' => ['cycle_parent_id' => $cycle->id, 'libelle' => $nouveauLibelle],
+            ]);
+
             DB::commit();
 
             return redirect()->route('cycles.show', $nouveauCycle->id)->with('success', "Le cycle a été relancé avec succès : {$nouveauLibelle}.");
@@ -1180,53 +1332,155 @@ class CycleController extends Controller
     }
 
     /**
-     * Retirer un membre d'un cycle actif (Possible UNIQUEMENT s'il n'a pas été bénéficiaire d'un tour passé)
+     * Retirer un membre d'un cycle (4 cas : passé non distribué / courant non distribué / futur => OK ; passé distribué => interdit)
+     * + Restitution automatique de la caution restante + Notifications + Audit Log
      */
     public function retirerMembre(Request $request, Cycle $cycle, members $membre)
     {
         $this->checkPermission('modifier_membre');
 
-        // Vérifier si le membre a déjà été bénéficiaire d'un tour passé
-        $aEteBeneficiairePasse = Tours::where('cycle_id', $cycle->id)
+        // CAS 4 : Le membre a déjà reçu l'argent d'un tour passé (ou du tour courant déjà distribué) -> Retrait interdit
+        $aRecuArgent = Tours::where('cycle_id', $cycle->id)
             ->where('beneficiaire_id', $membre->id)
-            ->whereIn('statut', ['ferme', 'cloture', 'cloture_forcee', 'distribue'])
+            ->where(function ($q) {
+                $q->whereNotNull('distribue_le')
+                  ->orWhereIn('statut', ['ferme', 'cloture', 'cloture_forcee', 'distribue']);
+            })
             ->exists();
 
-        if ($aEteBeneficiairePasse) {
-            return redirect()->back()->with('error', 'Impossible de retirer ce membre : il a déjà été bénéficiaire d\'un tour passé dans ce cycle.');
+        if ($aRecuArgent) {
+            return redirect()->back()->with('error', 'Retrait interdit : ce membre a déjà reçu les fonds d\'un tour.');
         }
 
         DB::beginTransaction();
         try {
-            // Retirer le membre du cycle
+            // 1. Retirer le membre du cycle
             CycleMembers::where('cycle_id', $cycle->id)->where('member_id', $membre->id)->delete();
 
-            // Supprimer ses cotisations sur les tours non encore passés
-            $toursFutursIds = Tours::where('cycle_id', $cycle->id)
+            // 2. Supprimer ses cotisations non payées sur les tours non encore clôturés
+            $toursNonClotures = Tours::where('cycle_id', $cycle->id)
                 ->whereIn('statut', ['brouillon', 'en_attente', 'ouvert'])
-                ->pluck('id');
+                ->orderBy('numero')
+                ->get();
 
-            Cotisation::whereIn('tour_id', $toursFutursIds)
+            $toursNonCloturesIds = $toursNonClotures->pluck('id');
+
+            Cotisation::whereIn('tour_id', $toursNonCloturesIds)
                 ->where('membre_id', $membre->id)
                 ->where('montant_paye', 0)
                 ->delete();
 
-            // Si le membre était prévu comme bénéficiaire d'un tour futur, libérer ce tour
-            Tours::where('cycle_id', $cycle->id)
-                ->where('beneficiaire_id', $membre->id)
-                ->whereIn('statut', ['brouillon', 'en_attente'])
-                ->update(['beneficiaire_id' => null]);
-
-            // Réordonner les rangs restants
+            // 3. Réordonner les rangs des membres restants
             $restants = CycleMembers::where('cycle_id', $cycle->id)->orderBy('rang')->get();
             foreach ($restants as $idx => $cm) {
                 $cm->update(['rang' => $idx + 1]);
             }
 
-            // Recalculer la date de fin du cycle selon le nouveau nombre de membres
+            // 4. Recalculer les bénéficiaires & tours futurs si nécessaire
+            $tourDuMembre = Tours::where('cycle_id', $cycle->id)
+                ->where('beneficiaire_id', $membre->id)
+                ->whereIn('statut', ['brouillon', 'en_attente', 'ouvert'])
+                ->whereNull('distribue_le')
+                ->first();
+
+            if ($tourDuMembre) {
+                // Chercher un membre restant qui n'a pas encore été bénéficiaire d'un tour déjà passé/distribué
+                $beneficiairesDejaServis = Tours::where('cycle_id', $cycle->id)
+                    ->whereIn('statut', ['ferme', 'cloture', 'cloture_forcee', 'distribue'])
+                    ->whereNotNull('beneficiaire_id')
+                    ->pluck('beneficiaire_id')
+                    ->toArray();
+
+                $eligibles = $restants->pluck('member_id')
+                    ->reject(fn($id) => in_array($id, $beneficiairesDejaServis))
+                    ->values();
+
+                // Si le tour est un tour futur en brouillon et qu'on a plus de tours que de membres, on peut supprimer le dernier tour brouillon excédentaire
+                $dernierTourBrouillon = Tours::where('cycle_id', $cycle->id)
+                    ->where('statut', 'brouillon')
+                    ->orderBy('numero', 'desc')
+                    ->first();
+
+                if ($tourDuMembre->statut === 'brouillon' && $tourDuMembre->id === $dernierTourBrouillon?->id) {
+                    Cotisation::where('tour_id', $tourDuMembre->id)->delete();
+                    $tourDuMembre->delete();
+                } else {
+                    // Réaffecter le tour courant/futur et supprimer le dernier tour brouillon excédentaire
+                    $nouveauBenef = $eligibles->first();
+                    $tourDuMembre->update(['beneficiaire_id' => $nouveauBenef]);
+                    if ($dernierTourBrouillon && $dernierTourBrouillon->id !== $tourDuMembre->id) {
+                        Cotisation::where('tour_id', $dernierTourBrouillon->id)->delete();
+                        $dernierTourBrouillon->delete();
+                    }
+                }
+            }
+
+            // 5. Recalculer la date de fin du cycle selon le nouveau nombre de membres
             $nouveauNbMembres = max(1, $restants->count());
-            $nouvelleDateFin = $this->calculerDateFinAutomatique(Carbon::parse($cycle->date_debut), $cycle->periodicite, $nouveauNbMembres, (int) ($cycle->delai_tolerance_jours ?? 0));
+            $nouvelleDateFin = $this->calculerDateFinAutomatique(
+                Carbon::parse($cycle->date_debut),
+                $cycle->periodicite,
+                $nouveauNbMembres,
+                (int) ($cycle->delai_tolerance_jours ?? 0)
+            );
             $cycle->update(['date_fin' => $nouvelleDateFin->toDateString()]);
+
+            // 6. Restitution de caution après retrait si montant_restant > 0
+            $caution = Caution::withoutGlobalScopes()
+                ->where('cycle_id', $cycle->id)
+                ->where('member_id', $membre->id)
+                ->where('montant_restant', '>', 0)
+                ->where('statut', '!=', 'restituee')
+                ->first();
+
+            if ($caution) {
+                $montantRestitue = (float) $caution->montant_restant;
+                $caution->update([
+                    'statut'           => 'restituee',
+                    'date_restitution' => now(),
+                ]);
+
+                Notification::create([
+                    'association_id' => $cycle->association_id,
+                    'member_id'      => $membre->id,
+                    'type'           => 'restitution_caution',
+                    'titre'          => "Caution restituée — {$cycle->libelle}",
+                    'message'        => "Suite à votre retrait du cycle {$cycle->libelle}, le solde restant de votre caution vous a été restitué.",
+                    'cycle_id'       => $cycle->id,
+                    'lue'            => false,
+                ]);
+
+                AuditLog::create([
+                    'association_id'    => $cycle->association_id,
+                    'user_id'           => Auth::id(),
+                    'action'            => 'restitution_caution_retrait',
+                    'model_type'        => 'Caution',
+                    'model_id'          => $caution->id,
+                    'nouvelles_valeurs' => ['member_id' => $membre->id, 'montant_restitue' => $montantRestitue],
+                    'ip_address'        => $request->ip(),
+                ]);
+            }
+
+            // 7. Notification de retrait + Audit Log
+            Notification::create([
+                'association_id' => $cycle->association_id,
+                'member_id'      => $membre->id,
+                'type'           => 'retrait_cycle',
+                'titre'          => "Retrait du cycle : {$cycle->libelle}",
+                'message'        => "Vous avez été retiré du cycle {$cycle->libelle}.",
+                'cycle_id'       => $cycle->id,
+                'lue'            => false,
+            ]);
+
+            AuditLog::create([
+                'association_id'    => $cycle->association_id,
+                'user_id'           => Auth::id(),
+                'action'            => 'retrait_membre_cycle',
+                'model_type'        => 'Cycle',
+                'model_id'          => $cycle->id,
+                'nouvelles_valeurs' => ['member_id' => $membre->id, 'nom' => "{$membre->prenom} {$membre->nom}"],
+                'ip_address'        => $request->ip(),
+            ]);
 
             DB::commit();
 

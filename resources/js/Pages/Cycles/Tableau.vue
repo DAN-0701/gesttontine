@@ -189,6 +189,15 @@
                                             {{ m.rang }}
                                         </span>
                                         <span class="font-bold text-gray-900 ml-1">{{ m.nom }}</span>
+                                        <button
+                                            v-if="canRemoveMember && cycle?.statut !== 'termine' && !hasReceivedMoney(m.id)"
+                                            type="button"
+                                            @click="askRetirerMembre(m)"
+                                            title="Retirer ce membre du cycle"
+                                            class="ml-1.5 px-2 py-0.5 rounded bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[10px] font-bold cursor-pointer"
+                                        >
+                                            Retirer
+                                        </button>
                                     </div>
                                 </td>
 
@@ -825,11 +834,19 @@ function isCautionPaid(memberId) {
     return paye >= req
 }
 
+function hasReceivedMoney(memberId) {
+    return (props.tours || []).some(t =>
+        t.beneficiaire &&
+        t.beneficiaire.id === memberId &&
+        (!!t.distribue_le || ['ferme', 'cloture', 'cloture_forcee', 'distribue'].includes(t.statut))
+    )
+}
+
 function askRetirerMembre(membre) {
     confirmData.value = {
         show: true,
         title: 'Retirer le membre du cycle',
-        message: `Le membre ${membre.nom} n'a pas réglé sa caution obligatoire. Souhaitez-vous le retirer de ce cycle ?`,
+        message: `Voulez-vous vraiment retirer ${membre.nom} de ce cycle ? S'il dispose d'une caution restante, celle-ci sera automatiquement restituée.`,
         confirmText: 'Retirer du cycle',
         isDanger: true,
         action: () => {

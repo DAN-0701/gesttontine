@@ -1,16 +1,16 @@
 <template>
-    <div class="min-h-screen bg-[#F5F5F0] flex flex-col font-sans">
+    <div class="min-h-screen bg-[#F8F9FA] flex flex-col font-sans">
         <!-- 1. Top Navbar Identique à celle de l'Admin Association avec Recherche, Notifications et Profil -->
         <header class="h-16 bg-white border-b border-gray-200 px-6 flex items-center justify-between sticky top-0 z-40">
             <!-- Logo / Brand Super Admin -->
             <div class="flex items-center gap-6">
-                <Link href="/super-admin/dashboard" class="flex items-center gap-2 text-xl font-black text-gray-900">
-                    <div class="w-8 h-8 rounded-lg bg-gray-900 text-white flex items-center justify-center font-bold text-xs shadow-xs">
+                <Link href="/super-admin/dashboard" class="flex items-center gap-2 text-xl font-black text-[#1B6B4A]">
+                    <div class="w-8 h-8 rounded-lg bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-xs shadow-xs">
                         SA
                     </div>
                     <div class="flex flex-col">
                         <span class="leading-tight">GestTontine</span>
-                        <span class="text-[10px] text-[#1B6B4A] font-bold uppercase tracking-wider leading-tight">Super Admin SaaS</span>
+                        <span class="text-[10px] text-gray-500 font-bold uppercase tracking-wider leading-tight">Super Admin SaaS</span>
                     </div>
                 </Link>
 
@@ -77,17 +77,59 @@
                         >
                             <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100 bg-gray-50">
                                 <span class="text-xs font-bold text-gray-900">Notifications Système</span>
-                                <button
-                                    v-if="notifNonLues > 0"
-                                    type="button"
-                                    @click="notifNonLues = 0"
-                                    class="text-xs text-[#1B6B4A] hover:underline font-semibold cursor-pointer"
-                                >
-                                    Tout marquer comme lu
-                                </button>
+                                <div class="flex items-center gap-2.5">
+                                    <button
+                                        v-if="notifNonLues > 0"
+                                        type="button"
+                                        @click="marquerToutesLues"
+                                        class="text-xs text-[#1B6B4A] hover:underline font-semibold cursor-pointer"
+                                    >
+                                        Tout marquer lu
+                                    </button>
+                                    <button
+                                        v-if="notifications.length > 0"
+                                        type="button"
+                                        @click="supprimerToutesNotifs"
+                                        class="text-xs text-red-600 hover:underline font-semibold cursor-pointer"
+                                    >
+                                        Tout effacer
+                                    </button>
+                                </div>
                             </div>
-                            <div class="p-4 text-center text-xs text-gray-500">
-                                Aucune nouvelle alerte critique sur la plateforme.
+                            <div class="max-h-96 overflow-y-auto divide-y divide-gray-50">
+                                <div v-if="notifications.length === 0" class="py-8 text-center text-xs text-gray-400">
+                                    Aucune notification système.
+                                </div>
+                                <div
+                                    v-for="notif in notifications"
+                                    :key="notif.id"
+                                    @click="marquerLue(notif)"
+                                    :class="[
+                                        'px-4 py-3 cursor-pointer transition-colors',
+                                        !notif.lue ? 'bg-[#E8F5EE] hover:bg-[#D6EEE0]' : 'hover:bg-gray-50'
+                                    ]"
+                                >
+                                    <div class="flex items-start justify-between gap-2">
+                                        <div class="min-w-0 flex-1">
+                                            <p class="text-xs font-bold text-gray-900 truncate">{{ notif.titre }}</p>
+                                            <p class="text-[11px] text-gray-600 mt-0.5 line-clamp-2">{{ notif.message }}</p>
+                                            <p class="text-[10px] text-gray-400 mt-1">{{ notif.created_at }}</p>
+                                        </div>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <span v-if="!notif.lue" class="w-2 h-2 bg-[#1B6B4A] rounded-full"></span>
+                                            <button
+                                                type="button"
+                                                @click.stop="supprimerNotif(notif)"
+                                                title="Effacer"
+                                                class="text-gray-400 hover:text-red-600 p-0.5 rounded cursor-pointer"
+                                            >
+                                                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                                                </svg>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </Transition>
@@ -111,10 +153,11 @@
                         :class="[
                             'flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all',
                             isActive(item.href)
-                                ? 'bg-gray-900 text-white shadow-xs'
-                                : 'text-gray-700 hover:bg-[#DFE1DC] hover:text-gray-900'
+                                ? 'bg-[#1B6B4A] text-white shadow-xs'
+                                : 'text-gray-700 hover:bg-[#DFE1DC] hover:text-[#1B6B4A]'
                         ]"
                     >
+                        <component :is="item.icon" class="w-4 h-4 shrink-0" />
                         <span>{{ item.label }}</span>
                     </Link>
                 </nav>
@@ -141,22 +184,29 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
+import {
+    LayoutDashboard, Building2, Package, CreditCard, KeyRound,
+    Users, UserCheck, RefreshCw, Receipt, Wallet, Coins, IdCard, Settings, ScrollText
+} from 'lucide-vue-next'
 import ProfileDropdown from '@/Components/ProfileDropdown.vue'
 
 const page = usePage()
 
 const navItems = [
-    { href: '/super-admin/dashboard', label: 'Tableau de bord' },
-    { href: '/super-admin/associations', label: 'Associations' },
-    { href: '/super-admin/cles-acces', label: 'Clés d\'accès' },
-    { href: '/super-admin/utilisateurs', label: 'Tous les Utilisateurs' },
-    { href: '/super-admin/membres', label: 'Tous les Membres' },
-    { href: '/super-admin/cycles', label: 'Tous les Cycles' },
-    { href: '/super-admin/paiements', label: 'Tous les Paiements' },
-    { href: '/super-admin/moyens-paiement', label: 'Gestion des moyens de paiement' },
-    { href: '/super-admin/types-pieces', label: 'Types de Pièces' },
-    { href: '/super-admin/parametres', label: 'Paramètres Plateforme' },
-    { href: '/super-admin/audit-logs', label: 'Journal d\'audit' },
+    { href: '/super-admin/dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
+    { href: '/super-admin/associations', label: 'Associations', icon: Building2 },
+    { href: '/super-admin/abonnements', label: 'Abonnements', icon: Package },
+    { href: '/super-admin/souscriptions', label: 'Souscriptions', icon: CreditCard },
+    { href: '/super-admin/cles-acces', label: 'Clés d\'accès', icon: KeyRound },
+    { href: '/super-admin/utilisateurs', label: 'Tous les Utilisateurs', icon: Users },
+    { href: '/super-admin/membres', label: 'Tous les Membres', icon: UserCheck },
+    { href: '/super-admin/cycles', label: 'Tous les Cycles', icon: RefreshCw },
+    { href: '/super-admin/paiements', label: 'Tous les Paiements', icon: Receipt },
+    { href: '/super-admin/moyens-paiement', label: 'Moyens de paiement', icon: Wallet },
+    { href: '/super-admin/devises', label: 'Devises', icon: Coins },
+    { href: '/super-admin/types-pieces', label: 'Types de Pièces', icon: IdCard },
+    { href: '/super-admin/parametres', label: 'Paramètres Plateforme', icon: Settings },
+    { href: '/super-admin/audit-logs', label: 'Journal d\'audit', icon: ScrollText },
 ]
 
 function isActive(href) {
@@ -181,11 +231,95 @@ function selectMenuItem(item) {
 
 // Notifications
 const showNotifDropdown = ref(false)
+const notifications = ref([])
 const notifNonLues = ref(0)
 const notifDropdownRef = ref(null)
 
+async function fetchNotifications() {
+    try {
+        const res = await fetch('/notifications', {
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            }
+        })
+        if (res.ok) {
+            const data = await res.json()
+            notifications.value = data.notifications || []
+            notifNonLues.value = data.non_lues || 0
+        }
+    } catch (e) {}
+}
+
 function toggleNotifDropdown() {
     showNotifDropdown.value = !showNotifDropdown.value
+    if (showNotifDropdown.value) {
+        fetchNotifications()
+    }
+}
+
+async function marquerLue(notif) {
+    if (!notif.lue) {
+        notif.lue = true
+        notifNonLues.value = Math.max(0, notifNonLues.value - 1)
+        try {
+            await fetch(`/notifications/${notif.id}/lue`, {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                }
+            })
+        } catch (e) {}
+    }
+}
+
+async function marquerToutesLues() {
+    notifications.value.forEach(n => { n.lue = true })
+    notifNonLues.value = 0
+    try {
+        await fetch('/notifications/lire-toutes', {
+            method: 'POST',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+            }
+        })
+    } catch (e) {}
+}
+
+async function supprimerNotif(notif) {
+    notifications.value = notifications.value.filter(n => n.id !== notif.id)
+    if (!notif.lue) {
+        notifNonLues.value = Math.max(0, notifNonLues.value - 1)
+    }
+    try {
+        await fetch(`/notifications/${notif.id}`, {
+            method: 'DELETE',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+            }
+        })
+    } catch (e) {}
+}
+
+async function supprimerToutesNotifs() {
+    notifications.value = []
+    notifNonLues.value = 0
+    try {
+        await fetch('/notifications', {
+            method: 'DELETE',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+            }
+        })
+    } catch (e) {}
 }
 
 function handleClickOutside(e) {
@@ -194,11 +328,15 @@ function handleClickOutside(e) {
     }
 }
 
+let notifInterval = null
 onMounted(() => {
+    fetchNotifications()
+    notifInterval = setInterval(fetchNotifications, 60000)
     document.addEventListener('click', handleClickOutside)
 })
 
 onUnmounted(() => {
+    if (notifInterval) clearInterval(notifInterval)
     document.removeEventListener('click', handleClickOutside)
 })
 </script>

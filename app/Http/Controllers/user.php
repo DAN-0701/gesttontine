@@ -31,13 +31,15 @@ class user extends Controller
             ->when($authUser && $authUser->association_id, fn($q) => $q->where('association_id', $authUser->association_id))
             ->get()
             ->map(fn ($u) => [
-                'id'          => $u->id,
-                'name'        => $u->name,
-                'email'       => $u->email,
-                'role'        => $u->roleModel ? $u->roleModel->nom : $u->role,
-                'role_id'     => $u->role_id,
-                'statut_id'   => $u->statut_id,
-                'statut_nom'  => $u->statutModel ? ($u->statutModel->description_statut ?: $u->statutModel->code_statut) : 'Actif',
+                'id'            => $u->id,
+                'name'          => $u->name,
+                'email'         => $u->email,
+                'role'          => $u->roleModel ? $u->roleModel->nom : $u->role,
+                'role_id'       => $u->role_id,
+                'statut_id'     => $u->statut_id,
+                'statut_nom'    => $u->statutModel ? ($u->statutModel->description_statut ?: $u->statutModel->code_statut) : 'Actif',
+                'created_at'    => $u->created_at ? $u->created_at->format('d/m/Y H:i') : '-',
+                'last_login_at' => $u->last_login_at ? $u->last_login_at->format('d/m/Y H:i') : 'Jamais',
             ]);
 
         $roles = Role::where(function($q) use ($authUser) {
@@ -117,6 +119,50 @@ class user extends Controller
     }
 
     /**
+     * Attribuer / modifier le rôle et le statut d'un utilisateur
+     */
+    public function assignRole(Request $request, Users $user)
+    {
+        $authUser = Auth::user();
+        if ($authUser && method_exists($authUser, 'hasPermission')) {
+            if (!$authUser->hasPermission('gerer_roles') && !$authUser->isAssociationAdmin() && !$authUser->isSuperAdmin()) {
+                abort(403, 'Action non autorisée.');
+            }
+        }
+
+        if ($authUser && $authUser->association_id !== null && $user->association_id !== $authUser->association_id) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'role_id'   => 'required|exists:roles,id',
+            'statut_id' => 'nullable|exists:statuts_users,id',
+        ]);
+
+        $role = Role::findOrFail($validated['role_id']);
+        $ancienRole = $user->role;
+
+        $user->update([
+            'role_id'   => $role->id,
+            'role'      => $role->nom,
+            'statut_id' => $validated['statut_id'] ?? $user->statut_id,
+        ]);
+
+        AuditLog::create([
+            'association_id'    => $authUser?->association_id ?? $user->association_id,
+            'user_id'           => $authUser?->id,
+            'action'            => 'attribution_role_utilisateur',
+            'model_type'        => 'Users',
+            'model_id'          => $user->id,
+            'anciennes_valeurs' => ['role' => $ancienRole],
+            'nouvelles_valeurs' => ['role' => $role->nom, 'role_id' => $role->id],
+            'ip_address'        => $request->ip(),
+        ]);
+
+        return back()->with('success', "Rôle « {$role->nom} » attribué à {$user->name}.");
+    }
+
+    /**
      * Connexion multi-portails (Super Admin, Gestionnaires/Admins d'association, Membres)
      */
     public function login(Request $request)
@@ -128,6 +174,7 @@ class user extends Controller
 
         // 1. Essayer d'abord la connexion Utilisateur / Super Admin / Gestionnaire (guard 'web')
         if (Auth::guard('web')->attempt(['email' => $data['email'], 'password' => $data['password']])) {
+            Auth::guard('member')->logout();
             $request->session()->regenerate();
             $authUser = Auth::guard('web')->user();
 
@@ -138,6 +185,8 @@ class user extends Controller
                     'message' => 'L\'accès pour cette association est temporairement suspendu. Veuillez contacter l\'administration.'
                 ], 403);
             }
+
+            $authUser->update(['last_login_at' => now()]);
 
             // Déterminer la redirection
             $redirect = '/dashboard';
@@ -166,6 +215,7 @@ class user extends Controller
 
         // 2. Si échec, essayer la connexion Membre (guard 'member')
         if (Auth::guard('member')->attempt(['login' => $data['email'], 'password' => $data['password']])) {
+            Auth::guard('web')->logout();
             $request->session()->regenerate();
             $memberAccount = Auth::guard('member')->user();
             $member = $memberAccount->member;

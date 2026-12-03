@@ -15,6 +15,7 @@ use Modules\Association\Models\StatutUser;
 use Modules\Association\Models\TypePieceIdentite;
 use Modules\Association\Models\MoyenPaiement;
 use Modules\Association\Models\AssociationMoyenPaiement;
+use Modules\Association\Models\AssociationDevise;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\ReglePenalite;
@@ -49,7 +50,7 @@ class AssociationAdminController extends Controller
 
         $permissions = Permission::where(function($q) use ($assocId) {
             $q->where('association_id', $assocId)->orWhereNull('association_id');
-        })->get();
+        })->orderByDesc('association_id')->get()->unique('nom')->values();
 
         return Inertia::render('Administration/Roles/Index', [
             'roles'       => $roles,
@@ -113,6 +114,53 @@ class AssociationAdminController extends Controller
         }
 
         return back()->with('success', 'Permissions du rôle mises à jour.');
+    }
+
+    public function updateRole(Request $request, Role $role)
+    {
+        $this->checkAssociationAdmin();
+        $assocId = auth()->user()->association_id;
+
+        if ($role->association_id !== $assocId) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'nom'              => 'required|string|max:100',
+            'description'      => 'nullable|string',
+            'permission_ids'   => 'present|array',
+            'permission_ids.*' => 'exists:permissions,id',
+        ]);
+
+        $role->update([
+            'nom'         => strtolower(trim($validated['nom'])),
+            'description' => $validated['description'] ?? null,
+        ]);
+
+        RolePermission::where('role_id', $role->id)->delete();
+        foreach ($validated['permission_ids'] as $permId) {
+            RolePermission::create([
+                'role_id'       => $role->id,
+                'permission_id' => $permId,
+            ]);
+        }
+
+        return back()->with('success', 'Rôle modifié avec succès.');
+    }
+
+    public function toggleRole(Role $role)
+    {
+        $this->checkAssociationAdmin();
+        $assocId = auth()->user()->association_id;
+
+        if ($role->association_id !== $assocId) {
+            abort(403);
+        }
+
+        $role->update(['statut' => !$role->statut]);
+        $etat = $role->statut ? 'activé' : 'suspendu';
+
+        return back()->with('success', "Le rôle « {$role->nom} » a été {$etat}.");
     }
 
     /**
@@ -301,9 +349,33 @@ class AssociationAdminController extends Controller
         $this->checkAssociationAdmin();
         $assocId = auth()->user()->association_id;
 
-        $devises = Devise::where(function($q) use ($assocId) {
-            $q->where('association_id', $assocId)->orWhereNull('association_id');
-        })->get();
+        $overrides = AssociationDevise::where('association_id', $assocId)
+            ->get()
+            ->keyBy('devise_id');
+
+        $hasExplicitDefault = $overrides->contains(fn ($o) => $o->est_defaut && $o->est_actif);
+
+        $devises = Devise::whereNull('association_id')
+            ->orderBy('code_devise')
+            ->get()
+            ->map(function ($d) use ($overrides, $hasExplicitDefault) {
+                $pivot = $overrides->get($d->id);
+                $estActif = $d->statut === 'actif' && ($pivot ? (bool) $pivot->est_actif : true);
+                $estDefaut = $pivot
+                    ? ($pivot->est_defaut && $estActif)
+                    : (!$hasExplicitDefault && $d->code_devise === 'XOF' && $estActif);
+
+                return [
+                    'id'                => $d->id,
+                    'code_devise'       => $d->code_devise,
+                    'nom_devise'        => $d->nom_devise,
+                    'symbole'           => $d->symbole ?: $d->code_devise,
+                    'supporte_cinetpay' => (bool) $d->supporte_cinetpay,
+                    'statut_global'     => $d->statut,
+                    'est_actif'         => $estActif,
+                    'est_defaut'        => $estDefaut,
+                ];
+            });
 
         return Inertia::render('Administration/Devises/Index', [
             'devises' => $devises,
@@ -312,22 +384,56 @@ class AssociationAdminController extends Controller
 
     public function storeDevise(Request $request)
     {
+        abort(403, 'La création de devises est réservée au Super Administrateur.');
+    }
+
+    public function toggleDevise(Devise $devise)
+    {
         $this->checkAssociationAdmin();
         $assocId = auth()->user()->association_id;
 
-        $validated = $request->validate([
-            'code_devise' => 'required|string|max:10',
-            'nom_devise'  => 'required|string|max:100',
-        ]);
+        if ($devise->association_id !== null) {
+            abort(403);
+        }
 
-        Devise::create([
-            'association_id' => $assocId,
-            'code_devise'    => strtoupper(trim($validated['code_devise'])),
-            'nom_devise'     => $validated['nom_devise'],
-            'est_defaut'     => false,
-        ]);
+        if ($devise->statut !== 'actif') {
+            return back()->with('error', 'Cette devise est désactivée au niveau de la plateforme.');
+        }
 
-        return back()->with('success', 'Devise ajoutée avec succès.');
+        $pivot = AssociationDevise::where('association_id', $assocId)
+            ->where('devise_id', $devise->id)
+            ->first();
+
+        $nouvelEtat = $pivot ? !$pivot->est_actif : false;
+
+        AssociationDevise::updateOrCreate(
+            ['association_id' => $assocId, 'devise_id' => $devise->id],
+            [
+                'est_actif'  => $nouvelEtat,
+                'est_defaut' => $nouvelEtat ? ($pivot?->est_defaut ?? false) : false,
+            ]
+        );
+
+        return back()->with('success', "Statut de la devise {$devise->code_devise} mis à jour pour votre association.");
+    }
+
+    public function setDefautDevise(Devise $devise)
+    {
+        $this->checkAssociationAdmin();
+        $assocId = auth()->user()->association_id;
+
+        if ($devise->association_id !== null || $devise->statut !== 'actif') {
+            return back()->with('error', 'Cette devise n\'est pas disponible.');
+        }
+
+        AssociationDevise::where('association_id', $assocId)->update(['est_defaut' => false]);
+
+        AssociationDevise::updateOrCreate(
+            ['association_id' => $assocId, 'devise_id' => $devise->id],
+            ['est_actif' => true, 'est_defaut' => true]
+        );
+
+        return back()->with('success', "{$devise->code_devise} définie comme devise par défaut.");
     }
 
     /**
@@ -492,35 +598,28 @@ class AssociationAdminController extends Controller
             ->pluck('statut', 'moyen_paiement_id')
             ->toArray();
 
-        $moyens = MoyenPaiement::where(function ($q) use ($assocId) {
+        $moyens = MoyenPaiement::where(function ($q) {
                 $q->where('est_global', true)
-                  ->orWhereNull('association_id')
-                  ->orWhere('association_id', $assocId);
+                  ->orWhereNull('association_id');
             })
-            ->orderBy('est_global', 'desc')
             ->orderBy('nom_paiement')
             ->get()
             ->map(function ($m) use ($overrides) {
-                $statutEffectif = $m->est_global
-                    ? ($overrides[$m->id] ?? $m->statut)
-                    : $m->statut;
+                $statutEffectif = $overrides[$m->id] ?? $m->statut;
 
-                // Si désactivé globalement par le Super Admin, reste inactif pour l'association
-                if ($m->est_global && $m->statut !== 'actif') {
+                if ($m->statut !== 'actif') {
                     $statutEffectif = 'inactif';
                 }
 
                 return [
                     'id'              => $m->id,
-                    'association_id'  => $m->association_id,
                     'code_paiement'   => $m->code_paiement,
                     'nom_paiement'    => $m->nom_paiement,
                     'description'     => $m->description,
                     'type_paiement'   => $m->type_paiement,
-                    'est_global'      => (bool) $m->est_global,
+                    'fournisseur'     => $m->fournisseur ?? ($m->type_paiement === 'en_ligne' ? 'cinetpay' : 'manuel'),
                     'statut_global'   => $m->statut,
                     'statut_effectif' => $statutEffectif,
-                    'modifiable'      => !$m->est_global && $m->association_id !== null,
                 ];
             });
 
@@ -531,98 +630,37 @@ class AssociationAdminController extends Controller
 
     public function storeMoyenPaiement(Request $request)
     {
-        $this->checkPermOrAdmin('creer_moyen_paiement');
-        $assocId = auth()->user()->association_id;
-
-        $validated = $request->validate([
-            'code_paiement' => 'required|string|max:80|unique:moyens_paiement,code_paiement',
-            'nom_paiement'  => 'required|string|max:120',
-            'description'   => 'nullable|string',
-            'type_paiement' => 'required|in:en_ligne,manuel',
-        ]);
-
-        $moyen = MoyenPaiement::create([
-            'association_id' => $assocId,
-            'code_paiement'  => strtoupper(trim($validated['code_paiement'])) . '_' . $assocId,
-            'nom_paiement'   => $validated['nom_paiement'],
-            'description'    => $validated['description'] ?? null,
-            'type_paiement'  => $validated['type_paiement'],
-            'est_global'     => false,
-            'statut'         => 'actif',
-        ]);
-
-        AuditLog::create([
-            'association_id'    => $assocId,
-            'user_id'           => auth()->id(),
-            'action'            => 'creation_moyen_paiement',
-            'model_type'        => 'MoyenPaiement',
-            'model_id'          => $moyen->id,
-            'nouvelles_valeurs' => $moyen->toArray(),
-            'ip_address'        => $request->ip(),
-        ]);
-
-        return back()->with('success', 'Moyen de paiement personnalisé créé avec succès.');
+        abort(403, 'La création de moyens de paiement est réservée au Super Administrateur.');
     }
 
     public function updateMoyenPaiement(Request $request, MoyenPaiement $moyen)
     {
-        $this->checkPermOrAdmin('modifier_moyen_paiement');
-        $assocId = auth()->user()->association_id;
-
-        if ($moyen->est_global || $moyen->association_id === null) {
-            abort(403, 'Impossible de modifier un moyen de paiement global créé par le Super Administrateur.');
-        }
-
-        if ($moyen->association_id !== $assocId) {
-            abort(403);
-        }
-
-        $validated = $request->validate([
-            'nom_paiement'  => 'required|string|max:120',
-            'description'   => 'nullable|string',
-            'type_paiement' => 'required|in:en_ligne,manuel',
-        ]);
-
-        $moyen->update($validated);
-
-        AuditLog::create([
-            'association_id'    => $assocId,
-            'user_id'           => auth()->id(),
-            'action'            => 'modification_moyen_paiement',
-            'model_type'        => 'MoyenPaiement',
-            'model_id'          => $moyen->id,
-            'nouvelles_valeurs' => $validated,
-            'ip_address'        => $request->ip(),
-        ]);
-
-        return back()->with('success', 'Moyen de paiement mis à jour.');
+        abort(403, 'La modification des moyens de paiement est réservée au Super Administrateur.');
     }
 
     public function toggleMoyenPaiement(Request $request, MoyenPaiement $moyen)
     {
         $assocId = auth()->user()->association_id;
 
-        if (!$moyen->est_global && $moyen->association_id !== $assocId) {
+        if (!$moyen->est_global && $moyen->association_id !== null) {
             abort(403);
         }
 
-        if ($moyen->est_global) {
-            $current = AssociationMoyenPaiement::where('association_id', $assocId)
-                ->where('moyen_paiement_id', $moyen->id)
-                ->value('statut') ?? $moyen->statut;
-
-            $nouveauStatut = $current === 'actif' ? 'inactif' : 'actif';
-            $this->checkPermOrAdmin($nouveauStatut === 'actif' ? 'activer_moyen_paiement' : 'desactiver_moyen_paiement');
-
-            AssociationMoyenPaiement::updateOrCreate(
-                ['association_id' => $assocId, 'moyen_paiement_id' => $moyen->id],
-                ['statut' => $nouveauStatut]
-            );
-        } else {
-            $nouveauStatut = $moyen->statut === 'actif' ? 'inactif' : 'actif';
-            $this->checkPermOrAdmin($nouveauStatut === 'actif' ? 'activer_moyen_paiement' : 'desactiver_moyen_paiement');
-            $moyen->update(['statut' => $nouveauStatut]);
+        if ($moyen->statut !== 'actif') {
+            return back()->with('error', 'Ce moyen de paiement est désactivé par la plateforme.');
         }
+
+        $current = AssociationMoyenPaiement::where('association_id', $assocId)
+            ->where('moyen_paiement_id', $moyen->id)
+            ->value('statut') ?? $moyen->statut;
+
+        $nouveauStatut = $current === 'actif' ? 'inactif' : 'actif';
+        $this->checkPermOrAdmin($nouveauStatut === 'actif' ? 'activer_moyen_paiement' : 'desactiver_moyen_paiement');
+
+        AssociationMoyenPaiement::updateOrCreate(
+            ['association_id' => $assocId, 'moyen_paiement_id' => $moyen->id],
+            ['statut' => $nouveauStatut]
+        );
 
         return back()->with('success', 'Statut du moyen de paiement mis à jour.');
     }

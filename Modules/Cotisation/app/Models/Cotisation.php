@@ -2,15 +2,19 @@
 
 namespace Modules\Cotisation\Models;
 
+use App\Traits\BelongsToAssociation;
 use Illuminate\Database\Eloquent\Model;
 use Modules\Cycle\Models\Tours;
 use Modules\Members\Models\members;
 
 class Cotisation extends Model
 {
+    use BelongsToAssociation;
+
     public $timestamps = false;
 
     protected $fillable = [
+        'association_id',
         'tour_id',
         'membre_id',
         'montant_attendu',

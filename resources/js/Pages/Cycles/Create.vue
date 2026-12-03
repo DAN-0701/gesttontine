@@ -8,10 +8,10 @@
                 </Link>
                 <div class="flex items-center gap-3">
                     <h1 class="text-2xl font-bold text-gray-900">
-                        {{ isEditing ? (form.libelle || 'Modifier le cycle') : 'Nouveau cycle' }}
+                        {{ isRelance ? 'Relancer le cycle' : (isEditing ? (form.libelle || 'Modifier le cycle') : 'Nouveau cycle') }}
                     </h1>
                     <span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700">
-                        Brouillon
+                        {{ isRelance ? 'Relance (Brouillon)' : 'Brouillon' }}
                     </span>
                 </div>
                 <p class="text-sm text-gray-500 mt-1">
@@ -125,11 +125,15 @@
                     <div>
                         <label class="block text-xs font-semibold text-gray-800 mb-1.5">Frais de gestion ({{ currencyLabel }})</label>
                         <input
-                            v-model.number="form.frais_gestion"
+                            :value="effectiveFraisGestion"
                             type="number"
-                            placeholder="ex: 5000"
-                            class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            readonly
+                            disabled
+                            class="w-full px-3.5 py-2.5 rounded-lg border border-gray-200 bg-gray-50 text-sm text-gray-700 font-bold cursor-not-allowed"
                         />
+                        <p class="text-[10px] text-[#1B6B4A] font-semibold mt-1">
+                            Frais de gestion : {{ formatMoney(effectiveFraisGestion) }} FCFA — Définis par votre abonnement{{ abonnementActifNom ? ` (${abonnementActifNom})` : '' }}.
+                        </p>
                     </div>
                 </div>
             </div>
@@ -445,6 +449,18 @@ import ConfirmModal from '@/Components/ConfirmModal.vue'
 
 const props = defineProps({
     cycle: Object,
+    isRelance: {
+        type: Boolean,
+        default: false,
+    },
+    fraisGestionAbonnement: {
+        type: Number,
+        default: null,
+    },
+    abonnementActifNom: {
+        type: String,
+        default: null,
+    },
     membresDisponibles: {
         type: Array,
         default: () => []
@@ -455,7 +471,14 @@ const props = defineProps({
     },
 })
 
-const isEditing = computed(() => !!props.cycle?.id)
+const effectiveFraisGestion = computed(() => {
+    if (props.fraisGestionAbonnement !== null && props.fraisGestionAbonnement !== undefined) {
+        return Number(props.fraisGestionAbonnement)
+    }
+    return Number(props.cycle?.frais_gestion ?? 0)
+})
+
+const isEditing = computed(() => !!props.cycle?.id && !props.isRelance)
 
 // Devise
 const currency = ref('FCFA')
@@ -467,6 +490,7 @@ const currencyLabel = computed(() => {
 
 // Formulaire Cycle
 const form = useForm({
+    cycle_parent_id: props.cycle?.cycle_parent_id || null,
     libelle: props.cycle?.libelle || '',
     montant_cotisation: props.cycle?.montant_cotisation || null,
     montant_caution: props.cycle?.montant_caution ?? null,
@@ -474,7 +498,7 @@ const form = useForm({
     date_debut: props.cycle?.date_debut || '',
     delai_tolerance_jours: props.cycle?.delai_tolerance_jours ?? 2,
     montant_penalite: props.cycle?.montant_penalite ?? 1000,
-    frais_gestion: props.cycle?.frais_gestion ?? 0,
+    frais_gestion: props.fraisGestionAbonnement ?? props.cycle?.frais_gestion ?? 0,
     membres: [],
 })
 

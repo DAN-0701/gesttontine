@@ -148,6 +148,18 @@
                                 <span>Démarrer</span>
                             </button>
 
+                            <!-- Relancer directement si terminé (ouvre le formulaire pré-rempli) -->
+                            <Link
+                                v-if="canCreateCycle && c.statut === 'termine'"
+                                :href="`/cycles/${c.id}/relancer-form`"
+                                class="inline-flex items-center gap-1 px-3 py-1.5 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-semibold rounded-lg shadow-2xs transition-colors cursor-pointer"
+                            >
+                                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                                </svg>
+                                <span>Relancer le cycle</span>
+                            </Link>
+
                             <!-- Clôturer si actif -->
                             <button
                                 v-if="canCloseCycle && c.statut === 'actif'"

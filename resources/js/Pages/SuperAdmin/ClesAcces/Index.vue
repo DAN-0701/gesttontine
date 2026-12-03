@@ -28,7 +28,6 @@
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
                             <tr>
-                                <th class="p-3.5">ID</th>
                                 <th class="p-3.5">Clé d'accès</th>
                                 <th class="p-3.5">Statut</th>
                                 <th class="p-3.5">Association rattachée</th>
@@ -38,7 +37,6 @@
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
                             <tr v-for="c in cles.data" :key="c.id" class="hover:bg-gray-50">
-                                <td class="p-3.5 text-gray-400 font-mono">#{{ c.id }}</td>
                                 <td class="p-3.5 font-mono font-bold text-gray-900">{{ c.cle }}</td>
                                 <td class="p-3.5">
                                     <span :class="[

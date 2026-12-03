@@ -3,28 +3,52 @@
 namespace Modules\Administration\Http\Controllers;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Modules\Administration\Models\Notification;
 
 class NotificationController extends Controller
 {
+    private function applyScope($query)
+    {
+        if (Auth::guard('member')->check()) {
+            $memberAccount = Auth::guard('member')->user();
+            $assocId = $memberAccount && $memberAccount->member_id
+                ? DB::table('members')->where('id', $memberAccount->member_id)->value('association_id')
+                : null;
+
+            if ($assocId !== null) {
+                $query->where('association_id', $assocId)->whereNull('user_id');
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+            return;
+        }
+
+        $user = Auth::guard('web')->user();
+        if (!$user) {
+            $query->whereRaw('1 = 0');
+            return;
+        }
+
+        if ($user->association_id !== null) {
+            $query->where('association_id', $user->association_id)
+                ->where(function ($q) use ($user) {
+                    $q->whereNull('user_id')->orWhere('user_id', $user->id);
+                });
+        } else {
+            // Super Admin : notifications système/plateforme uniquement
+            $query->whereNull('association_id');
+        }
+    }
+
     /**
-     * Retourner les notifications non lues (pour la cloche navbar)
+     * Retourner les notifications (pour la cloche navbar)
      */
     public function index()
     {
-        $user = Auth::user();
         $query = Notification::orderBy('created_at', 'desc');
-
-        if ($user && $user->association_id !== null) {
-            $query->where(function ($q) use ($user) {
-                $q->where('association_id', $user->association_id)
-                  ->orWhereNull('association_id');
-            })->where(function ($q) use ($user) {
-                $q->whereNull('user_id')->orWhere('user_id', $user->id);
-            });
-        }
+        $this->applyScope($query);
 
         $notifications = (clone $query)
             ->limit(30)
@@ -62,15 +86,35 @@ class NotificationController extends Controller
      */
     public function marquerToutesLues()
     {
-        $user = Auth::user();
         $query = Notification::where('lue', false);
-        if ($user && $user->association_id !== null) {
-            $query->where(function ($q) use ($user) {
-                $q->where('association_id', $user->association_id)
-                  ->orWhereNull('association_id');
-            });
-        }
+        $this->applyScope($query);
         $query->update(['lue' => true]);
         return response()->json(['success' => true, 'message' => 'Toutes les notifications marquées comme lues.']);
+    }
+
+    /**
+     * Supprimer une notification
+     */
+    public function destroy(Notification $notification)
+    {
+        $query = Notification::where('id', $notification->id);
+        $this->applyScope($query);
+        if (!$query->exists()) {
+            abort(403);
+        }
+
+        $notification->delete();
+        return response()->json(['success' => true]);
+    }
+
+    /**
+     * Supprimer toutes les notifications de l'utilisateur / plateforme
+     */
+    public function destroyAll()
+    {
+        $query = Notification::query();
+        $this->applyScope($query);
+        $query->delete();
+        return response()->json(['success' => true, 'message' => 'Toutes les notifications ont été supprimées.']);
     }
 }

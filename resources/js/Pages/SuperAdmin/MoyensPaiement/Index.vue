@@ -11,7 +11,7 @@
                 <button
                     type="button"
                     @click="openCreateModal"
-                    class="px-4 py-2.5 bg-gray-900 hover:bg-black text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
+                    class="px-4 py-2.5 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
                 >
                     + Nouveau moyen de paiement
                 </button>
@@ -27,7 +27,7 @@
                                 <th class="p-3.5">Nom</th>
                                 <th class="p-3.5">Description</th>
                                 <th class="p-3.5">Type</th>
-                                <th class="p-3.5">Portée</th>
+                                <th class="p-3.5">Fournisseur</th>
                                 <th class="p-3.5 text-center">Statut</th>
                                 <th class="p-3.5 text-right">Actions</th>
                             </tr>
@@ -46,11 +46,11 @@
                                     </span>
                                 </td>
                                 <td class="p-3.5">
-                                    <span v-if="m.est_global" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800">
-                                        Global (Plateforme)
-                                    </span>
-                                    <span v-else class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800">
-                                        {{ m.association?.nom || 'Association #' + m.association_id }}
+                                    <span :class="[
+                                        'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase',
+                                        m.fournisseur === 'cinetpay' ? 'bg-indigo-100 text-indigo-800' : 'bg-gray-100 text-gray-700'
+                                    ]">
+                                        {{ m.fournisseur || (m.type_paiement === 'en_ligne' ? 'cinetpay' : 'manuel') }}
                                     </span>
                                 </td>
                                 <td class="p-3.5 text-center">
@@ -107,12 +107,19 @@
                             </select>
                         </div>
                         <div>
+                            <label class="block text-xs font-semibold text-gray-800 mb-1">Fournisseur *</label>
+                            <select v-model="form.fournisseur" class="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs">
+                                <option value="cinetpay">CinetPay</option>
+                                <option value="manuel">Manuel</option>
+                            </select>
+                        </div>
+                        <div>
                             <label class="block text-xs font-semibold text-gray-800 mb-1">Description</label>
                             <textarea v-model="form.description" rows="2" class="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs"></textarea>
                         </div>
                         <div class="flex justify-end gap-2 pt-2">
                             <button type="button" @click="showModal = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold">Annuler</button>
-                            <button type="submit" :disabled="form.processing" class="px-4 py-2 bg-gray-900 text-white rounded-lg text-xs font-bold">
+                            <button type="submit" :disabled="form.processing" class="px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white rounded-lg text-xs font-bold">
                                 {{ editingMoyen ? 'Enregistrer' : 'Créer' }}
                             </button>
                         </div>
@@ -139,12 +146,15 @@ const form = useForm({
     code_paiement: '',
     nom_paiement: '',
     type_paiement: 'en_ligne',
+    fournisseur: 'cinetpay',
     description: '',
 })
 
 function openCreateModal() {
     editingMoyen.value = null
     form.reset()
+    form.type_paiement = 'en_ligne'
+    form.fournisseur = 'cinetpay'
     showModal.value = true
 }
 
@@ -153,6 +163,7 @@ function openEditModal(m) {
     form.code_paiement = m.code_paiement
     form.nom_paiement = m.nom_paiement
     form.type_paiement = m.type_paiement
+    form.fournisseur = m.fournisseur || (m.type_paiement === 'en_ligne' ? 'cinetpay' : 'manuel')
     form.description = m.description || ''
     showModal.value = true
 }
