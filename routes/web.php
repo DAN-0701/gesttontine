@@ -1,17 +1,19 @@
 <?php
 
-use App\Http\Controllers\user;
+use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PublicController;
+use App\Http\Controllers\user;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
-use Modules\Association\Http\Controllers\AssociationRegistrationController;
-use Modules\Members\Http\Controllers\MembrePortalController;
-use Modules\Administration\Http\Controllers\PlatformAdminController;
-use Modules\Administration\Http\Controllers\AssociationAdminController;
-use Modules\Cycle\Http\Controllers\CycleController;
-use Modules\Cotisation\Http\Controllers\PaiementController;
-use Modules\Cotisation\Http\Controllers\OnlinePaymentController;
 use Modules\Abonnement\Http\Controllers\AbonnementController;
+use Modules\Administration\Http\Controllers\AssociationAdminController;
+use Modules\Administration\Http\Controllers\ParametrePenaliteController;
+use Modules\Administration\Http\Controllers\PlatformAdminController;
+use Modules\Association\Http\Controllers\AssociationRegistrationController;
+use Modules\Cotisation\Http\Controllers\OnlinePaymentController;
+use Modules\Cotisation\Http\Controllers\PaiementController;
+use Modules\Cycle\Http\Controllers\CycleController;
+use Modules\Members\Http\Controllers\MembrePortalController;
 
 /*
 |--------------------------------------------------------------------------
@@ -24,18 +26,23 @@ Route::get('/login', function () {
     return Inertia::render('Auth/Login');
 })->name('login');
 
-Route::post('/login', [user::class, 'login']);
+Route::post('/login', [user::class, 'login'])->middleware('throttle:10,1');
 Route::post('/logout', [user::class, 'logout'])->name('logout');
-Route::post('/update', [user::class, 'update'])->name('password.update');
-Route::post('/users/{user}/updateall', [user::class, 'updateall'])->name('users.updateall');
 
-Route::get('/utilisateurs', [user::class, 'index'])->name('utilisateurs.index');
-Route::post('/utilisateurs', [user::class, 'store'])->name('utilisateurs.store');
-Route::post('/utilisateurs/{user}/role', [user::class, 'assignRole'])->name('utilisateurs.assign-role');
+Route::middleware('auth:web')->group(function () {
+    Route::post('/update', [user::class, 'update'])->name('password.update');
+    Route::post('/users/{user}/updateall', [user::class, 'updateall'])->name('users.updateall');
 
-Route::post('/password/forgot', [\App\Http\Controllers\PasswordResetController::class, 'forgotPassword'])->name('password.forgot');
-Route::get('/mot-de-passe-obligatoire', [\App\Http\Controllers\PasswordResetController::class, 'showChangeRequired'])->name('password.change-required');
-Route::post('/mot-de-passe-obligatoire', [\App\Http\Controllers\PasswordResetController::class, 'updateChangeRequired'])->name('password.change-required.update');
+    Route::get('/utilisateurs', [user::class, 'index'])->name('utilisateurs.index');
+    Route::post('/utilisateurs', [user::class, 'store'])->name('utilisateurs.store');
+    Route::post('/utilisateurs/{user}/role', [user::class, 'assignRole'])->name('utilisateurs.assign-role');
+});
+
+Route::post('/password/forgot', [PasswordResetController::class, 'forgotPassword'])
+    ->middleware('throttle:5,1')
+    ->name('password.forgot');
+Route::get('/mot-de-passe-obligatoire', [PasswordResetController::class, 'showChangeRequired'])->name('password.change-required');
+Route::post('/mot-de-passe-obligatoire', [PasswordResetController::class, 'updateChangeRequired'])->name('password.change-required.update');
 
 /*
 |--------------------------------------------------------------------------
@@ -56,10 +63,10 @@ Route::post('/creer-association/{association}/charte', [AssociationRegistrationC
 | 2b. Souscription Publique aux Abonnements SaaS (CinetPay)
 |--------------------------------------------------------------------------
 */
-Route::post('/abonnements/souscrire', [AbonnementController::class, 'souscrire'])->name('abonnements.souscrire');
+Route::post('/abonnements/souscrire', [AbonnementController::class, 'souscrire'])->middleware('throttle:10,1')->name('abonnements.souscrire');
 Route::get('/abonnements/retour', [AbonnementController::class, 'retour'])->name('abonnements.retour');
-Route::get('/abonnements/simulate/{reference}', [AbonnementController::class, 'simulate'])->name('abonnements.simulate');
-Route::post('/abonnements/simulate/{reference}', [AbonnementController::class, 'confirmSimulation'])->name('abonnements.simulate.confirm');
+Route::get('/abonnements/simulate/{reference}', [AbonnementController::class, 'simulate'])->middleware('payment.simulation')->name('abonnements.simulate');
+Route::post('/abonnements/simulate/{reference}', [AbonnementController::class, 'confirmSimulation'])->middleware('payment.simulation')->name('abonnements.simulate.confirm');
 Route::get('/abonnements/resultat/{reference}', [AbonnementController::class, 'resultat'])->name('abonnements.resultat');
 
 /*
@@ -67,7 +74,7 @@ Route::get('/abonnements/resultat/{reference}', [AbonnementController::class, 'r
 | 3. Espace Membre (Guard 'member')
 |--------------------------------------------------------------------------
 */
-Route::prefix('membre')->middleware('web')->group(function () {
+Route::prefix('membre')->middleware(['web', 'auth:member'])->group(function () {
     Route::get('/dashboard', [MembrePortalController::class, 'dashboard'])->name('membre.dashboard');
     Route::get('/cycles', [MembrePortalController::class, 'cycles'])->name('membre.cycles');
     Route::get('/cycles/{id}', [MembrePortalController::class, 'showCycle'])->name('membre.cycles.show');
@@ -81,8 +88,12 @@ Route::prefix('membre')->middleware('web')->group(function () {
 
 // Retour & simulation passerelle en ligne (CinetPay)
 Route::get('/paiement-en-ligne/retour', [OnlinePaymentController::class, 'retour'])->name('online-payment.retour');
-Route::get('/paiement-en-ligne/simulate/{transactionId}', [OnlinePaymentController::class, 'simulate'])->name('online-payment.simulate');
-Route::post('/paiement-en-ligne/simulate/{transactionId}', [OnlinePaymentController::class, 'confirmSimulation'])->name('online-payment.simulate.confirm');
+Route::get('/paiement-en-ligne/simulate/{transactionId}', [OnlinePaymentController::class, 'simulate'])
+    ->middleware(['payment.simulation', 'auth:member'])
+    ->name('online-payment.simulate');
+Route::post('/paiement-en-ligne/simulate/{transactionId}', [OnlinePaymentController::class, 'confirmSimulation'])
+    ->middleware(['payment.simulation', 'auth:member'])
+    ->name('online-payment.simulate.confirm');
 
 /*
 |--------------------------------------------------------------------------
@@ -159,8 +170,17 @@ Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function
     Route::post('/devises/{devise}/toggle', [AssociationAdminController::class, 'toggleDevise'])->name('admin.devises.toggle');
     Route::post('/devises/{devise}/defaut', [AssociationAdminController::class, 'setDefautDevise'])->name('admin.devises.defaut');
 
+    Route::get('/parametres-penalites', [ParametrePenaliteController::class, 'index'])->name('admin.parametres-penalites');
+    Route::post('/parametres-penalites', [ParametrePenaliteController::class, 'store'])->name('admin.parametres-penalites.store');
+    Route::post('/parametres-penalites/{parametre}', [ParametrePenaliteController::class, 'update'])->name('admin.parametres-penalites.update');
+    Route::post('/parametres-penalites/{parametre}/toggle', [ParametrePenaliteController::class, 'toggle'])->name('admin.parametres-penalites.toggle');
+    Route::post('/parametres-penalites/{parametre}/supprimer', [ParametrePenaliteController::class, 'destroy'])->name('admin.parametres-penalites.destroy');
+
     Route::get('/penalites-regles', [AssociationAdminController::class, 'penalitesRegles'])->name('admin.penalites-regles');
     Route::post('/penalites-regles', [AssociationAdminController::class, 'storePenaliteRegle'])->name('admin.penalites-regles.store');
+    Route::post('/penalites-regles/{regle}', [AssociationAdminController::class, 'updatePenaliteRegle'])->name('admin.penalites-regles.update');
+    Route::post('/penalites-regles/{regle}/toggle', [AssociationAdminController::class, 'togglePenaliteRegle'])->name('admin.penalites-regles.toggle');
+    Route::post('/penalites-regles/{regle}/supprimer', [AssociationAdminController::class, 'destroyPenaliteRegle'])->name('admin.penalites-regles.destroy');
 
     Route::get('/charte', [AssociationAdminController::class, 'charte'])->name('admin.charte');
     Route::post('/charte', [AssociationAdminController::class, 'updateCharte'])->name('admin.charte.update');

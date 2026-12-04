@@ -22,12 +22,14 @@ class NotificationController extends Controller
             } else {
                 $query->whereRaw('1 = 0');
             }
+
             return;
         }
 
         $user = Auth::guard('web')->user();
-        if (!$user) {
+        if (! $user) {
             $query->whereRaw('1 = 0');
+
             return;
         }
 
@@ -53,14 +55,14 @@ class NotificationController extends Controller
         $notifications = (clone $query)
             ->limit(30)
             ->get()
-            ->map(fn($n) => [
-                'id'         => $n->id,
-                'type'       => $n->type,
-                'titre'      => $n->titre,
-                'message'    => $n->message,
-                'cycle_id'   => $n->cycle_id,
-                'tour_id'    => $n->tour_id,
-                'lue'        => $n->lue,
+            ->map(fn ($n) => [
+                'id' => $n->id,
+                'type' => $n->type,
+                'titre' => $n->titre,
+                'message' => $n->message,
+                'cycle_id' => $n->cycle_id,
+                'tour_id' => $n->tour_id,
+                'lue' => $n->lue,
                 'created_at' => $n->created_at ? $n->created_at->diffForHumans() : null,
             ]);
 
@@ -68,7 +70,7 @@ class NotificationController extends Controller
 
         return response()->json([
             'notifications' => $notifications,
-            'non_lues'      => $nonLues,
+            'non_lues' => $nonLues,
         ]);
     }
 
@@ -77,7 +79,14 @@ class NotificationController extends Controller
      */
     public function marquerLue(Notification $notification)
     {
+        $query = Notification::where('id', $notification->id);
+        $this->applyScope($query);
+        if (! $query->exists()) {
+            abort(403);
+        }
+
         $notification->update(['lue' => true]);
+
         return response()->json(['success' => true]);
     }
 
@@ -89,6 +98,7 @@ class NotificationController extends Controller
         $query = Notification::where('lue', false);
         $this->applyScope($query);
         $query->update(['lue' => true]);
+
         return response()->json(['success' => true, 'message' => 'Toutes les notifications marquées comme lues.']);
     }
 
@@ -99,11 +109,12 @@ class NotificationController extends Controller
     {
         $query = Notification::where('id', $notification->id);
         $this->applyScope($query);
-        if (!$query->exists()) {
+        if (! $query->exists()) {
             abort(403);
         }
 
         $notification->delete();
+
         return response()->json(['success' => true]);
     }
 
@@ -115,6 +126,7 @@ class NotificationController extends Controller
         $query = Notification::query();
         $this->applyScope($query);
         $query->delete();
+
         return response()->json(['success' => true, 'message' => 'Toutes les notifications ont été supprimées.']);
     }
 }

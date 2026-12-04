@@ -73,6 +73,26 @@ class AdministrationDatabaseSeeder extends Seeder
                 'nom' => 'consulter',
                 'description' => 'Consulter les tableaux de bord, cycles et membres',
             ],
+            [
+                'nom' => 'penalite.consulter',
+                'description' => 'Consulter les pénalités et sanctions',
+            ],
+            [
+                'nom' => 'penalite.appliquer',
+                'description' => 'Appliquer une pénalité ou une sanction et enregistrer son règlement',
+            ],
+            [
+                'nom' => 'penalite.annuler',
+                'description' => 'Annuler une pénalité ou une sanction',
+            ],
+            [
+                'nom' => 'parametre_penalite.gerer',
+                'description' => 'Gérer le catalogue des paramètres de pénalités',
+            ],
+            [
+                'nom' => 'regle_penalite.gerer',
+                'description' => 'Gérer les règles de pénalités de l\'association',
+            ],
         ];
 
         foreach ($permissions as $p) {

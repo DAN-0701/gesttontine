@@ -243,7 +243,7 @@ const GROUP_DEFINITIONS = [
     { key: 'membres', label: 'Membres', names: ['creer_membre', 'modifier_membre', 'supprimer_membre'] },
     { key: 'cycles', label: 'Cycles & Tours', names: ['creer_cycle', 'demarrer_cycle', 'cloturer_cycle', 'cloturer_tour', 'changer_beneficiaire', 'relancer_cycle', 'retirer_membre'] },
     { key: 'paiements', label: 'Paiements, Cotisations & Cautions', names: ['enregistrer_paiement', 'enregistrer_paiement_manuel', 'corriger_paiement', 'annuler_paiement', 'utiliser_caution'] },
-    { key: 'penalites', label: 'Pénalités', names: ['payer_penalite', 'annuler_penalite'] },
+    { key: 'penalites', label: 'Pénalités', names: ['penalite.consulter', 'penalite.appliquer', 'penalite.annuler', 'parametre_penalite.gerer', 'regle_penalite.gerer', 'payer_penalite', 'annuler_penalite'] },
     { key: 'moyens_paiement', label: 'Moyens de paiement', names: ['consulter_moyens_paiement', 'creer_moyen_paiement', 'modifier_moyen_paiement', 'activer_moyen_paiement', 'desactiver_moyen_paiement'] },
     { key: 'administration', label: 'Administration & Consultation', names: ['creer_utilisateur', 'gerer_roles', 'gerer_charte', 'consulter'] },
 ]

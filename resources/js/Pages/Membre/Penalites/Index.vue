@@ -3,7 +3,7 @@
         <div class="max-w-6xl mx-auto space-y-6">
             <div>
                 <h1 class="text-2xl font-black text-gray-900">Mes Pénalités</h1>
-                <p class="text-xs text-gray-500 mt-1">Historique des pénalités appliquées en cas de retard sur vos cotisations.</p>
+                <p class="text-xs text-gray-500 mt-1">Historique des pénalités et sanctions appliquées à votre encontre.</p>
             </div>
 
             <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
@@ -14,23 +14,40 @@
                                 <th class="p-3.5">Cycle</th>
                                 <th class="p-3.5">Tour concerné</th>
                                 <th class="p-3.5">Motif / Règle</th>
-                                <th class="p-3.5">Montant</th>
+                                <th class="p-3.5">Montant / Durée</th>
+                                <th class="p-3.5">Date</th>
                                 <th class="p-3.5">Statut</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
                             <tr v-for="p in penalites" :key="p.id" class="hover:bg-gray-50">
-                                <td class="p-3.5 font-bold text-gray-900">{{ p.cycle ? p.cycle.libelle : '-' }}</td>
-                                <td class="p-3.5">Tour n° {{ p.tour ? p.tour.numero : '-' }}</td>
-                                <td class="p-3.5">{{ p.motif || 'Retard de cotisation' }}</td>
-                                <td class="p-3.5 font-black text-red-600">{{ formatMontant(p.montant) }} FCFA</td>
+                                <td class="p-3.5 font-bold text-gray-900">{{ p.cycle ? p.cycle.libelle : '—' }}</td>
+                                <td class="p-3.5">Tour n° {{ p.tour ? p.tour.numero : '—' }}</td>
                                 <td class="p-3.5">
-                                    <span :class="[
-                                        'px-2 py-0.5 rounded-full text-[10px] font-bold capitalize',
-                                        p.statut === 'payee' || p.statut === 'reglee' ? 'bg-emerald-100 text-emerald-800' :
-                                        p.statut === 'annulee' ? 'bg-gray-100 text-gray-600' : 'bg-red-100 text-red-800'
-                                    ]">
-                                        {{ p.statut }}
+                                    <p class="font-bold text-gray-900">
+                                        {{ p.regle_penalite?.nom || 'Pénalité' }}
+                                    </p>
+                                    <p class="text-[10px] text-gray-500">
+                                        {{ p.regle_penalite?.condition_parametre?.nom || 'Retard de cotisation' }}
+                                        <span v-if="p.regle_penalite?.action_parametre"> → {{ p.regle_penalite.action_parametre.nom }}</span>
+                                    </p>
+                                    <p v-if="p.commentaire_application" class="text-[10px] text-gray-400 mt-0.5">
+                                        {{ p.commentaire_application }}
+                                    </p>
+                                </td>
+                                <td class="p-3.5">
+                                    <span v-if="p.montant !== null" class="font-black text-red-600">
+                                        {{ formatMontant(p.montant) }} FCFA
+                                    </span>
+                                    <span v-else class="font-bold text-indigo-600">Sanction non financière</span>
+                                    <p v-if="p.date_fin" class="text-[10px] text-gray-500 mt-0.5">
+                                        Jusqu'au {{ formatDate(p.date_fin) }}
+                                    </p>
+                                </td>
+                                <td class="p-3.5">{{ formatDate(p.date_application) }}</td>
+                                <td class="p-3.5">
+                                    <span :class="['px-2 py-0.5 rounded-full text-[10px] font-bold', statutClass(p.statut)]">
+                                        {{ statutLabel(p.statut) }}
                                     </span>
                                 </td>
                             </tr>
@@ -54,7 +71,32 @@ defineProps({
 })
 
 function formatMontant(v) {
-    if (!v) return '0'
+    if (v === null || v === undefined || v === '') return '0'
     return Number(v).toLocaleString('fr-FR')
+}
+
+function formatDate(v) {
+    if (!v) return '—'
+    const date = new Date(v)
+    if (Number.isNaN(date.getTime())) return v
+    return date.toLocaleDateString('fr-FR')
+}
+
+function statutLabel(statut) {
+    return {
+        due: 'En attente',
+        payee: 'Réglée',
+        annulee: 'Annulée',
+        appliquee: 'Appliquée',
+    }[statut] || statut
+}
+
+function statutClass(statut) {
+    return {
+        due: 'bg-red-100 text-red-800',
+        payee: 'bg-emerald-100 text-emerald-800',
+        annulee: 'bg-gray-100 text-gray-600',
+        appliquee: 'bg-indigo-100 text-indigo-800',
+    }[statut] || 'bg-gray-100 text-gray-600'
 }
 </script>

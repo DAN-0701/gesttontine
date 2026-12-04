@@ -67,6 +67,11 @@ class PlatformDefaultSeeder extends Seeder
             ['nom' => 'annuler_paiement', 'description' => 'Annuler un paiement', 'groupe' => 'paiements'],
             ['nom' => 'payer_penalite', 'description' => 'Régler une pénalité', 'groupe' => 'penalites'],
             ['nom' => 'annuler_penalite', 'description' => 'Annuler une pénalité', 'groupe' => 'penalites'],
+            ['nom' => 'penalite.consulter', 'description' => 'Consulter les pénalités et sanctions', 'groupe' => 'penalites'],
+            ['nom' => 'penalite.appliquer', 'description' => 'Appliquer une pénalité ou une sanction et enregistrer son règlement', 'groupe' => 'penalites'],
+            ['nom' => 'penalite.annuler', 'description' => 'Annuler une pénalité ou une sanction', 'groupe' => 'penalites'],
+            ['nom' => 'parametre_penalite.gerer', 'description' => 'Gérer le catalogue des paramètres de pénalités', 'groupe' => 'penalites'],
+            ['nom' => 'regle_penalite.gerer', 'description' => 'Gérer les règles de pénalités de l\'association', 'groupe' => 'penalites'],
             ['nom' => 'creer_utilisateur', 'description' => 'Créer un utilisateur pour l\'association', 'groupe' => 'utilisateurs'],
             ['nom' => 'gerer_roles', 'description' => 'Gérer les rôles et permissions', 'groupe' => 'administration'],
             ['nom' => 'gerer_charte', 'description' => 'Gérer la charte et organigramme', 'groupe' => 'administration'],
@@ -87,14 +92,16 @@ class PlatformDefaultSeeder extends Seeder
             if (isset($roleModels['gestionnaire']) && in_array($p['nom'], [
                 'creer_membre', 'modifier_membre', 'creer_cycle', 'demarrer_cycle',
                 'cloturer_cycle', 'cloturer_tour', 'changer_beneficiaire', 'relancer_cycle',
-                'retirer_membre', 'consulter'
+                'retirer_membre', 'penalite.consulter', 'consulter'
             ])) {
                 RolePermission::firstOrCreate(['role_id' => $roleModels['gestionnaire']->id, 'permission_id' => $perm->id]);
             }
 
             if (isset($roleModels['tresorier']) && in_array($p['nom'], [
                 'enregistrer_paiement', 'corriger_paiement', 'annuler_paiement',
-                'payer_penalite', 'annuler_penalite', 'consulter'
+                'payer_penalite', 'annuler_penalite',
+                'penalite.consulter', 'penalite.appliquer', 'penalite.annuler',
+                'consulter'
             ])) {
                 RolePermission::firstOrCreate(['role_id' => $roleModels['tresorier']->id, 'permission_id' => $perm->id]);
             }

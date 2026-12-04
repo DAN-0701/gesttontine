@@ -19,6 +19,7 @@ use Modules\Association\Models\AssociationDevise;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\ReglePenalite;
+use Modules\Association\Models\ParametrePenalite;
 use Modules\Association\Models\Charte;
 use Modules\Association\Models\AuditLog;
 use App\Models\Users;
@@ -34,6 +35,25 @@ class AssociationAdminController extends Controller
         if (!$user->isAssociationAdmin()) {
             abort(403, 'Accès réservé aux administrateurs de l\'association.');
         }
+    }
+
+    /**
+     * Autorise un administrateur d'association ou un utilisateur disposant
+     * explicitement de la permission demandée.
+     */
+    private function checkPermissionOrAdmin(string $permission)
+    {
+        $user = auth()->user();
+        if (!$user) {
+            abort(401);
+        }
+        if ($user->isAssociationAdmin()) {
+            return;
+        }
+        if (method_exists($user, 'hasPermission') && $user->hasPermission($permission)) {
+            return;
+        }
+        abort(403, "Action non autorisée : permission '{$permission}' requise.");
     }
 
     /**
@@ -441,40 +461,145 @@ class AssociationAdminController extends Controller
      */
     public function penalitesRegles()
     {
-        $this->checkAssociationAdmin();
+        $this->checkPermissionOrAdmin('regle_penalite.gerer');
         $assocId = auth()->user()->association_id;
 
-        $regles = ReglePenalite::where('association_id', $assocId)->get();
+        $regles = ReglePenalite::withoutGlobalScopes()
+            ->where('association_id', $assocId)
+            ->with(['actionParametre', 'conditionParametre', 'modeParametre'])
+            ->orderByDesc('actif')
+            ->orderBy('nom')
+            ->get();
+
+        $parametres = ParametrePenalite::visiblesPour($assocId)
+            ->actif()
+            ->orderBy('nom')
+            ->get();
 
         return Inertia::render('Administration/PenalitesRegles/Index', [
             'regles' => $regles,
+            'actions' => $parametres->where('categorie', 'action')->values(),
+            'conditions' => $parametres->where('categorie', 'condition')->values(),
+            'modes' => $parametres->where('categorie', 'mode')->values(),
         ]);
     }
 
     public function storePenaliteRegle(Request $request)
     {
-        $this->checkAssociationAdmin();
+        $this->checkPermissionOrAdmin('regle_penalite.gerer');
         $assocId = auth()->user()->association_id;
 
-        $validated = $request->validate([
-            'nom'                   => 'required|string|max:255',
-            'description'           => 'nullable|string',
-            'action_a_effectuer'    => 'required|string',
-            'condition_application' => 'required|string',
-            'valeur'                => 'nullable|numeric|min:0',
-        ]);
+        $validated = $this->validatePenaliteRegle($request, $assocId);
 
         ReglePenalite::create([
-            'association_id'        => $assocId,
-            'nom'                   => $validated['nom'],
-            'description'           => $validated['description'] ?? null,
-            'action_a_effectuer'    => $validated['action_a_effectuer'],
-            'condition_application' => $validated['condition_application'],
-            'valeur'                => $validated['valeur'] ?? 0,
-            'actif'                 => true,
+            'association_id' => $assocId,
+            'nom' => $validated['nom'],
+            'description' => $validated['description'] ?? null,
+            'action_parametre_id' => $validated['action_parametre_id'],
+            'condition_parametre_id' => $validated['condition_parametre_id'],
+            'mode_parametre_id' => $validated['mode_parametre_id'],
+            'seuil' => $validated['seuil'] ?? null,
+            'valeur' => $validated['valeur'] ?? 0,
+            'actif' => $validated['actif'] ?? true,
         ]);
 
         return back()->with('success', 'Règle de pénalité configurée.');
+    }
+
+    public function updatePenaliteRegle(Request $request, ReglePenalite $regle)
+    {
+        $this->checkPermissionOrAdmin('regle_penalite.gerer');
+        $assocId = auth()->user()->association_id;
+
+        if ((int) $regle->association_id !== (int) $assocId) {
+            abort(403);
+        }
+
+        $validated = $this->validatePenaliteRegle($request, $assocId);
+
+        $regle->update([
+            'nom' => $validated['nom'],
+            'description' => $validated['description'] ?? null,
+            'action_parametre_id' => $validated['action_parametre_id'],
+            'condition_parametre_id' => $validated['condition_parametre_id'],
+            'mode_parametre_id' => $validated['mode_parametre_id'],
+            'seuil' => $validated['seuil'] ?? null,
+            'valeur' => $validated['valeur'] ?? 0,
+            'actif' => $validated['actif'] ?? $regle->actif,
+        ]);
+
+        return back()->with('success', 'Règle de pénalité mise à jour.');
+    }
+
+    public function togglePenaliteRegle(ReglePenalite $regle)
+    {
+        $this->checkPermissionOrAdmin('regle_penalite.gerer');
+        $assocId = auth()->user()->association_id;
+
+        if ((int) $regle->association_id !== (int) $assocId) {
+            abort(403);
+        }
+
+        $regle->update(['actif' => !$regle->actif]);
+
+        return back()->with('success', $regle->actif
+            ? 'Règle activée.'
+            : 'Règle désactivée.');
+    }
+
+    public function destroyPenaliteRegle(ReglePenalite $regle)
+    {
+        $this->checkPermissionOrAdmin('regle_penalite.gerer');
+        $assocId = auth()->user()->association_id;
+
+        if ((int) $regle->association_id !== (int) $assocId) {
+            abort(403);
+        }
+
+        if ($regle->penalites()->withoutGlobalScopes()->exists()) {
+            return back()->with('error', 'Cette règle est déjà utilisée par des pénalités et ne peut pas être supprimée. Désactivez-la plutôt.');
+        }
+
+        $regle->delete();
+
+        return back()->with('success', 'Règle de pénalité supprimée.');
+    }
+
+    private function validatePenaliteRegle(Request $request, int $assocId): array
+    {
+        $validated = $request->validate([
+            'nom' => 'required|string|max:255',
+            'description' => 'nullable|string',
+            'action_parametre_id' => 'required|integer|exists:parametres_penalites,id',
+            'condition_parametre_id' => 'required|integer|exists:parametres_penalites,id',
+            'mode_parametre_id' => 'required|integer|exists:parametres_penalites,id',
+            'seuil' => 'nullable|integer|min:0',
+            'valeur' => 'nullable|numeric|min:0',
+            'actif' => 'sometimes|boolean',
+        ]);
+
+        $this->assertParametreCategorie($assocId, (int) $validated['action_parametre_id'], 'action', 'action_parametre_id');
+        $this->assertParametreCategorie($assocId, (int) $validated['condition_parametre_id'], 'condition', 'condition_parametre_id');
+        $this->assertParametreCategorie($assocId, (int) $validated['mode_parametre_id'], 'mode', 'mode_parametre_id');
+
+        return $validated;
+    }
+
+    private function assertParametreCategorie(int $assocId, int $parametreId, string $categorie, string $field): void
+    {
+        $valide = ParametrePenalite::where('id', $parametreId)
+            ->where('categorie', $categorie)
+            ->where(function ($query) use ($assocId) {
+                $query->whereNull('association_id')
+                    ->orWhere('association_id', $assocId);
+            })
+            ->exists();
+
+        if (!$valide) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                $field => "Le paramètre sélectionné n'est pas valide pour la catégorie {$categorie}.",
+            ]);
+        }
     }
 
     /**

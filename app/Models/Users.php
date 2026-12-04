@@ -172,12 +172,14 @@ class Users extends Authenticatable
                 'annuler_penalite', 'annuler_paiement',
                 'creer_utilisateur', 'changer_beneficiaire',
                 'consulter_moyens_paiement',
+                'penalite.consulter',
                 'consulter' => true,
                 default => false,
             },
             'tresorier' => match ($permissionNom) {
                 'enregistrer_paiement', 'enregistrer_paiement_manuel', 'corriger_paiement',
                 'payer_penalite', 'utiliser_caution',
+                'penalite.consulter', 'penalite.appliquer', 'penalite.annuler',
                 'consulter_moyens_paiement',
                 'consulter' => true,
                 default => false,
@@ -200,6 +202,8 @@ class Users extends Authenticatable
             'consulter_moyens_paiement', 'creer_moyen_paiement', 'modifier_moyen_paiement',
             'activer_moyen_paiement', 'desactiver_moyen_paiement',
             'creer_utilisateur', 'changer_beneficiaire',
+            'penalite.consulter', 'penalite.appliquer', 'penalite.annuler',
+            'parametre_penalite.gerer', 'regle_penalite.gerer',
             'consulter',
         ];
 

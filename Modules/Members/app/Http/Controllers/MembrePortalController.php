@@ -115,7 +115,8 @@ class MembrePortalController extends Controller
 
         $penalitesNonPayees = Penalites::withoutGlobalScopes()
             ->where('membre_id', $member->id)
-            ->where('statut', 'en_attente')
+            ->where('statut', 'due')
+            ->whereNotNull('montant')
             ->sum('montant');
 
         return Inertia::render('Membre/Dashboard', [
@@ -348,7 +349,14 @@ class MembrePortalController extends Controller
 
         $penalites = Penalites::withoutGlobalScopes()
             ->where('membre_id', $member->id)
-            ->with(['cycle', 'tour'])
+            ->with([
+                'cycle',
+                'tour',
+                'reglePenalite.actionParametre',
+                'reglePenalite.conditionParametre',
+            ])
+            ->orderByDesc('date_application')
+            ->orderByDesc('id')
             ->get();
 
         return Inertia::render('Membre/Penalites/Index', [

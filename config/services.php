@@ -36,11 +36,17 @@ return [
     ],
 
     'cinetpay' => [
-        'apikey'     => env('CINETPAY_API_KEY'),
-        'site_id'    => env('CINETPAY_SITE_ID'),
+        'apikey' => env('CINETPAY_API_KEY'),
+        'site_id' => env('CINETPAY_SITE_ID'),
         'secret_key' => env('CINETPAY_SECRET_KEY'),
-        'base_url'   => env('CINETPAY_BASE_URL', 'https://api-checkout.cinetpay.com/v2'),
-        'currency'   => env('CINETPAY_CURRENCY', 'XOF'),
+        'base_url' => env('CINETPAY_BASE_URL', 'https://api-checkout.cinetpay.com/v2'),
+        'currency' => env('CINETPAY_CURRENCY', 'XOF'),
+        // Le simulateur local ne doit jamais être accessible en production.
+        // Il reste actif en local/testing, ou si explicitement autorisé.
+        'allow_simulation' => (bool) env(
+            'CINETPAY_ALLOW_SIMULATION',
+            in_array(env('APP_ENV', 'production'), ['local', 'testing'], true)
+        ),
     ],
 
 ];

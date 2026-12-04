@@ -78,6 +78,11 @@ class Association extends Model
         return $this->hasMany(ReglePenalite::class, 'association_id');
     }
 
+    public function parametresPenalites()
+    {
+        return $this->hasMany(ParametrePenalite::class, 'association_id');
+    }
+
     public function charte()
     {
         return $this->hasOne(Charte::class, 'association_id');

@@ -38,24 +38,25 @@ class PasswordResetController extends Controller
             $tempPassword = Str::password(10, letters: true, numbers: true, symbols: false, spaces: false);
 
             $user->update([
-                'password'              => Hash::make($tempPassword),
+                'password' => Hash::make($tempPassword),
                 'force_password_change' => true,
             ]);
 
             try {
                 $user->notify(new TempPasswordNotification($tempPassword));
             } catch (\Throwable $e) {
-                Log::info("Mot de passe temporaire utilisateur pour {$email} : {$tempPassword}");
+                // Ne jamais journaliser un mot de passe en clair.
+                Log::warning("Impossible d'envoyer le mot de passe temporaire à l'utilisateur {$email}.");
             }
 
             AuditLog::create([
-                'association_id'    => $user->association_id,
-                'user_id'           => $user->id,
-                'action'            => 'mot_de_passe_oublie_utilisateur',
-                'model_type'        => 'Users',
-                'model_id'          => $user->id,
+                'association_id' => $user->association_id,
+                'user_id' => $user->id,
+                'action' => 'mot_de_passe_oublie_utilisateur',
+                'model_type' => 'Users',
+                'model_id' => $user->id,
                 'nouvelles_valeurs' => ['email' => $email],
-                'ip_address'        => $request->ip(),
+                'ip_address' => $request->ip(),
             ]);
         } else {
             // Vérifier s'il s'agit d'un compte Membre (member_accounts / members)
@@ -75,23 +76,24 @@ class PasswordResetController extends Controller
                 $tempPassword = Str::password(10, letters: true, numbers: true, symbols: false, spaces: false);
 
                 $memberAccount->update([
-                    'password'              => Hash::make($tempPassword),
+                    'password' => Hash::make($tempPassword),
                     'force_password_change' => true,
                 ]);
 
                 try {
                     MailNotification::route('mail', $email)->notify(new TempPasswordNotification($tempPassword));
                 } catch (\Throwable $e) {
-                    Log::info("Mot de passe temporaire membre pour {$email} : {$tempPassword}");
+                    // Ne jamais journaliser un mot de passe en clair.
+                    Log::warning("Impossible d'envoyer le mot de passe temporaire au membre {$email}.");
                 }
 
                 AuditLog::create([
-                    'association_id'    => $member?->association_id,
-                    'action'            => 'mot_de_passe_oublie_membre',
-                    'model_type'        => 'MemberAccount',
-                    'model_id'          => $memberAccount->id,
+                    'association_id' => $member?->association_id,
+                    'action' => 'mot_de_passe_oublie_membre',
+                    'model_type' => 'MemberAccount',
+                    'model_id' => $memberAccount->id,
                     'nouvelles_valeurs' => ['email' => $email, 'member_id' => $memberAccount->member_id],
-                    'ip_address'        => $request->ip(),
+                    'ip_address' => $request->ip(),
                 ]);
             }
         }
@@ -99,7 +101,7 @@ class PasswordResetController extends Controller
         // Message générique de sécurité imposé
         return response()->json([
             'success' => true,
-            'message' => 'Si cette adresse e-mail existe dans notre système, un mot de passe temporaire a été envoyé.'
+            'message' => 'Si cette adresse e-mail existe dans notre système, un mot de passe temporaire a été envoyé.',
         ]);
     }
 
@@ -123,18 +125,20 @@ class PasswordResetController extends Controller
         if (Auth::guard('web')->check()) {
             $user = Auth::guard('web')->user();
             $user->update([
-                'password'              => Hash::make($request->input('password')),
+                'password' => Hash::make($request->input('password')),
                 'force_password_change' => false,
             ]);
+
             return redirect()->route('dashboard')->with('success', 'Votre mot de passe a été mis à jour avec succès.');
         }
 
         if (Auth::guard('member')->check()) {
             $memberAccount = Auth::guard('member')->user();
             $memberAccount->update([
-                'password'              => Hash::make($request->input('password')),
+                'password' => Hash::make($request->input('password')),
                 'force_password_change' => false,
             ]);
+
             return redirect()->route('membre.dashboard')->with('success', 'Votre mot de passe a été mis à jour avec succès.');
         }
 

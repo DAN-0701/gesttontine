@@ -28,28 +28,28 @@ class OnlinePaymentController extends Controller
     public function initier(Request $request)
     {
         $account = Auth::guard('member')->user();
-        if (!$account) {
+        if (! $account) {
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
         $member = Member::withoutGlobalScopes()->find($account->member_id);
-        if (!$member) {
+        if (! $member) {
             return response()->json(['message' => 'Membre introuvable.'], 404);
         }
 
         $validated = $request->validate([
-            'cycle_id'          => 'required|exists:cycles,id',
+            'cycle_id' => 'required|exists:cycles,id',
             'moyen_paiement_id' => 'required|exists:moyens_paiement,id',
-            'type_objet'        => 'nullable|in:cotisation,caution',
-            'mode_paiement'     => 'nullable|in:un_tour,plusieurs_tours,tout_cycle',
-            'tour_ids'          => 'nullable|array',
-            'tour_ids.*'        => 'exists:tours,id',
+            'type_objet' => 'nullable|in:cotisation,caution',
+            'mode_paiement' => 'nullable|in:un_tour,plusieurs_tours,tout_cycle',
+            'tour_ids' => 'nullable|array',
+            'tour_ids.*' => 'exists:tours,id',
         ]);
 
         $typeObjet = $validated['type_objet'] ?? 'cotisation';
         $cycle = Cycle::withoutGlobalScopes()->findOrFail($validated['cycle_id']);
         $isParticipant = $cycle->membres()->withoutGlobalScopes()->where('members.id', $member->id)->exists();
-        if (!$isParticipant) {
+        if (! $isParticipant) {
             return response()->json(['message' => 'Accès non autorisé à ce cycle.'], 403);
         }
 
@@ -64,9 +64,9 @@ class OnlinePaymentController extends Controller
             ? Devise::find($cycle->devise_id)
             : Devise::defautPourAssociation($associationIdCheck);
 
-        if (!$devise || !$devise->supporte_cinetpay) {
+        if (! $devise || ! $devise->supporte_cinetpay) {
             return response()->json([
-                'message' => 'La devise actuellement sélectionnée n\'est pas compatible avec les paiements en ligne.'
+                'message' => 'La devise actuellement sélectionnée n\'est pas compatible avec les paiements en ligne.',
             ], 422);
         }
 
@@ -100,7 +100,7 @@ class OnlinePaymentController extends Controller
                 ->orderBy('tour_id', 'asc');
 
             if ($modePaiement === 'un_tour') {
-                if (!empty($validated['tour_ids'])) {
+                if (! empty($validated['tour_ids'])) {
                     $query->whereIn('tour_id', array_slice($validated['tour_ids'], 0, 1));
                 } else {
                     $query->limit(1);
@@ -126,12 +126,12 @@ class OnlinePaymentController extends Controller
                 return response()->json(['message' => 'Toutes les cotisations sélectionnées sont déjà réglées.'], 400);
             }
 
-            $description = "Cotisation(s) {$cycle->libelle} (" . count($cotisationIds) . " tour(s))";
+            $description = "Cotisation(s) {$cycle->libelle} (".count($cotisationIds).' tour(s))';
         }
 
         // Toujours garantir un association_id non null (membre -> cycle)
         $associationId = $member->association_id ?? $cycle->association_id;
-        if (!$associationId) {
+        if (! $associationId) {
             return response()->json(['message' => 'Association introuvable pour ce paiement.'], 422);
         }
         if ($member->association_id === null) {
@@ -139,45 +139,46 @@ class OnlinePaymentController extends Controller
         }
 
         // Empêcher les doublons : vérifier s'il existe une transaction identique très récente en attente
-        $transactionId = 'TXN_' . date('YmdHis') . '_' . strtoupper(Str::random(6));
+        $transactionId = 'TXN_'.date('YmdHis').'_'.strtoupper(Str::random(6));
 
         $transaction = TransactionEnLigne::create([
-            'association_id'    => $associationId,
-            'transaction_id'    => $transactionId,
-            'gateway'           => 'cinetpay',
+            'association_id' => $associationId,
+            'transaction_id' => $transactionId,
+            'gateway' => 'cinetpay',
             'moyen_paiement_id' => $moyen->id,
-            'member_id'         => $member->id,
-            'cycle_id'          => $cycle->id,
-            'type_objet'        => $typeObjet,
-            'cotisation_ids'    => $cotisationIds,
-            'montant'           => $montantTotal,
-            'devise'            => $devise->code_devise,
-            'statut'            => 'en_attente',
-            'metadata'          => [
+            'member_id' => $member->id,
+            'cycle_id' => $cycle->id,
+            'type_objet' => $typeObjet,
+            'cotisation_ids' => $cotisationIds,
+            'montant' => $montantTotal,
+            'devise' => $devise->code_devise,
+            'statut' => 'en_attente',
+            'metadata' => [
                 'mode_paiement' => $validated['mode_paiement'] ?? null,
-                'moyen_nom'     => $moyen->nom_paiement,
+                'moyen_nom' => $moyen->nom_paiement,
             ],
         ]);
 
         $gateway = PaymentGatewayManager::driver('cinetpay');
         $result = $gateway->initiatePayment([
-            'transaction_id'        => $transactionId,
-            'amount'                => $montantTotal,
-            'currency'              => $transaction->devise,
-            'description'           => $description,
-            'notify_url'            => url('/api/paiement-en-ligne/webhook'),
-            'return_url'            => url("/paiement-en-ligne/retour?transaction_id={$transactionId}"),
-            'channels'              => 'ALL',
-            'customer_id'           => $member->id,
-            'customer_name'         => $member->nom,
-            'customer_surname'      => $member->prenom,
-            'customer_email'        => $member->email ?? 'membre@tontine.local',
+            'transaction_id' => $transactionId,
+            'amount' => $montantTotal,
+            'currency' => $transaction->devise,
+            'description' => $description,
+            'notify_url' => url('/api/paiement-en-ligne/webhook'),
+            'return_url' => url("/paiement-en-ligne/retour?transaction_id={$transactionId}"),
+            'channels' => 'ALL',
+            'customer_id' => $member->id,
+            'customer_name' => $member->nom,
+            'customer_surname' => $member->prenom,
+            'customer_email' => $member->email ?? 'membre@tontine.local',
             'customer_phone_number' => $member->telephone ?? '0000000000',
-            'metadata'              => ['transaction_id' => $transactionId, 'cycle_id' => $cycle->id],
+            'metadata' => ['transaction_id' => $transactionId, 'cycle_id' => $cycle->id],
         ]);
 
-        if (!$result['success']) {
+        if (! $result['success']) {
             $transaction->update(['statut' => 'echoue', 'payload_retour' => $result['raw'] ?? []]);
+
             return response()->json([
                 'success' => false,
                 'message' => $result['message'] ?? 'Impossible d\'initier le paiement en ligne.',
@@ -185,15 +186,15 @@ class OnlinePaymentController extends Controller
         }
 
         $transaction->update([
-            'payment_url'   => $result['payment_url'],
+            'payment_url' => $result['payment_url'],
             'payment_token' => $result['payment_token'],
         ]);
 
         return response()->json([
-            'success'        => true,
+            'success' => true,
             'transaction_id' => $transactionId,
-            'payment_url'    => $result['payment_url'],
-            'simulated'      => $result['simulated'] ?? false,
+            'payment_url' => $result['payment_url'],
+            'simulated' => $result['simulated'] ?? false,
         ]);
     }
 
@@ -207,6 +208,8 @@ class OnlinePaymentController extends Controller
             ->with(['cycle', 'member', 'moyenPaiement'])
             ->firstOrFail();
 
+        $this->ensureTransactionBelongsToAuthenticatedMember($transaction);
+
         return Inertia::render('Membre/Paiements/Simulate', [
             'transaction' => $transaction,
         ]);
@@ -218,15 +221,19 @@ class OnlinePaymentController extends Controller
             ->where('transaction_id', $transactionId)
             ->firstOrFail();
 
+        $this->ensureTransactionBelongsToAuthenticatedMember($transaction);
+
         $decision = $request->input('decision', 'accepte');
 
         if ($decision === 'accepte') {
             $this->finaliserTransaction($transaction, 'ACCEPTED', ['simulated' => true]);
+
             return redirect()->route('membre.cycles.show', $transaction->cycle_id)
                 ->with('success', 'Paiement en ligne confirmé avec succès !');
         }
 
         $this->finaliserTransaction($transaction, 'REFUSED', ['simulated' => true]);
+
         return redirect()->route('membre.cycles.show', $transaction->cycle_id)
             ->with('error', 'Le paiement en ligne a été annulé ou refusé.');
     }
@@ -237,7 +244,7 @@ class OnlinePaymentController extends Controller
     public function retour(Request $request)
     {
         $transactionId = $request->input('transaction_id') ?? $request->input('cpm_trans_id');
-        if (!$transactionId) {
+        if (! $transactionId) {
             return redirect()->route('membre.dashboard')->with('error', 'Transaction introuvable.');
         }
 
@@ -245,7 +252,7 @@ class OnlinePaymentController extends Controller
             ->where('transaction_id', $transactionId)
             ->first();
 
-        if (!$transaction) {
+        if (! $transaction) {
             return redirect()->route('membre.dashboard')->with('error', 'Transaction inconnue.');
         }
 
@@ -265,7 +272,7 @@ class OnlinePaymentController extends Controller
             return redirect($redirectRoute)->with('success', 'Votre paiement en ligne a été validé avec succès.');
         }
 
-        return redirect($redirectRoute)->with('error', 'Le paiement n\'a pas été confirmé (statut : ' . $transaction->statut . ').');
+        return redirect($redirectRoute)->with('error', 'Le paiement n\'a pas été confirmé (statut : '.$transaction->statut.').');
     }
 
     /**
@@ -274,7 +281,7 @@ class OnlinePaymentController extends Controller
     public function webhook(Request $request)
     {
         $transactionId = $request->input('cpm_trans_id') ?? $request->input('transaction_id');
-        if (!$transactionId) {
+        if (! $transactionId) {
             return response()->json(['message' => 'cpm_trans_id manquant'], 400);
         }
 
@@ -282,12 +289,12 @@ class OnlinePaymentController extends Controller
             ->where('transaction_id', $transactionId)
             ->first();
 
-        if (!$transaction) {
+        if (! $transaction) {
             return response()->json(['message' => 'Transaction introuvable'], 404);
         }
 
         $gateway = PaymentGatewayManager::driver($transaction->gateway);
-        if (!$gateway->verifyWebhookSignature($request)) {
+        if (! $gateway->verifyWebhookSignature($request)) {
             return response()->json(['message' => 'Signature invalide'], 403);
         }
 
@@ -295,6 +302,18 @@ class OnlinePaymentController extends Controller
         $this->finaliserTransaction($transaction, $check['status'], $check['raw']);
 
         return response()->json(['status' => 'ok', 'transaction_status' => $transaction->fresh()->statut]);
+    }
+
+    /**
+     * Une simulation ne peut concerner que la transaction du membre connecté.
+     */
+    private function ensureTransactionBelongsToAuthenticatedMember(TransactionEnLigne $transaction): void
+    {
+        $account = Auth::guard('member')->user();
+
+        if (! $account || (int) $transaction->member_id !== (int) $account->member_id) {
+            abort(403, 'Cette transaction ne vous appartient pas.');
+        }
     }
 
     /**
@@ -308,9 +327,10 @@ class OnlinePaymentController extends Controller
 
         if ($status === 'REFUSED') {
             $transaction->update([
-                'statut'         => 'echoue',
+                'statut' => 'echoue',
                 'payload_retour' => $payload,
             ]);
+
             return;
         }
 
@@ -321,7 +341,7 @@ class OnlinePaymentController extends Controller
         DB::transaction(function () use ($transaction, $payload) {
             // Re-lock pour idempotence stricte
             $tx = TransactionEnLigne::withoutGlobalScopes()->lockForUpdate()->find($transaction->id);
-            if (!$tx || $tx->statut === 'accepte') {
+            if (! $tx || $tx->statut === 'accepte') {
                 return;
             }
 
@@ -340,21 +360,21 @@ class OnlinePaymentController extends Controller
 
                 if ($caution) {
                     $caution->update([
-                        'association_id'  => $caution->association_id ?? $assocId,
+                        'association_id' => $caution->association_id ?? $assocId,
                         'montant_initial' => $caution->montant_initial + $tx->montant,
                         'montant_restant' => $caution->montant_restant + $tx->montant,
-                        'date_depot'      => now()->toDateString(),
-                        'statut'          => 'active',
+                        'date_depot' => now()->toDateString(),
+                        'statut' => 'active',
                     ]);
                 } else {
                     Caution::create([
-                        'association_id'  => $assocId,
-                        'member_id'       => $tx->member_id,
-                        'cycle_id'        => $tx->cycle_id,
+                        'association_id' => $assocId,
+                        'member_id' => $tx->member_id,
+                        'cycle_id' => $tx->cycle_id,
                         'montant_initial' => $tx->montant,
                         'montant_restant' => $tx->montant,
-                        'date_depot'      => now()->toDateString(),
-                        'statut'          => 'active',
+                        'date_depot' => now()->toDateString(),
+                        'statut' => 'active',
                     ]);
                 }
             } else {
@@ -367,23 +387,27 @@ class OnlinePaymentController extends Controller
 
                 foreach ($cotisationIds as $cotId) {
                     $cotisation = Cotisation::withoutGlobalScopes()->lockForUpdate()->find($cotId);
-                    if (!$cotisation) continue;
+                    if (! $cotisation) {
+                        continue;
+                    }
 
                     $reste = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
-                    if ($reste <= 0) continue;
+                    if ($reste <= 0) {
+                        continue;
+                    }
 
                     Paiements::create([
-                        'association_id'    => $tx->association_id,
-                        'type_paiement'     => $typePaiement,
-                        'cotisation_id'     => $cotisation->id,
-                        'montant'           => $reste,
-                        'date_paiement'     => now()->toDateString(),
-                        'mode'              => $modeNom,
+                        'association_id' => $tx->association_id,
+                        'type_paiement' => $typePaiement,
+                        'cotisation_id' => $cotisation->id,
+                        'montant' => $reste,
+                        'date_paiement' => now()->toDateString(),
+                        'mode' => $modeNom,
                         'moyen_paiement_id' => $tx->moyen_paiement_id,
-                        'reference'         => $tx->transaction_id,
-                        'commentaire'       => "Paiement en ligne ({$tx->gateway})",
-                        'annule'            => false,
-                        'enregistre_par'    => null,
+                        'reference' => $tx->transaction_id,
+                        'commentaire' => "Paiement en ligne ({$tx->gateway})",
+                        'annule' => false,
+                        'enregistre_par' => null,
                     ]);
 
                     $cotisation->montant_paye = $cotisation->montant_attendu;
@@ -393,31 +417,31 @@ class OnlinePaymentController extends Controller
             }
 
             $tx->update([
-                'statut'         => 'accepte',
+                'statut' => 'accepte',
                 'payload_retour' => $payload,
-                'confirmed_at'   => now(),
+                'confirmed_at' => now(),
             ]);
 
             Notification::create([
                 'association_id' => $tx->association_id,
-                'member_id'      => $tx->member_id,
-                'type'           => 'paiement_en_ligne_valide',
-                'titre'          => 'Paiement en ligne confirmé',
-                'message'        => "Votre paiement de " . number_format($tx->montant, 0, ',', ' ') . " FCFA via {$modeNom} (Réf: {$tx->transaction_id}) a été enregistré.",
-                'cycle_id'       => $tx->cycle_id,
-                'lue'            => false,
+                'member_id' => $tx->member_id,
+                'type' => 'paiement_en_ligne_valide',
+                'titre' => 'Paiement en ligne confirmé',
+                'message' => 'Votre paiement de '.number_format($tx->montant, 0, ',', ' ')." FCFA via {$modeNom} (Réf: {$tx->transaction_id}) a été enregistré.",
+                'cycle_id' => $tx->cycle_id,
+                'lue' => false,
             ]);
 
             AuditLog::create([
-                'association_id'    => $tx->association_id,
-                'action'            => 'paiement_en_ligne_confirme',
-                'model_type'        => 'TransactionEnLigne',
-                'model_id'          => $tx->id,
+                'association_id' => $tx->association_id,
+                'action' => 'paiement_en_ligne_confirme',
+                'model_type' => 'TransactionEnLigne',
+                'model_id' => $tx->id,
                 'nouvelles_valeurs' => [
                     'transaction_id' => $tx->transaction_id,
-                    'montant'        => $tx->montant,
-                    'type_objet'     => $tx->type_objet,
-                    'mode'           => $modeNom,
+                    'montant' => $tx->montant,
+                    'type_objet' => $tx->type_objet,
+                    'mode' => $modeNom,
                 ],
             ]);
         });

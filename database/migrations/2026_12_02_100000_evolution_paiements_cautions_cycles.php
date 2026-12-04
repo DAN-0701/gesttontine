@@ -127,7 +127,13 @@ return new class extends Migration
 
         // 4. Modifier cotisations.statut en VARCHAR(50) pour supporter 'couverte_par_caution'
         if (Schema::hasTable('cotisations')) {
-            DB::statement("ALTER TABLE cotisations MODIFY COLUMN statut VARCHAR(50) NOT NULL DEFAULT 'en_attente'");
+            if (DB::getDriverName() === 'mysql') {
+                DB::statement("ALTER TABLE cotisations MODIFY COLUMN statut VARCHAR(50) NOT NULL DEFAULT 'en_attente'");
+            } else {
+                Schema::table('cotisations', function (Blueprint $table) {
+                    $table->string('statut', 50)->default('en_attente')->change();
+                });
+            }
         }
 
         // 5. Table utilisations_caution (Module Cotisation)
@@ -156,7 +162,13 @@ return new class extends Migration
                 }
             });
             // Rendre enregistre_par nullable pour les paiements en ligne effectués par le membre
-            DB::statement("ALTER TABLE paiements MODIFY COLUMN enregistre_par BIGINT UNSIGNED NULL");
+            if (DB::getDriverName() === 'mysql') {
+                DB::statement("ALTER TABLE paiements MODIFY COLUMN enregistre_par BIGINT UNSIGNED NULL");
+            } else {
+                Schema::table('paiements', function (Blueprint $table) {
+                    $table->unsignedBigInteger('enregistre_par')->nullable()->change();
+                });
+            }
         }
 
         // 7. Table transactions_en_ligne pour tracer CinetPay et futures passerelles

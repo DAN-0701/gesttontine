@@ -12,7 +12,9 @@ class ExampleTest extends TestCase
      */
     public function test_the_application_returns_a_successful_response(): void
     {
-        $response = $this->get('/');
+        // La page d'accueil dépend de la base de données ; le endpoint de santé
+        // permet de vérifier que l'application démarre sans dépendance externe.
+        $response = $this->get('/up');
 
         $response->assertStatus(200);
     }

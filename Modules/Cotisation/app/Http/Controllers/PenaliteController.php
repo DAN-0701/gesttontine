@@ -5,71 +5,224 @@ namespace Modules\Cotisation\Http\Controllers;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Inertia\Inertia;
+use Modules\Association\Models\ReglePenalite;
+use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Penalites;
+use Modules\Cotisation\Services\PenaliteService;
+use Modules\Members\Models\members;
 
 class PenaliteController extends Controller
 {
-    private function checkPermission(string $permission)
+    public function __construct(private readonly PenaliteService $penaliteService)
+    {
+    }
+
+    private function checkPermission(string $permission): void
     {
         $user = Auth::user();
-        if ($user && method_exists($user, 'hasPermission')) {
-            if (!$user->hasPermission($permission)) {
-                abort(403, "Action non autorisée : permission '{$permission}' requise.");
-            }
+
+        if (!$user) {
+            abort(401);
+        }
+
+        if (method_exists($user, 'isAssociationAdmin') && $user->isAssociationAdmin()) {
+            return;
+        }
+
+        if (method_exists($user, 'hasPermission') && !$user->hasPermission($permission)) {
+            abort(403, "Action non autorisée : permission '{$permission}' requise.");
         }
     }
 
-    public function store(Request $request){
-        $this->checkPermission('enregistrer_paiement');
+    private function associationId(): int
+    {
+        $associationId = Auth::user()?->association_id;
 
-        $data =$request->validate([
-                'cotisation_id' =>'required',
-                'montant' =>'required|numeric'
-            ]);
+        if ($associationId === null) {
+            abort(403, 'Cette page est réservée aux utilisateurs d\'une association.');
+        }
 
-        Penalites::create([
-
-            'cotisation_id' => $data['cotisation_id'],
-
-            'montant' => $data['montant'],
-
-            'statut' => 'due',
-
-            'traite_par' => Auth::id()
-
-        ]);
-
-        return response()->json(['message' =>'Pénalité créée']);
+        return (int) $associationId;
     }
 
-    public function payer(Penalites $penalite){
-        $this->checkPermission('payer_penalite');
+    public function index()
+    {
+        $this->checkPermission('penalite.consulter');
+        $associationId = $this->associationId();
 
-        $penalite->update([
-            'statut'         => 'payee',
-            'date_paiement'  => now()->toDateString(),
+        $penalites = Penalites::withoutGlobalScopes()
+            ->where('association_id', $associationId)
+            ->with([
+                'membre',
+                'cycle',
+                'tour',
+                'reglePenalite.actionParametre',
+                'reglePenalite.conditionParametre',
+                'appliquePar',
+                'traitePar',
+            ])
+            ->orderByDesc('date_application')
+            ->orderByDesc('id')
+            ->get();
+
+        $membres = members::withoutGlobalScopes()
+            ->where('association_id', $associationId)
+            ->orderBy('nom')
+            ->orderBy('prenom')
+            ->get(['id', 'nom', 'prenom', 'telephone']);
+
+        $regles = ReglePenalite::withoutGlobalScopes()
+            ->where('association_id', $associationId)
+            ->where('actif', true)
+            ->with(['actionParametre', 'conditionParametre', 'modeParametre'])
+            ->orderBy('nom')
+            ->get();
+
+        $cotisations = Cotisation::withoutGlobalScopes()
+            ->where('association_id', $associationId)
+            ->whereNotIn('statut', ['paye', 'payee', 'couverte_par_caution'])
+            ->with(['membre', 'tour'])
+            ->orderByDesc('id')
+            ->limit(300)
+            ->get();
+
+        $user = Auth::user();
+
+        return Inertia::render('Penalites/Index', [
+            'penalites' => $penalites,
+            'membres' => $membres,
+            'regles' => $regles,
+            'cotisations' => $cotisations,
+            'peutAppliquer' => $user->hasPermission('penalite.appliquer'),
+            'peutAnnuler' => $user->hasPermission('penalite.annuler'),
+        ]);
+    }
+
+    public function appliquer(Request $request)
+    {
+        $this->checkPermission('penalite.appliquer');
+        $associationId = $this->associationId();
+
+        $validated = $request->validate([
+            'membre_id' => 'required|integer|exists:members,id',
+            'regle_penalite_id' => 'required|integer|exists:regles_penalites,id',
+            'cotisation_id' => 'nullable|integer|exists:cotisations,id',
+            'montant' => 'nullable|numeric|min:0',
+            'date_application' => 'nullable|date',
+            'date_fin' => 'nullable|date',
+            'commentaire_application' => 'nullable|string|max:2000',
         ]);
 
-        return redirect()->back()->with('success', 'Pénalité payée avec succès.');
+        $this->penaliteService->appliquerManuellement(
+            $validated,
+            $request->user(),
+            $associationId
+        );
+
+        return back()->with('success', 'Pénalité ou sanction appliquée.');
     }
 
     /**
-     * Annuler une pénalité avec motif d'annulation (Demande 7)
+     * Ancien point d'entrée JSON conservé pour compatibilité.
+     */
+    public function store(Request $request)
+    {
+        $this->checkPermission('penalite.appliquer');
+        $associationId = $this->associationId();
+
+        $data = $request->validate([
+            'cotisation_id' => 'required|integer|exists:cotisations,id',
+            'montant' => 'required|numeric|min:0',
+        ]);
+
+        $cotisation = Cotisation::withoutGlobalScopes()->with('tour')->findOrFail($data['cotisation_id']);
+
+        if ((int) $cotisation->association_id !== $associationId) {
+            abort(403, 'Cette cotisation n\'appartient pas à votre association.');
+        }
+
+        $penalite = Penalites::withoutGlobalScopes()->create([
+            'association_id' => $associationId,
+            'cotisation_id' => $cotisation->id,
+            'membre_id' => $cotisation->membre_id,
+            'cycle_id' => $cotisation->tour?->cycle_id,
+            'tour_id' => $cotisation->tour_id,
+            'montant' => $data['montant'],
+            'statut' => PenaliteService::STATUT_DUE,
+            'date_application' => now()->toDateString(),
+            'traite_par' => Auth::id(),
+        ]);
+
+        $this->penaliteService->journaliser($penalite, 'penalite_manuelle', Auth::id());
+
+        return response()->json(['message' => 'Pénalité créée']);
+    }
+
+    public function payer(Penalites $penalite)
+    {
+        $this->checkPermission('penalite.appliquer');
+        $this->assertOwnership($penalite);
+
+        if ($penalite->statut === PenaliteService::STATUT_ANNULEE) {
+            return back()->with('error', 'Une pénalité annulée ne peut pas être réglée.');
+        }
+
+        if ($penalite->montant === null) {
+            return back()->with('error', 'Cette sanction n\'est pas financière et ne peut pas être réglée.');
+        }
+
+        $ancienStatut = $penalite->statut;
+
+        $penalite->update([
+            'statut' => PenaliteService::STATUT_PAYEE,
+            'date_paiement' => now()->toDateString(),
+            'traite_par' => Auth::id(),
+        ]);
+
+        $this->penaliteService->journaliser($penalite, 'penalite_payee', Auth::id(), [
+            'ancien_statut' => $ancienStatut,
+        ]);
+
+        return back()->with('success', 'Pénalité réglée avec succès.');
+    }
+
+    /**
+     * Annuler une pénalité avec motif d'annulation.
      */
     public function annuler(Request $request, Penalites $penalite)
     {
-        $this->checkPermission('annuler_penalite');
+        $this->checkPermission('penalite.annuler');
+        $this->assertOwnership($penalite);
 
         $data = $request->validate([
-            'motif_annulation' => 'required|string|min:3',
+            'motif_annulation' => 'required|string|min:3|max:2000',
         ]);
+
+        if ($penalite->statut === PenaliteService::STATUT_ANNULEE) {
+            return back()->with('error', 'Cette pénalité est déjà annulée.');
+        }
+
+        $ancienStatut = $penalite->statut;
 
         $penalite->update([
-            'statut'           => 'annulee',
+            'statut' => PenaliteService::STATUT_ANNULEE,
             'motif_annulation' => $data['motif_annulation'],
-            'traite_par'       => Auth::id() ?? 1,
+            'traite_par' => Auth::id(),
         ]);
 
-        return redirect()->back()->with('success', 'Pénalité annulée avec succès.');
+        $this->penaliteService->journaliser($penalite, 'penalite_annulee', Auth::id(), [
+            'ancien_statut' => $ancienStatut,
+            'motif_annulation' => $data['motif_annulation'],
+        ]);
+
+        return back()->with('success', 'Pénalité annulée avec succès.');
+    }
+
+    private function assertOwnership(Penalites $penalite): void
+    {
+        if ((int) $penalite->association_id !== $this->associationId()) {
+            abort(403, 'Cette pénalité n\'appartient pas à votre association.');
+        }
     }
 }

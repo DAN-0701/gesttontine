@@ -41,7 +41,13 @@ return new class extends Migration
         });
 
         // Modifier la colonne statut pour accepter les nouveaux statuts (VARCHAR 50)
-        DB::statement("ALTER TABLE tours MODIFY COLUMN statut VARCHAR(50) NOT NULL DEFAULT 'brouillon'");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE tours MODIFY COLUMN statut VARCHAR(50) NOT NULL DEFAULT 'brouillon'");
+        } else {
+            Schema::table('tours', function (Blueprint $table) {
+                $table->string('statut', 50)->default('brouillon')->change();
+            });
+        }
 
         // Synchroniser date_echeance et date_ouverture depuis date_prevue pour les tours déjà en base
         DB::statement("UPDATE tours SET date_echeance = date_prevue WHERE date_echeance IS NULL AND date_prevue IS NOT NULL");

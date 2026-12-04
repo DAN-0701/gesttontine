@@ -9,7 +9,7 @@ use Modules\Administration\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
 use Modules\Cotisation\Models\Cotisation;
-use Modules\Cotisation\Models\Penalites;
+use Modules\Cotisation\Services\PenaliteService;
 use Modules\Cycle\Models\Cycle;
 use Modules\Cycle\Models\CycleMembers;
 use Modules\Cycle\Models\Tours;
@@ -147,22 +147,8 @@ class TourService
                     if ($reste > 0 && !in_array($cotisation->statut, ['paye', 'payee', 'couverte_par_caution'])) {
                         $cotisation->update(['statut' => 'en_retard']);
 
-                        // Appliquer pénalité si configurée
-                        if ($cycle->montant_penalite > 0) {
-                            $penaliteExiste = Penalites::where('cotisation_id', $cotisation->id)->exists();
-                            if (!$penaliteExiste) {
-                                Penalites::create([
-                                    'association_id'   => $cycle->association_id,
-                                    'cotisation_id'    => $cotisation->id,
-                                    'membre_id'        => $cotisation->membre_id,
-                                    'cycle_id'         => $cycle->id,
-                                    'tour_id'          => $tour->id,
-                                    'montant'          => $cycle->montant_penalite,
-                                    'statut'           => 'due',
-                                    'date_application' => now()->toDateString(),
-                                ]);
-                            }
-                        }
+                        // Appliquer la règle de pénalité dynamique (condition RETARD_COTISATION)
+                        (new PenaliteService())->appliquerRetard($cotisation, $cycle, $tour);
 
                         // Détecter l'impayé et notifier le trésorier + administrateur (sans prélèvement automatique)
                         $cautionDispo = Caution::withoutGlobalScopes()

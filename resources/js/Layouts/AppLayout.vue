@@ -304,6 +304,11 @@ const menuItems = computed(() => {
         items.push({ href: '/cycles', label: 'Cycles', icon: 'cycles', category: 'Gestion' })
     }
 
+    // Pénalités & sanctions
+    if (isAdmin || userPerms['penalite.consulter']) {
+        items.push({ href: '/penalites', label: 'Pénalités', icon: 'admin', category: 'Gestion' })
+    }
+
     // Utilisateurs
     if (isAdmin || userPerms.creer_utilisateur) {
         items.push({ href: '/utilisateurs', label: 'Utilisateurs', icon: 'users', category: 'Administration' })
@@ -321,8 +326,15 @@ const menuItems = computed(() => {
         items.push({ href: '/administration/types-pieces', label: 'Types de Pièces', icon: 'admin', category: 'Administration' })
         items.push({ href: '/administration/periodicites', label: 'Périodicités', icon: 'admin', category: 'Administration' })
         items.push({ href: '/administration/devises', label: 'Devises', icon: 'admin', category: 'Administration' })
-        items.push({ href: '/administration/penalites-regles', label: 'Règles Pénalités', icon: 'admin', category: 'Administration' })
         items.push({ href: '/administration/charte', label: 'Charte & Organigramme', icon: 'admin', category: 'Administration' })
+    }
+
+    // Catalogue et règles de pénalités (accessibles aux porteurs de la permission dédiée)
+    if (isAdmin || userPerms['parametre_penalite.gerer']) {
+        items.push({ href: '/administration/parametres-penalites', label: 'Paramètres Pénalités', icon: 'admin', category: 'Administration' })
+    }
+    if (isAdmin || userPerms['regle_penalite.gerer']) {
+        items.push({ href: '/administration/penalites-regles', label: 'Règles Pénalités', icon: 'admin', category: 'Administration' })
     }
 
     return items

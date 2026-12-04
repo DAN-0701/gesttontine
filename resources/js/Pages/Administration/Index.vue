@@ -264,10 +264,10 @@ function isGranted(user, permission) {
 
     // Par défaut selon le rôle
     if (user.role === 'gestionnaire') {
-        return ['creer_membre', 'modifier_membre', 'supprimer_membre', 'creer_cycle', 'demarrer_cycle', 'cloturer_cycle', 'cloturer_tour', 'annuler_penalite', 'annuler_paiement', 'creer_utilisateur'].includes(permission.nom)
+        return ['creer_membre', 'modifier_membre', 'supprimer_membre', 'creer_cycle', 'demarrer_cycle', 'cloturer_cycle', 'cloturer_tour', 'annuler_penalite', 'annuler_paiement', 'creer_utilisateur', 'penalite.consulter'].includes(permission.nom)
     }
     if (user.role === 'tresorier') {
-        return ['enregistrer_paiement', 'corriger_paiement', 'payer_penalite'].includes(permission.nom)
+        return ['enregistrer_paiement', 'corriger_paiement', 'payer_penalite', 'penalite.consulter', 'penalite.appliquer', 'penalite.annuler'].includes(permission.nom)
     }
     return false
 }

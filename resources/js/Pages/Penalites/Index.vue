@@ -1,0 +1,399 @@
+<template>
+    <AppLayout>
+        <div class="max-w-7xl mx-auto space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                    <h1 class="text-2xl font-black text-gray-900">Pénalités & Sanctions</h1>
+                    <p class="text-xs text-gray-500 mt-1">
+                        Suivi des pénalités financières et des sanctions non financières appliquées aux membres.
+                    </p>
+                </div>
+
+                <button
+                    v-if="peutAppliquer"
+                    type="button"
+                    @click="openApply()"
+                    class="px-4 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold shadow-sm transition-all"
+                >
+                    + Appliquer une pénalité
+                </button>
+            </div>
+
+            <!-- Statistiques -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div class="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs">
+                    <p class="text-[10px] uppercase font-bold text-gray-400">Total</p>
+                    <p class="text-xl font-black text-gray-900 mt-1">{{ penalites.length }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs">
+                    <p class="text-[10px] uppercase font-bold text-gray-400">En attente</p>
+                    <p class="text-xl font-black text-red-600 mt-1">{{ compter('due') }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs">
+                    <p class="text-[10px] uppercase font-bold text-gray-400">Réglées</p>
+                    <p class="text-xl font-black text-emerald-600 mt-1">{{ compter('payee') }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs">
+                    <p class="text-[10px] uppercase font-bold text-gray-400">Montant en attente</p>
+                    <p class="text-lg font-black text-gray-900 mt-1">{{ formatMontant(montantEnAttente) }} FCFA</p>
+                </div>
+            </div>
+
+            <!-- Filtres -->
+            <div class="flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
+                <div class="flex flex-wrap gap-2">
+                    <button
+                        v-for="f in filtres"
+                        :key="f.value"
+                        type="button"
+                        @click="filtreStatut = f.value"
+                        :class="[
+                            'px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer',
+                            filtreStatut === f.value
+                                ? 'bg-[#1B6B4A] text-white border-[#1B6B4A]'
+                                : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                        ]"
+                    >
+                        {{ f.label }}
+                    </button>
+                </div>
+                <input
+                    v-model="recherche"
+                    type="text"
+                    placeholder="Rechercher un membre..."
+                    class="w-full sm:w-64 px-3 py-2 border border-gray-200 rounded-lg text-xs"
+                />
+            </div>
+
+            <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs text-gray-700">
+                        <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
+                            <tr>
+                                <th class="p-3.5">Membre</th>
+                                <th class="p-3.5">Règle appliquée</th>
+                                <th class="p-3.5">Montant / Durée</th>
+                                <th class="p-3.5">Application</th>
+                                <th class="p-3.5">Échéance</th>
+                                <th class="p-3.5">Statut</th>
+                                <th class="p-3.5 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100 font-medium">
+                            <tr v-for="p in penalitesFiltrees" :key="p.id" class="hover:bg-gray-50/60">
+                                <td class="p-3.5">
+                                    <p class="font-bold text-gray-900">
+                                        {{ p.membre ? `${p.membre.prenom} ${p.membre.nom}` : '—' }}
+                                    </p>
+                                    <p class="text-[10px] text-gray-400">
+                                        {{ p.cycle?.libelle || '—' }}
+                                        <span v-if="p.tour"> · Tour n° {{ p.tour.numero }}</span>
+                                    </p>
+                                </td>
+                                <td class="p-3.5 max-w-xs">
+                                    <p class="font-bold text-gray-900">
+                                        {{ p.regle_penalite?.nom || 'Pénalité manuelle' }}
+                                    </p>
+                                    <p class="text-[10px] text-gray-500">
+                                        {{ p.regle_penalite?.condition_parametre?.nom || '—' }}
+                                        <span v-if="p.regle_penalite?.action_parametre"> → {{ p.regle_penalite.action_parametre.nom }}</span>
+                                    </p>
+                                    <p v-if="p.commentaire_application" class="text-[10px] text-gray-400 mt-0.5">
+                                        {{ p.commentaire_application }}
+                                    </p>
+                                </td>
+                                <td class="p-3.5 whitespace-nowrap">
+                                    <span v-if="p.montant !== null" class="font-black text-red-600">
+                                        {{ formatMontant(p.montant) }} FCFA
+                                    </span>
+                                    <span v-else class="font-bold text-indigo-600">Sanction non financière</span>
+                                </td>
+                                <td class="p-3.5">
+                                    <p>{{ formatDate(p.date_application) }}</p>
+                                    <p class="text-[10px] text-gray-400">
+                                        par {{ p.applique_par?.name || p.traite_par?.name || 'Système' }}
+                                    </p>
+                                </td>
+                                <td class="p-3.5">{{ p.date_fin ? formatDate(p.date_fin) : '—' }}</td>
+                                <td class="p-3.5">
+                                    <span :class="['px-2 py-0.5 rounded-full text-[10px] font-bold', statutClass(p.statut)]">
+                                        {{ statutLabel(p.statut) }}
+                                    </span>
+                                </td>
+                                <td class="p-3.5 text-right whitespace-nowrap space-x-2">
+                                    <button
+                                        v-if="peutAppliquer && p.montant !== null && p.statut !== 'payee' && p.statut !== 'annulee'"
+                                        type="button"
+                                        @click="payer(p)"
+                                        class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                                    >
+                                        Régler
+                                    </button>
+                                    <button
+                                        v-if="peutAnnuler && p.statut !== 'annulee'"
+                                        type="button"
+                                        @click="openCancel(p)"
+                                        class="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
+                                    >
+                                        Annuler
+                                    </button>
+                                    <span v-if="(!peutAppliquer && !peutAnnuler)" class="text-[10px] text-gray-400">—</span>
+                                </td>
+                            </tr>
+                            <tr v-if="penalitesFiltrees.length === 0">
+                                <td colspan="7" class="p-12 text-center text-gray-400">
+                                    Aucune pénalité ne correspond aux critères.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- MODAL APPLICATION -->
+            <div v-if="showApply" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4 max-h-[90vh] overflow-y-auto">
+                    <div class="flex items-center justify-between pb-3 border-b border-gray-100">
+                        <h3 class="text-base font-bold text-gray-900">Appliquer une pénalité ou une sanction</h3>
+                        <button @click="showApply = false" class="text-gray-400 hover:text-gray-600 text-lg">&times;</button>
+                    </div>
+
+                    <form @submit.prevent="submitApply" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1">Membre</label>
+                            <select v-model="form.membre_id" required class="w-full px-3 py-2 border rounded-lg text-xs bg-white">
+                                <option :value="null" disabled>Sélectionner un membre</option>
+                                <option v-for="m in membres" :key="m.id" :value="m.id">
+                                    {{ m.prenom }} {{ m.nom }} — {{ m.telephone }}
+                                </option>
+                            </select>
+                            <p v-if="form.errors.membre_id" class="text-[11px] text-red-600 mt-1">{{ form.errors.membre_id }}</p>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1">Règle de pénalité</label>
+                            <select v-model="form.regle_penalite_id" required class="w-full px-3 py-2 border rounded-lg text-xs bg-white">
+                                <option :value="null" disabled>Sélectionner une règle</option>
+                                <option v-for="r in regles" :key="r.id" :value="r.id">
+                                    {{ r.nom }} ({{ r.condition_parametre?.nom }} → {{ r.action_parametre?.nom }})
+                                </option>
+                            </select>
+                            <p v-if="form.errors.regle_penalite_id" class="text-[11px] text-red-600 mt-1">{{ form.errors.regle_penalite_id }}</p>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1">Cotisation concernée (facultatif)</label>
+                            <select v-model="form.cotisation_id" class="w-full px-3 py-2 border rounded-lg text-xs bg-white">
+                                <option :value="null">Aucune</option>
+                                <option v-for="c in cotisations" :key="c.id" :value="c.id">
+                                    {{ c.membre ? `${c.membre.prenom} ${c.membre.nom}` : 'Membre' }}
+                                    — Tour {{ c.tour?.numero || c.tour_id }} — {{ formatMontant(c.montant_attendu) }} FCFA
+                                </option>
+                            </select>
+                            <p v-if="form.errors.cotisation_id" class="text-[11px] text-red-600 mt-1">{{ form.errors.cotisation_id }}</p>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1">Date d'application</label>
+                                <input v-model="form.date_application" type="date" class="w-full px-3 py-2 border rounded-lg text-xs" />
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1">Date de fin (facultatif)</label>
+                                <input v-model="form.date_fin" type="date" class="w-full px-3 py-2 border rounded-lg text-xs" />
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1">
+                                Montant personnalisé (facultatif)
+                            </label>
+                            <input v-model.number="form.montant" type="number" min="0" step="0.01" placeholder="Laisser vide pour utiliser la valeur de la règle" class="w-full px-3 py-2 border rounded-lg text-xs" />
+                            <p class="text-[10px] text-gray-400 mt-1">
+                                Laissez vide pour une sanction non financière ou pour appliquer la valeur de la règle.
+                            </p>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1">Commentaire</label>
+                            <textarea v-model="form.commentaire_application" rows="2" class="w-full px-3 py-2 border rounded-lg text-xs"></textarea>
+                        </div>
+
+                        <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
+                            <button type="button" @click="showApply = false" class="px-4 py-2 border rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50">
+                                Annuler
+                            </button>
+                            <button type="submit" :disabled="form.processing" class="px-5 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-lg disabled:opacity-60">
+                                Appliquer
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <!-- MODAL ANNULATION -->
+            <div v-if="showCancel" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 space-y-4">
+                    <div class="flex items-center justify-between pb-3 border-b border-gray-100">
+                        <h3 class="text-base font-bold text-gray-900">Annuler la pénalité</h3>
+                        <button @click="showCancel = false" class="text-gray-400 hover:text-gray-600 text-lg">&times;</button>
+                    </div>
+                    <form @submit.prevent="submitCancel" class="space-y-4">
+                        <p class="text-xs text-gray-600">
+                            Pénalité de
+                            <strong>{{ selectedPenalite?.membre ? `${selectedPenalite.membre.prenom} ${selectedPenalite.membre.nom}` : 'membre' }}</strong>.
+                        </p>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-700 mb-1">Motif d'annulation</label>
+                            <textarea v-model="cancelForm.motif_annulation" rows="3" required class="w-full px-3 py-2 border rounded-lg text-xs"></textarea>
+                            <p v-if="cancelForm.errors.motif_annulation" class="text-[11px] text-red-600 mt-1">{{ cancelForm.errors.motif_annulation }}</p>
+                        </div>
+                        <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
+                            <button type="button" @click="showCancel = false" class="px-4 py-2 border rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50">
+                                Retour
+                            </button>
+                            <button type="submit" :disabled="cancelForm.processing" class="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg disabled:opacity-60">
+                                Confirmer l'annulation
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </AppLayout>
+</template>
+
+<script setup>
+import { computed, ref } from 'vue'
+import { router, useForm } from '@inertiajs/vue3'
+import AppLayout from '@/Layouts/AppLayout.vue'
+
+const props = defineProps({
+    penalites: { type: Array, default: () => [] },
+    membres: { type: Array, default: () => [] },
+    regles: { type: Array, default: () => [] },
+    cotisations: { type: Array, default: () => [] },
+    peutAppliquer: { type: Boolean, default: false },
+    peutAnnuler: { type: Boolean, default: false },
+})
+
+const filtres = [
+    { value: 'tous', label: 'Toutes' },
+    { value: 'due', label: 'En attente' },
+    { value: 'payee', label: 'Réglées' },
+    { value: 'annulee', label: 'Annulées' },
+]
+
+const filtreStatut = ref('tous')
+const recherche = ref('')
+const showApply = ref(false)
+const showCancel = ref(false)
+const selectedPenalite = ref(null)
+
+const form = useForm({
+    membre_id: null,
+    regle_penalite_id: null,
+    cotisation_id: null,
+    montant: null,
+    date_application: new Date().toISOString().slice(0, 10),
+    date_fin: '',
+    commentaire_application: '',
+})
+
+const cancelForm = useForm({
+    motif_annulation: '',
+})
+
+const penalitesFiltrees = computed(() => {
+    const terme = recherche.value.trim().toLowerCase()
+
+    return props.penalites.filter((p) => {
+        if (filtreStatut.value !== 'tous' && p.statut !== filtreStatut.value) {
+            return false
+        }
+        if (terme === '') {
+            return true
+        }
+        const nom = `${p.membre?.prenom || ''} ${p.membre?.nom || ''}`.toLowerCase()
+        return nom.includes(terme)
+    })
+})
+
+const montantEnAttente = computed(() =>
+    props.penalites
+        .filter((p) => p.statut === 'due')
+        .reduce((total, p) => total + Number(p.montant || 0), 0)
+)
+
+function compter(statut) {
+    return props.penalites.filter((p) => p.statut === statut).length
+}
+
+function formatMontant(valeur) {
+    if (valeur === null || valeur === undefined || valeur === '') return '0'
+    return Number(valeur).toLocaleString('fr-FR')
+}
+
+function formatDate(valeur) {
+    if (!valeur) return '—'
+    const date = new Date(valeur)
+    if (Number.isNaN(date.getTime())) return valeur
+    return date.toLocaleDateString('fr-FR')
+}
+
+function statutLabel(statut) {
+    return {
+        due: 'En attente',
+        payee: 'Réglée',
+        annulee: 'Annulée',
+        appliquee: 'Appliquée',
+    }[statut] || statut
+}
+
+function statutClass(statut) {
+    return {
+        due: 'bg-red-100 text-red-800',
+        payee: 'bg-emerald-100 text-emerald-800',
+        annulee: 'bg-gray-100 text-gray-600',
+        appliquee: 'bg-indigo-100 text-indigo-800',
+    }[statut] || 'bg-gray-100 text-gray-600'
+}
+
+function openApply() {
+    form.clearErrors()
+    form.membre_id = null
+    form.regle_penalite_id = null
+    form.cotisation_id = null
+    form.montant = null
+    form.date_application = new Date().toISOString().slice(0, 10)
+    form.date_fin = ''
+    form.commentaire_application = ''
+    showApply.value = true
+}
+
+function submitApply() {
+    form.post('/penalites/appliquer', {
+        preserveScroll: true,
+        onSuccess: () => {
+            showApply.value = false
+        },
+    })
+}
+
+function payer(penalite) {
+    if (!window.confirm('Confirmer le règlement de cette pénalité ?')) return
+    router.post(`/penalites/${penalite.id}/payer`, {}, { preserveScroll: true })
+}
+
+function openCancel(penalite) {
+    selectedPenalite.value = penalite
+    cancelForm.clearErrors()
+    cancelForm.motif_annulation = ''
+    showCancel.value = true
+}
+
+function submitCancel() {
+    cancelForm.post(`/penalites/${selectedPenalite.value.id}/annuler`, {
+        preserveScroll: true,
+        onSuccess: () => {
+            showCancel.value = false
+            selectedPenalite.value = null
+        },
+    })
+}
+</script>
