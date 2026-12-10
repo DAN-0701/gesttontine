@@ -63,8 +63,8 @@
                     </div>
                 </div>
                 <p class="text-sm text-gray-500 mt-1">
-                    {{ membres.length }} membre(s) · {{ formatMoney(cycle?.montant_cotisation) }} FCFA par {{ cycle?.periodicite || 'mois' }}
-                    <span v-if="cycle?.montant_caution > 0" class="ml-2 text-amber-700 font-semibold">· Caution obligatoire : {{ formatMoney(cycle.montant_caution) }} FCFA</span>
+                    {{ membres.length }} membre(s) · {{ formatMoney(cycle?.montant_cotisation) }} {{ deviseLabel }} par {{ cycle?.periodicite || 'mois' }}
+                    <span v-if="cycle?.montant_caution > 0" class="ml-2 text-amber-700 font-semibold">· Caution obligatoire : {{ formatMoney(cycle.montant_caution) }} {{ deviseLabel }}</span>
                 </p>
             </div>
 
@@ -74,7 +74,7 @@
                     <div>
                         <h2 class="text-sm font-bold text-gray-900">Cautions obligatoires des membres</h2>
                         <p class="text-xs text-gray-500">
-                            Caution requise : <strong>{{ formatMoney(cycle?.montant_caution || 0) }} FCFA</strong> par membre avant le démarrage du cycle.
+                            Caution requise : <strong>{{ formatMoney(cycle?.montant_caution || 0) }} {{ deviseLabel }}</strong> par membre avant le démarrage du cycle.
                         </p>
                     </div>
                 </div>
@@ -95,8 +95,8 @@
                             <tr v-for="m in membres" :key="'caution-' + m.id" class="hover:bg-gray-50/50">
                                 <td class="p-3 font-bold text-gray-700">#{{ m.rang }}</td>
                                 <td class="p-3 font-semibold text-gray-900">{{ m.nom }}</td>
-                                <td class="p-3 font-semibold text-gray-800">{{ formatMoney(cautions?.[m.id]?.montant_initial || 0) }} FCFA</td>
-                                <td class="p-3 font-bold text-[#1B6B4A]">{{ formatMoney(cautions?.[m.id]?.montant_restant || 0) }} FCFA</td>
+                                <td class="p-3 font-semibold text-gray-800">{{ formatMoney(cautions?.[m.id]?.montant_initial || 0) }} {{ deviseLabel }}</td>
+                                <td class="p-3 font-bold text-[#1B6B4A]">{{ formatMoney(cautions?.[m.id]?.montant_restant || 0) }} {{ deviseLabel }}</td>
                                 <td class="p-3">
                                     <span v-if="(cautions?.[m.id]?.montant_initial || 0) >= (cycle?.montant_caution || 0) && (cycle?.montant_caution || 0) > 0" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                                         Payée
@@ -257,6 +257,16 @@
                                             >
                                                 Annuler
                                             </button>
+
+                                            <button
+                                                v-if="getActivePayments(m, t).length > 0"
+                                                type="button"
+                                                @click="ouvrirRecuPaiement(m, t)"
+                                                title="Voir le reçu du dernier paiement"
+                                                class="px-2 py-0.5 rounded text-[10px] font-bold bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 cursor-pointer"
+                                            >
+                                                Reçu
+                                            </button>
                                         </div>
 
                                         <!-- Bouton Utiliser la caution si impayé et caution disponible -->
@@ -331,13 +341,13 @@
                         <div class="bg-gray-50 p-3 rounded-xl border border-gray-100">
                             <p class="text-[11px] text-gray-500 font-medium">Déjà payé</p>
                             <p class="text-base font-bold text-gray-900 mt-1">
-                                {{ formatMoney(activeCotisation?.montant_paye ?? 0) }} FCFA
+                                {{ formatMoney(activeCotisation?.montant_paye ?? 0) }} {{ deviseLabel }}
                             </p>
                         </div>
                         <div class="bg-red-50 p-3 rounded-xl border border-red-100">
                             <p class="text-[11px] text-red-600 font-medium">Reste dû</p>
                             <p class="text-base font-bold text-red-700 mt-1">
-                                {{ formatMoney(activeCotisation?.reste_du ?? cycle?.montant_cotisation) }} FCFA
+                                {{ formatMoney(activeCotisation?.reste_du ?? cycle?.montant_cotisation) }} {{ deviseLabel }}
                             </p>
                         </div>
                     </div>
@@ -384,13 +394,13 @@
                                     <input type="checkbox" :value="ut.tour_id" v-model="paymentForm.tour_ids" class="rounded text-[#1B6B4A]" />
                                     <span class="font-semibold">Tour {{ ut.numero }}</span>
                                 </div>
-                                <span class="text-gray-600 font-medium">{{ formatMoney(ut.reste_du) }} FCFA</span>
+                                <span class="text-gray-600 font-medium">{{ formatMoney(ut.reste_du) }} {{ deviseLabel }}</span>
                             </label>
                         </div>
 
                         <!-- 3. Montant -->
                         <div>
-                            <label class="block text-xs font-semibold text-gray-900 mb-1">3. Montant à régler (FCFA) *</label>
+                            <label class="block text-xs font-semibold text-gray-900 mb-1">3. Montant à régler ({{ deviseLabel }}) *</label>
                             <input
                                 v-if="paymentForm.mode_anticipation === 'un_tour'"
                                 v-model.number="paymentForm.montant"
@@ -402,7 +412,7 @@
                                 class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold focus:ring-2 focus:ring-[#1B6B4A] disabled:bg-gray-100 disabled:text-gray-400"
                             />
                             <div v-else class="px-3 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-sm font-black text-emerald-800">
-                                {{ formatMoney(computedAnticipatedTotal) }} FCFA
+                                {{ formatMoney(computedAnticipatedTotal) }} {{ deviseLabel }}
                             </div>
                         </div>
 
@@ -470,7 +480,7 @@
                                     <div class="flex items-center gap-2">
                                         <input type="radio" :value="p" v-model="cancelTargetItem" class="text-red-600 focus:ring-red-500" />
                                         <div>
-                                            <span class="font-bold text-gray-900">{{ formatMoney(p.montant) }} FCFA</span>
+                                            <span class="font-bold text-gray-900">{{ formatMoney(p.montant) }} {{ deviseLabel }}</span>
                                             <span class="text-gray-500 ml-1">· {{ p.mode }}</span>
                                         </div>
                                     </div>
@@ -582,7 +592,7 @@
                     <h3 class="text-base font-bold text-gray-900">Déposer une caution · {{ cautionDepositMember?.nom }}</h3>
                     <form @submit.prevent="submitDepositCaution" class="space-y-4">
                         <div>
-                            <label class="block text-xs font-semibold text-gray-800 mb-1">Montant de la caution (FCFA) *</label>
+                            <label class="block text-xs font-semibold text-gray-800 mb-1">Montant de la caution ({{ deviseLabel }}) *</label>
                             <input
                                 v-model.number="cautionDepositMontant"
                                 type="number"
@@ -619,8 +629,8 @@
                                 <p class="text-[11px] text-gray-500">{{ um.telephone }}</p>
                             </div>
                             <div class="text-right">
-                                <p class="font-bold text-red-600">Manquant : {{ formatMoney(um.montant_manquant) }} FCFA</p>
-                                <p class="text-[10px] text-gray-400">Payé : {{ formatMoney(um.montant_paye) }} / {{ formatMoney(um.montant_caution) }} FCFA</p>
+                                <p class="font-bold text-red-600">Manquant : {{ formatMoney(um.montant_manquant) }} {{ deviseLabel }}</p>
+                                <p class="text-[10px] text-gray-400">Payé : {{ formatMoney(um.montant_paye) }} / {{ formatMoney(um.montant_caution) }} {{ deviseLabel }}</p>
                             </div>
                         </div>
                     </div>
@@ -647,6 +657,7 @@ import { ref, computed } from 'vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
+import { formatDateFr } from '@/utils/date'
 
 const props = defineProps({
     cycle: Object,
@@ -670,6 +681,8 @@ const props = defineProps({
 })
 
 const page = usePage()
+
+const deviseLabel = computed(() => props.cycle?.devise_symbole || 'FCFA')
 
 const moyensManuelList = computed(() => {
     if (props.moyensPaiementManuel && props.moyensPaiementManuel.length > 0) {
@@ -699,7 +712,7 @@ function askUtiliserCaution(membre, tour) {
     confirmData.value = {
         show: true,
         title: 'Utiliser la caution du membre',
-        message: `Le membre ${membre.nom} n'a pas payé sa cotisation (${formatMoney(c.reste_du)} FCFA). Une caution de ${formatMoney(caution.montant_restant)} FCFA est disponible. Souhaitez-vous utiliser cette caution ?`,
+        message: `Le membre ${membre.nom} n'a pas payé sa cotisation (${formatMoney(c.reste_du)} ${deviseLabel.value}). Une caution de ${formatMoney(caution.montant_restant)} ${deviseLabel.value} est disponible. Souhaitez-vous utiliser cette caution ?`,
         confirmText: 'Utiliser la caution',
         isDanger: false,
         action: () => {
@@ -859,6 +872,13 @@ function getActivePayments(membre, tour) {
     const c = getCotisation(membre, tour)
     if (!c || !c.paiements || c.paiements.length === 0) return []
     return c.paiements.filter(p => !p.annule)
+}
+
+function ouvrirRecuPaiement(membre, tour) {
+    const list = getActivePayments(membre, tour)
+    if (list.length === 0) return
+    const dernier = list[list.length - 1]
+    window.open(`/paiements/${dernier.id}/recu?print=1`, '_blank')
 }
 
 const cancelablePaymentsList = ref([])
@@ -1132,8 +1152,8 @@ function swapMemberRang(membre, direction) {
 }
 
 function relancerCycle() {
-    if (confirm('Confirmer la relance de ce cycle terminé ? Une nouvelle édition sera créée pour votre association.')) {
-        router.post(`/cycles/${props.cycle.id}/relancer`)
+    if (confirm('Relancer ce cycle terminé ? Vous pourrez vérifier les montants et la devise active avant de créer la nouvelle édition.')) {
+        router.get(`/cycles/${props.cycle.id}/relancer-form`)
     }
 }
 
@@ -1143,12 +1163,6 @@ function formatMoney(amount) {
 }
 
 function formatDate(dateStr) {
-    if (!dateStr) return '—'
-    const d = new Date(dateStr)
-    if (isNaN(d.getTime())) return dateStr
-    return d.toLocaleDateString('fr-FR', {
-        day: 'numeric',
-        month: 'short'
-    })
+    return formatDateFr(dateStr, '—')
 }
 </script>

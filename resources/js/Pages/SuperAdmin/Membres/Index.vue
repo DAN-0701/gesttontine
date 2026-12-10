@@ -42,15 +42,36 @@
                 <div v-if="members.data.length === 0" class="p-12 text-center text-gray-400 text-sm">
                     Aucun membre trouvé.
                 </div>
+
+                <div class="px-4 pb-4">
+                    <Pagination
+                        :links="members.links"
+                        :from="members.from"
+                        :to="members.to"
+                        :total="members.total"
+                        :per-page="members.per_page"
+                        @update:per-page="changePerPage"
+                    />
+                </div>
             </div>
         </div>
     </SuperAdminLayout>
 </template>
 
 <script setup>
+import { router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
 
 defineProps({
     members: Object,
 })
+
+function changePerPage(value) {
+    router.get('/super-admin/membres', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
+}
 </script>

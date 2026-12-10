@@ -23,19 +23,19 @@
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <div class="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs">
                     <p class="text-[10px] uppercase font-bold text-gray-400">Total</p>
-                    <p class="text-xl font-black text-gray-900 mt-1">{{ penalites.length }}</p>
+                    <p class="text-xl font-black text-gray-900 mt-1">{{ stats.total }}</p>
                 </div>
                 <div class="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs">
                     <p class="text-[10px] uppercase font-bold text-gray-400">En attente</p>
-                    <p class="text-xl font-black text-red-600 mt-1">{{ compter('due') }}</p>
+                    <p class="text-xl font-black text-red-600 mt-1">{{ stats.due }}</p>
                 </div>
                 <div class="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs">
                     <p class="text-[10px] uppercase font-bold text-gray-400">Réglées</p>
-                    <p class="text-xl font-black text-emerald-600 mt-1">{{ compter('payee') }}</p>
+                    <p class="text-xl font-black text-emerald-600 mt-1">{{ stats.payee }}</p>
                 </div>
                 <div class="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs">
                     <p class="text-[10px] uppercase font-bold text-gray-400">Montant en attente</p>
-                    <p class="text-lg font-black text-gray-900 mt-1">{{ formatMontant(montantEnAttente) }} FCFA</p>
+                    <p class="text-lg font-black text-gray-900 mt-1">{{ formatMontant(stats.montant_en_attente) }} FCFA</p>
                 </div>
             </div>
 
@@ -46,7 +46,7 @@
                         v-for="f in filtres"
                         :key="f.value"
                         type="button"
-                        @click="filtreStatut = f.value"
+                        @click="setStatut(f.value)"
                         :class="[
                             'px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer',
                             filtreStatut === f.value
@@ -80,7 +80,7 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
-                            <tr v-for="p in penalitesFiltrees" :key="p.id" class="hover:bg-gray-50/60">
+                            <tr v-for="p in penalitesList" :key="p.id" class="hover:bg-gray-50/60">
                                 <td class="p-3.5">
                                     <p class="font-bold text-gray-900">
                                         {{ p.membre ? `${p.membre.prenom} ${p.membre.nom}` : '—' }}
@@ -140,13 +140,24 @@
                                     <span v-if="(!peutAppliquer && !peutAnnuler)" class="text-[10px] text-gray-400">—</span>
                                 </td>
                             </tr>
-                            <tr v-if="penalitesFiltrees.length === 0">
+                            <tr v-if="penalitesList.length === 0">
                                 <td colspan="7" class="p-12 text-center text-gray-400">
                                     Aucune pénalité ne correspond aux critères.
                                 </td>
                             </tr>
                         </tbody>
                     </table>
+                </div>
+
+                <div class="px-4 pb-4">
+                    <Pagination
+                        :links="penalites.links"
+                        :from="penalites.from"
+                        :to="penalites.to"
+                        :total="penalites.total"
+                        :per-page="penalites.per_page"
+                        @update:per-page="changePerPage"
+                    />
                 </div>
             </div>
 
@@ -259,18 +270,25 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
 
 const props = defineProps({
-    penalites: { type: Array, default: () => [] },
+    penalites: { type: [Array, Object], default: () => [] },
+    stats: { type: Object, default: () => ({ total: 0, due: 0, payee: 0, montant_en_attente: 0 }) },
+    filters: { type: Object, default: () => ({}) },
     membres: { type: Array, default: () => [] },
     regles: { type: Array, default: () => [] },
     cotisations: { type: Array, default: () => [] },
     peutAppliquer: { type: Boolean, default: false },
     peutAnnuler: { type: Boolean, default: false },
 })
+
+const penalitesList = computed(() =>
+    Array.isArray(props.penalites) ? props.penalites : (props.penalites?.data || [])
+)
 
 const filtres = [
     { value: 'tous', label: 'Toutes' },
@@ -279,11 +297,37 @@ const filtres = [
     { value: 'annulee', label: 'Annulées' },
 ]
 
-const filtreStatut = ref('tous')
-const recherche = ref('')
+const filtreStatut = ref(props.filters?.statut || 'tous')
+const recherche = ref(props.filters?.search || '')
 const showApply = ref(false)
 const showCancel = ref(false)
 const selectedPenalite = ref(null)
+
+let searchTimeout = null
+watch(recherche, () => {
+    clearTimeout(searchTimeout)
+    searchTimeout = setTimeout(applyFilters, 250)
+})
+
+function applyFilters() {
+    router.get('/penalites', {
+        statut: filtreStatut.value,
+        search: recherche.value,
+    }, { preserveState: true, preserveScroll: true, replace: true })
+}
+
+function setStatut(value) {
+    filtreStatut.value = value
+    applyFilters()
+}
+
+function changePerPage(value) {
+    router.get('/penalites', {
+        statut: filtreStatut.value,
+        search: recherche.value,
+        per_page: Number(value) || 10,
+    }, { preserveState: true, preserveScroll: true, replace: true })
+}
 
 const form = useForm({
     membre_id: null,
@@ -298,31 +342,6 @@ const form = useForm({
 const cancelForm = useForm({
     motif_annulation: '',
 })
-
-const penalitesFiltrees = computed(() => {
-    const terme = recherche.value.trim().toLowerCase()
-
-    return props.penalites.filter((p) => {
-        if (filtreStatut.value !== 'tous' && p.statut !== filtreStatut.value) {
-            return false
-        }
-        if (terme === '') {
-            return true
-        }
-        const nom = `${p.membre?.prenom || ''} ${p.membre?.nom || ''}`.toLowerCase()
-        return nom.includes(terme)
-    })
-})
-
-const montantEnAttente = computed(() =>
-    props.penalites
-        .filter((p) => p.statut === 'due')
-        .reduce((total, p) => total + Number(p.montant || 0), 0)
-)
-
-function compter(statut) {
-    return props.penalites.filter((p) => p.statut === statut).length
-}
 
 function formatMontant(valeur) {
     if (valeur === null || valeur === undefined || valeur === '') return '0'

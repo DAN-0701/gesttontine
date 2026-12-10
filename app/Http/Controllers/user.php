@@ -3,6 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Users;
+use App\Support\AccountStatus;
+use App\Support\DateFr;
+use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -18,43 +21,66 @@ class user extends Controller
     /**
      * Affichage de la liste des utilisateurs (Image 10)
      */
-    public function index()
+    public function index(Request $request)
     {
         $authUser = Auth::user();
         abort_unless($authUser, 401);
 
         $canList = $authUser->isSuperAdmin()
             || $authUser->isAssociationAdmin()
-            || (method_exists($authUser, 'hasPermission') && $authUser->hasPermission('creer_utilisateur'));
+            || (method_exists($authUser, 'hasPermission') && (
+                $authUser->hasPermission('voir_utilisateurs')
+                || $authUser->hasPermission('creer_utilisateur')
+            ));
 
         if (! $canList) {
-            abort(403, "Action non autorisée : permission 'creer_utilisateur' requise.");
+            abort(403, "Action non autorisée : permission 'voir_utilisateurs' requise.");
         }
 
-        $users = Users::with('roleModel', 'statutModel')
+        $perPage = PerPage::resolve($request);
+
+        $users = Users::with([
+                'roleModel' => fn ($q) => $q->withoutGlobalScopes(),
+                'statutModel' => fn ($q) => $q->withoutGlobalScopes(),
+            ])
             ->when($authUser->association_id !== null, fn ($q) => $q->where('association_id', $authUser->association_id))
-            ->get()
-            ->map(fn ($u) => [
+            ->latest('id')
+            ->paginate($perPage)
+            ->withQueryString()
+            ->through(fn ($u) => [
                 'id' => $u->id,
                 'name' => $u->name,
                 'email' => $u->email,
                 'role' => $u->roleModel ? $u->roleModel->nom : $u->role,
                 'role_id' => $u->role_id,
+                'role_actif' => $u->role_id ? ($u->effectiveRole() !== null) : true,
                 'statut_id' => $u->statut_id,
                 'statut_nom' => $u->statutModel ? ($u->statutModel->description_statut ?: $u->statutModel->code_statut) : 'Actif',
-                'created_at' => $u->created_at ? $u->created_at->format('d/m/Y H:i') : '-',
-                'last_login_at' => $u->last_login_at ? $u->last_login_at->format('d/m/Y H:i') : 'Jamais',
+                'statut_code' => $u->statutModel ? strtolower($u->statutModel->code_statut) : 'actif',
+                'actif' => AccountStatus::isUserAllowed($u),
+                'created_at' => DateFr::dateTime($u->created_at),
+                'last_login_at' => $u->last_login_at ? DateFr::dateTime($u->last_login_at) : 'Jamais',
             ]);
 
-        $roles = Role::where(function ($q) use ($authUser) {
+        $roles = Role::withoutGlobalScopes()->where(function ($q) use ($authUser) {
             $q->where('association_id', $authUser?->association_id)
                 ->orWhereNull('association_id');
-        })->where('statut', true)->get();
+        })->whereNull('deleted_at')->where('statut', true)
+            ->orderByRaw('association_id IS NULL')
+            ->get()
+            ->unique('nom')
+            ->values();
 
-        $statutsUsers = StatutUser::where(function ($q) use ($authUser) {
+        $statutsUsers = StatutUser::withoutGlobalScopes()->where(function ($q) use ($authUser) {
             $q->where('association_id', $authUser?->association_id)
                 ->orWhereNull('association_id');
-        })->get();
+        })->orderByRaw('association_id IS NULL')->get()->unique('code_statut')->values()
+            ->map(function ($statut) use ($authUser) {
+                $statut->peut_modifier = (int) $statut->association_id === (int) $authUser?->association_id
+                    && $statut->association_id !== null;
+
+                return $statut;
+            });
 
         $membres = members::where('statut', 'actif')->get()->map(fn ($m) => [
             'id' => $m->id,
@@ -65,6 +91,7 @@ class user extends Controller
             'users' => $users,
             'roles' => $roles,
             'statutsUsers' => $statutsUsers,
+            'statutsUsersActifs' => $statutsUsers->where('actif', true)->values(),
             'membres' => $membres,
         ]);
     }
@@ -106,7 +133,12 @@ class user extends Controller
 
         $roleName = $data['role'] ?? 'gestionnaire';
         if (! empty($data['role_id'])) {
-            $role = Role::find($data['role_id']);
+            $role = Role::withoutGlobalScopes()->find($data['role_id']);
+            if ($role && ! $role->statut) {
+                return back()->withErrors([
+                    'role_id' => "Le rôle « {$role->nom} » est suspendu et ne peut pas être attribué.",
+                ])->withInput();
+            }
             if ($role) {
                 $roleName = $role->nom;
             }
@@ -173,8 +205,12 @@ class user extends Controller
             'statut_id' => 'nullable|exists:statuts_users,id',
         ]);
 
-        $role = Role::findOrFail($validated['role_id']);
+        $role = Role::withoutGlobalScopes()->findOrFail($validated['role_id']);
         $ancienRole = $user->role;
+
+        if (! $role->statut) {
+            return back()->with('error', "Le rôle « {$role->nom} » est suspendu et ne peut pas être attribué.");
+        }
 
         $user->update([
             'role_id' => $role->id,
@@ -197,6 +233,144 @@ class user extends Controller
     }
 
     /**
+     * Activer / désactiver directement un utilisateur depuis la liste.
+     */
+    public function toggleStatut(Request $request, Users $user)
+    {
+        $authUser = Auth::user();
+        abort_unless($authUser, 401);
+
+        $canToggle = $authUser->isSuperAdmin()
+            || $authUser->isAssociationAdmin()
+            || (method_exists($authUser, 'hasPermission') && $authUser->hasPermission('gerer_roles'));
+
+        if (! $canToggle) {
+            abort(403, 'Action non autorisée.');
+        }
+
+        if ($authUser->association_id !== null && (int) $user->association_id !== (int) $authUser->association_id) {
+            abort(403);
+        }
+
+        if (! $authUser->isSuperAdmin() && $user->isSuperAdmin()) {
+            abort(403);
+        }
+
+        if ((int) $authUser->id === (int) $user->id) {
+            return back()->with('error', 'Vous ne pouvez pas activer ou désactiver votre propre compte.');
+        }
+
+        $etaitActif = AccountStatus::isUserAllowed($user);
+        $code = $etaitActif ? 'desactive' : 'actif';
+
+        $statut = StatutUser::withoutGlobalScopes()
+            ->where('code_statut', $code)
+            ->where(function ($query) use ($user) {
+                $query->whereNull('association_id');
+                if ($user->association_id !== null) {
+                    $query->orWhere('association_id', $user->association_id);
+                }
+            })
+            ->orderByRaw('association_id IS NULL')
+            ->first();
+
+        if (! $statut) {
+            $statut = StatutUser::withoutGlobalScopes()->create([
+                'association_id' => $user->association_id,
+                'code_statut' => $code,
+                'description_statut' => $code === 'actif' ? 'Utilisateur actif' : 'Utilisateur désactivé',
+                'est_defaut' => $code === 'actif',
+            ]);
+        }
+
+        $user->update(['statut_id' => $statut->id]);
+
+        AuditLog::create([
+            'association_id' => $user->association_id,
+            'user_id' => $authUser->id,
+            'action' => $etaitActif ? 'desactivation_utilisateur' : 'activation_utilisateur',
+            'model_type' => 'Users',
+            'model_id' => $user->id,
+            'anciennes_valeurs' => ['statut' => $etaitActif ? 'actif' : 'inactif'],
+            'nouvelles_valeurs' => ['statut' => $code],
+            'ip_address' => $request->ip(),
+        ]);
+
+        return back()->with('success', $etaitActif
+            ? "{$user->name} a été désactivé."
+            : "{$user->name} a été activé.");
+    }
+
+    /**
+     * Changer le statut d'un utilisateur depuis la liste (select rapide).
+     */
+    public function updateStatut(Request $request, Users $user)
+    {
+        $authUser = Auth::user();
+        abort_unless($authUser, 401);
+
+        $canManage = $authUser->isSuperAdmin()
+            || $authUser->isAssociationAdmin()
+            || (method_exists($authUser, 'hasPermission') && (
+                $authUser->hasPermission('modifier_utilisateur')
+                || $authUser->hasPermission('gerer_roles')
+            ));
+
+        if (! $canManage) {
+            abort(403, 'Action non autorisée.');
+        }
+
+        if ($authUser->association_id !== null && (int) $user->association_id !== (int) $authUser->association_id) {
+            abort(403);
+        }
+
+        if (! $authUser->isSuperAdmin() && $user->isSuperAdmin()) {
+            abort(403);
+        }
+
+        if ((int) $authUser->id === (int) $user->id) {
+            return back()->with('error', 'Vous ne pouvez pas modifier le statut de votre propre compte.');
+        }
+
+        $data = $request->validate([
+            'statut_id' => 'required|integer',
+        ]);
+
+        // Le statut doit être actif et appartenir à l'association de l'utilisateur
+        // (ou être un statut global).
+        $statut = StatutUser::withoutGlobalScopes()
+            ->where('id', $data['statut_id'])
+            ->where('actif', true)
+            ->where(function ($query) use ($user) {
+                $query->whereNull('association_id');
+                if ($user->association_id !== null) {
+                    $query->orWhere('association_id', $user->association_id);
+                }
+            })
+            ->first();
+
+        if (! $statut) {
+            return back()->with('error', 'Ce statut n\'est pas disponible pour cet utilisateur.');
+        }
+
+        $ancienCode = AccountStatus::userCode($user);
+        $user->update(['statut_id' => $statut->id]);
+
+        AuditLog::create([
+            'association_id'    => $user->association_id,
+            'user_id'           => $authUser->id,
+            'action'            => 'changement_statut_utilisateur',
+            'model_type'        => 'Users',
+            'model_id'          => $user->id,
+            'anciennes_valeurs' => ['statut' => $ancienCode],
+            'nouvelles_valeurs' => ['statut' => strtolower((string) $statut->code_statut), 'statut_id' => $statut->id],
+            'ip_address'        => $request->ip(),
+        ]);
+
+        return back()->with('success', "Statut de {$user->name} mis à jour.");
+    }
+
+    /**
      * Connexion multi-portails (Super Admin, Gestionnaires/Admins d'association, Membres)
      */
     public function login(Request $request)
@@ -213,23 +387,38 @@ class user extends Controller
             $authUser = Auth::guard('web')->user();
 
             // Vérifier si l'association est suspendue
-            if ($authUser->association && $authUser->association->statut === 'suspendue') {
+            if (AccountStatus::isAssociationSuspended($authUser->association)) {
                 Auth::guard('web')->logout();
 
                 return response()->json([
-                    'message' => 'L\'accès pour cette association est temporairement suspendu. Veuillez contacter l\'administration.',
+                    'message' => AccountStatus::suspendedMessage(),
+                ], 403);
+            }
+
+            // Vérifier le statut du compte (bloqué, désactivé, radié...)
+            if (! AccountStatus::isUserAllowed($authUser)) {
+                Auth::guard('web')->logout();
+
+                return response()->json([
+                    'message' => AccountStatus::denialMessage(),
+                ], 403);
+            }
+
+            // Vérifier que le rôle dynamique n'est pas suspendu
+            if (! AccountStatus::isRoleAllowed($authUser)) {
+                Auth::guard('web')->logout();
+
+                return response()->json([
+                    'message' => AccountStatus::roleSuspendedMessage(),
                 ], 403);
             }
 
             $authUser->update(['last_login_at' => now()]);
 
-            // Déterminer la redirection
-            $redirect = '/dashboard';
-            if ($authUser->isSuperAdmin()) {
-                $redirect = '/super-admin/dashboard';
-            } elseif ($authUser->force_password_change) {
-                $redirect = '/mot-de-passe-obligatoire';
-            }
+            // Déterminer la redirection (selon les permissions réelles)
+            $redirect = $authUser->isSuperAdmin()
+                ? '/super-admin/dashboard'
+                : $authUser->homePath();
 
             // Audit log connexion
             AuditLog::create([
@@ -256,11 +445,20 @@ class user extends Controller
             $member = $memberAccount->member;
 
             // Vérifier si l'association du membre est suspendue
-            if ($member && $member->association && $member->association->statut === 'suspendue') {
+            if ($member && AccountStatus::isAssociationSuspended($member->association)) {
                 Auth::guard('member')->logout();
 
                 return response()->json([
-                    'message' => 'L\'accès pour votre association est temporairement suspendu.',
+                    'message' => AccountStatus::suspendedMessage(),
+                ], 403);
+            }
+
+            // Vérifier le statut du membre et l'activation de son compte
+            if (! $member || ! $memberAccount->actif || ! AccountStatus::isMemberAllowed($member)) {
+                Auth::guard('member')->logout();
+
+                return response()->json([
+                    'message' => AccountStatus::denialMessage(),
                 ], 403);
             }
 
@@ -351,6 +549,16 @@ class user extends Controller
             'password' => Hash::make($data['password']),
         ]);
 
+        AuditLog::create([
+            'association_id'    => $target->association_id,
+            'user_id'           => $authUser->id,
+            'action'            => 'changement_mot_de_passe',
+            'model_type'        => 'Users',
+            'model_id'          => $target->id,
+            'nouvelles_valeurs' => ['email' => $target->email, 'soi_meme' => $isSelf],
+            'ip_address'        => $request->ip(),
+        ]);
+
         // Ne jamais renvoyer le mot de passe en clair dans la réponse.
         return response()->json([
             'id' => $target->id,
@@ -396,6 +604,21 @@ class user extends Controller
         }
 
         $user->update($updateData);
+
+        AuditLog::create([
+            'association_id'    => $user->association_id,
+            'user_id'           => $authUser->id,
+            'action'            => 'modification_profil_utilisateur',
+            'model_type'        => 'Users',
+            'model_id'          => $user->id,
+            'nouvelles_valeurs' => [
+                'name'         => $user->name,
+                'email'        => $user->email,
+                'soi_meme'     => $isSelf,
+                'mot_de_passe' => ! empty($data['password']),
+            ],
+            'ip_address'        => $request->ip(),
+        ]);
 
         return back()->with('success', 'Profil mis à jour avec succès.');
     }

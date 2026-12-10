@@ -3,6 +3,7 @@
 namespace Modules\Cycle\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Support\AccountStatus;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -11,7 +12,10 @@ use Inertia\Inertia;
 use Modules\Administration\Models\Notification;
 use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Association\Models\AuditLog;
+use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\Caution;
+use Modules\Association\Models\Devise;
+use Modules\Association\Models\ModeleCaution;
 use Modules\Association\Models\MoyenPaiement;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cycle\Models\Cycle;
@@ -160,6 +164,9 @@ class CycleController extends Controller
                 'montant_penalite'     => count($retards) * ($cycle->montant_penalite ?? 0),
                 'cagnotte'             => $cagnotte,
                 'frais_gestion'        => $cycle->frais_gestion ?? 0,
+                'devise_id'            => $cycle->devise_id,
+                'devise_code'          => $cycle->devise_code ?: ($cycle->devise?->code_devise),
+                'devise_symbole'       => $cycle->devise_symbole ?: ($cycle->devise?->symbole ?: ($cycle->devise?->code_devise ?: 'FCFA')),
                 'beneficiaire'         => $tourOuvert && $tourOuvert->beneficiaire ? [
                     'nom'  => $tourOuvert->beneficiaire->prenom . ' ' . $tourOuvert->beneficiaire->nom,
                     'rang' => $tourOuvert->numero,
@@ -193,7 +200,12 @@ class CycleController extends Controller
             }
         }
 
-        $cyclesPaginated = $query->orderBy('id', 'desc')->paginate(5)->withQueryString();
+        $perPage = (int) $request->input('per_page', 10);
+        if (! in_array($perPage, [10, 25, 50, 100], true)) {
+            $perPage = 10;
+        }
+
+        $cyclesPaginated = $query->orderBy('id', 'desc')->paginate($perPage)->withQueryString();
 
         $cyclesPaginated->through(function ($c) {
             $totalTours = $c->tours->count();
@@ -207,6 +219,9 @@ class CycleController extends Controller
                 'montant_cotisation' => $c->montant_cotisation,
                 'montant_caution'    => (float) ($c->montant_caution ?? 0),
                 'periodicite'        => $c->periodicite,
+                'devise_id'          => $c->devise_id,
+                'devise_code'        => $c->devise_code ?: ($c->devise?->code_devise),
+                'devise_symbole'     => $c->devise_symbole ?: ($c->devise?->symbole ?: ($c->devise?->code_devise ?: 'FCFA')),
                 'date_debut'         => $c->date_debut,
                 'date_fin'           => $c->date_fin,
                 'membres_count'      => $c->membres_count,
@@ -221,6 +236,7 @@ class CycleController extends Controller
             'filters' => [
                 'search' => $search,
                 'statut' => $statut ?? 'tous',
+                'per_page' => $perPage,
             ],
         ]);
     }
@@ -261,26 +277,215 @@ class CycleController extends Controller
     }
 
     /**
+     * Informations de la devise active d'une association, prêtes pour le front.
+     */
+    private function formatDevise(?Devise $devise): ?array
+    {
+        if (! $devise) {
+            return null;
+        }
+
+        return [
+            'id'      => $devise->id,
+            'code'    => $devise->code_devise,
+            'nom'     => $devise->nom_devise,
+            'symbole' => $devise->symbole ?: $devise->code_devise,
+        ];
+    }
+
+    /**
+     * Devise figée dans un cycle existant (snapshot), avec repli sur la devise
+     * active de l'association pour les cycles historiques.
+     */
+    private function formatDeviseCycle(Cycle $cycle, ?Devise $deviseActive = null): ?array
+    {
+        $cycle->loadMissing('devise');
+
+        $code = $cycle->devise_code ?: ($cycle->devise?->code_devise ?: $deviseActive?->code_devise);
+        $symbole = $cycle->devise_symbole
+            ?: ($cycle->devise?->symbole ?: $deviseActive?->symbole);
+
+        if (! $code && ! $deviseActive) {
+            return null;
+        }
+
+        return [
+            'id'      => $cycle->devise_id ?: $deviseActive?->id,
+            'code'    => $code,
+            'nom'     => $cycle->devise?->nom_devise ?: $deviseActive?->nom_devise,
+            'symbole' => $symbole ?: $code ?: 'FCFA',
+        ];
+    }
+
+    /**
+     * Modèles de cautions actifs pour l'association et la devise du cycle.
+     */
+    private function modelesCautionsPour(?int $assocId, ?int $deviseId): array
+    {
+        if (! $assocId) {
+            return [];
+        }
+
+        return ModeleCaution::withoutGlobalScopes()
+            ->where('association_id', $assocId)
+            ->where('est_actif', true)
+            ->when($deviseId, fn ($q) => $q->where('devise_id', $deviseId))
+            ->orderBy('nom')
+            ->get()
+            ->map(fn (ModeleCaution $m) => [
+                'id'      => $m->id,
+                'nom'     => $m->nom,
+                'montant' => (float) $m->montant,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Indique si un membre a déjà déposé une caution sur ce cycle.
+     */
+    private function cautionDejaDeposee(Cycle $cycle): bool
+    {
+        return Caution::withoutGlobalScopes()
+            ->where('cycle_id', $cycle->id)
+            ->exists();
+    }
+
+    /**
+     * Statuts membres disponibles pour l'association : statuts globaux + personnalisés.
+     */
+    private function statutsMembresDisponibles(?int $assocId)
+    {
+        return StatutMembre::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->whereNull('association_id');
+                if ($assocId !== null) {
+                    $q->orWhere('association_id', $assocId);
+                }
+            })
+            // Les rôles/statuts créés par l'association priment sur les globaux de même code.
+            ->orderByRaw('association_id IS NULL')
+            ->orderBy('id')
+            ->get()
+            // Ne proposer que les statuts encore actifs (les désactivés ne doivent
+            // plus apparaître dans les sélections de statut).
+            ->where('actif', true)
+            ->unique('code_statut')
+            ->values();
+    }
+
+    /**
+     * Identifiants des statuts autorisés par défaut (le statut "actif", sinon le premier).
+     */
+    private function statutsAutorisesDefaut($statuts): array
+    {
+        $actifs = $statuts
+            ->filter(fn ($s) => AccountStatus::normalize($s->code_statut) === AccountStatus::ACTIF)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        if (! empty($actifs)) {
+            return $actifs;
+        }
+
+        return $statuts->pluck('id')->take(1)->map(fn ($id) => (int) $id)->values()->all();
+    }
+
+    /**
+     * Résout les statuts autorisés d'un cycle en identifiants + codes techniques.
+     *
+     * @return array{0: array<int>, 1: array<int, string>}
+     */
+    private function resoudreStatutsAutorises(?array $statutIds, ?int $assocId): array
+    {
+        $statuts = $this->statutsMembresDisponibles($assocId);
+
+        $ids = collect($statutIds ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->values();
+
+        if ($ids->isEmpty()) {
+            $ids = collect($this->statutsAutorisesDefaut($statuts));
+        }
+
+        $codes = $statuts
+            ->whereIn('id', $ids)
+            ->pluck('code_statut')
+            ->map(fn ($code) => AccountStatus::normalize($code))
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($codes)) {
+            $codes = [AccountStatus::ACTIF];
+        }
+
+        return [$ids->values()->all(), $codes];
+    }
+
+    /**
+     * Membre dont le statut réel n'est pas autorisé par le cycle.
+     *
+     * @return array<int, string>
+     */
+    private function membresAvecStatutInterdit(array $memberIds, array $codesAutorises): array
+    {
+        if (empty($memberIds)) {
+            return [];
+        }
+
+        return members::whereIn('id', $memberIds)
+            ->get()
+            ->filter(fn ($m) => ! in_array(AccountStatus::memberCode($m), $codesAutorises, true))
+            ->map(fn ($m) => trim($m->prenom . ' ' . $m->nom))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Prépare les membres disponibles pour le formulaire de cycle,
+     * en exposant leur statut réel pour le filtrage côté interface.
+     */
+    private function membresDisponiblesPourCycle(array $membresDuCycleIds = [])
+    {
+        return members::orderBy('nom')->get()->map(fn ($m) => [
+            'id'         => $m->id,
+            'nom'        => $m->prenom . ' ' . $m->nom,
+            'telephone'  => $m->telephone,
+            'statut_id'  => $m->statut_id,
+            'statut_code'=> AccountStatus::memberCode($m),
+            'statut_nom' => $m->statut_nom,
+            'dans_cycle' => in_array($m->id, $membresDuCycleIds),
+        ]);
+    }
+
+    /**
      * Formulaire nouveau cycle (Image 06)
      */
     public function create()
     {
         $this->checkGestionnaire();
 
-        $membresDisponibles = members::where('statut', 'actif')->get()->map(fn($m) => [
-            'id'         => $m->id,
-            'nom'        => $m->prenom . ' ' . $m->nom,
-            'telephone'  => $m->telephone,
-            'dans_cycle' => false,
-        ]);
-
-        $aboInfo = $this->getAbonnementInfo(Auth::user()?->association_id);
+        $assocId = Auth::user()?->association_id;
+        $statuts = $this->statutsMembresDisponibles($assocId);
+        $aboInfo = $this->getAbonnementInfo($assocId);
+        $deviseActive = Devise::activePourAssociation($assocId);
 
         return Inertia::render('Cycles/Create', [
-            'membresDisponibles'     => $membresDisponibles,
+            'membresDisponibles'     => $this->membresDisponiblesPourCycle(),
             'membresDuCycle'         => [],
+            'statutsDisponibles'     => $statuts,
+            'statutsAutorisesDefaut' => $this->statutsAutorisesDefaut($statuts),
             'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
             'abonnementActifNom'     => $aboInfo['abonnement_nom'],
+            'deviseActive'           => $this->formatDevise($deviseActive),
+            'modelesCautions'        => $this->modelesCautionsPour($assocId, $deviseActive?->id),
+            'cautionVerrouillee'     => false,
+            'deviseChangee'          => false,
         ]);
     }
 
@@ -301,8 +506,30 @@ class CycleController extends Controller
             'delai_tolerance_jours' => 'nullable|integer|min:0',
             'montant_penalite'      => 'nullable|numeric|min:0',
             'frais_gestion'         => 'nullable|numeric|min:0',
+            'statuts_autorises'     => 'nullable|array',
+            'statuts_autorises.*'   => 'integer|exists:statuts_membres,id',
             'membres'               => 'nullable|array',
         ]);
+
+        $assocId = Auth::user()?->association_id;
+        if (!$assocId && !empty($data['cycle_parent_id'])) {
+            $assocId = Cycle::where('id', $data['cycle_parent_id'])->value('association_id');
+        }
+
+        [$statutsAutorises, $codesAutorises] = $this->resoudreStatutsAutorises(
+            $data['statuts_autorises'] ?? null,
+            $assocId
+        );
+
+        $membresInterdits = $this->membresAvecStatutInterdit(
+            $request->input('membres', []),
+            $codesAutorises
+        );
+        if (! empty($membresInterdits)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'membres' => 'Ces membres ont un statut non autorisé pour ce cycle : ' . implode(', ', $membresInterdits) . '.',
+            ]);
+        }
 
         // Périodicité conforme à l'enum MySQL (mensuelle, trimestrielle, semestrielle, annuelle)
         $periodicite = strtolower(trim($data['periodicite']));
@@ -320,14 +547,13 @@ class CycleController extends Controller
         $dateFin = $this->calculerDateFinAutomatique($dateDebut, $periodicite, $nbMembres, $tolerance);
 
         $userId = Auth::id() ?? 1;
-        $assocId = Auth::user()?->association_id;
-        if (!$assocId && !empty($data['cycle_parent_id'])) {
-            $assocId = Cycle::where('id', $data['cycle_parent_id'])->value('association_id');
-        }
 
         // Frais de gestion imposés par l'abonnement actif de l'association
         $aboInfo = $this->getAbonnementInfo($assocId);
         $fraisGestion = $aboInfo['has_abonnement'] ? $aboInfo['frais_gestion'] : ($data['frais_gestion'] ?? 0);
+
+        // Lot 12a : la devise active de l'association est copiée puis figée.
+        $devise = Devise::activePourAssociation($assocId);
 
         $cycle = Cycle::create([
             'association_id'        => $assocId,
@@ -335,7 +561,11 @@ class CycleController extends Controller
             'libelle'               => $data['libelle'],
             'montant_cotisation'    => $data['montant_cotisation'],
             'montant_caution'       => $data['montant_caution'] ?? 0,
+            'statuts_autorises'     => $statutsAutorises,
             'periodicite'           => $periodicite,
+            'devise_id'             => $devise?->id,
+            'devise_code'           => $devise?->code_devise,
+            'devise_symbole'        => $devise?->symbole ?: $devise?->code_devise,
             'date_debut'            => $dateDebut->toDateString(),
             'date_fin'              => $dateFin->toDateString(),
             'delai_tolerance_jours' => $tolerance,
@@ -364,6 +594,23 @@ class CycleController extends Controller
                 'model_type'        => 'Cycle',
                 'model_id'          => $cycle->id,
                 'nouvelles_valeurs' => ['cycle_parent_id' => $data['cycle_parent_id'], 'libelle' => $cycle->libelle],
+                'ip_address'        => $request->ip(),
+            ]);
+        } else {
+            AuditLog::create([
+                'association_id'    => $cycle->association_id,
+                'user_id'           => Auth::id(),
+                'action'            => 'creation_cycle',
+                'model_type'        => 'Cycle',
+                'model_id'          => $cycle->id,
+                'nouvelles_valeurs' => [
+                    'libelle'            => $cycle->libelle,
+                    'montant_cotisation' => $cycle->montant_cotisation,
+                    'periodicite'        => $cycle->periodicite,
+                    'date_debut'         => $cycle->date_debut,
+                    'nb_membres'         => count($membresIds),
+                    'statuts_autorises'  => $statutsAutorises,
+                ],
                 'ip_address'        => $request->ip(),
             ]);
         }
@@ -484,6 +731,9 @@ class CycleController extends Controller
                 'date_debut'            => $cycle->date_debut,
                 'date_fin'              => $cycle->date_fin,
                 'frais_gestion'         => $cycle->frais_gestion ?? 0,
+                'devise_id'             => $cycle->devise_id,
+                'devise_code'           => $cycle->devise_code ?: ($cycle->devise?->code_devise),
+                'devise_symbole'        => $cycle->devise_symbole ?: ($cycle->devise?->symbole ?: ($cycle->devise?->code_devise ?: 'FCFA')),
             ],
             'membres'              => $membres,
             'tours'                => $tours,
@@ -513,31 +763,39 @@ class CycleController extends Controller
         }]);
 
         $membresDuCycle = $cycle->membres->map(fn ($m) => [
-            'id'        => $m->id,
-            'nom'       => $m->prenom . ' ' . $m->nom,
-            'telephone' => $m->telephone,
-            'rang'      => $m->pivot->rang,
+            'id'         => $m->id,
+            'nom'        => $m->prenom . ' ' . $m->nom,
+            'telephone'  => $m->telephone,
+            'statut_id'  => $m->statut_id,
+            'statut_code'=> AccountStatus::memberCode($m),
+            'statut_nom' => $m->statut_nom,
+            'rang'       => $m->pivot->rang,
         ]);
 
         $membresIds = $cycle->membres->pluck('id')->toArray();
 
-        $membresDisponibles = members::where('statut', 'actif')
-            ->get()
-            ->map(fn ($m) => [
-                'id'         => $m->id,
-                'nom'        => $m->prenom . ' ' . $m->nom,
-                'telephone'  => $m->telephone,
-                'dans_cycle' => in_array($m->id, $membresIds),
-            ]);
+        $assocId = $cycle->association_id ?? Auth::user()?->association_id;
+        $statuts = $this->statutsMembresDisponibles($assocId);
+        $statutsCycle = is_array($cycle->statuts_autorises) && ! empty($cycle->statuts_autorises)
+            ? array_map('intval', $cycle->statuts_autorises)
+            : $this->statutsAutorisesDefaut($statuts);
 
-        $aboInfo = $this->getAbonnementInfo($cycle->association_id ?? Auth::user()?->association_id);
+        $aboInfo = $this->getAbonnementInfo($assocId);
+        $deviseActive = Devise::activePourAssociation($assocId);
+        $deviseCycle = $this->formatDeviseCycle($cycle, $deviseActive);
 
         return Inertia::render('Cycles/Create', [
             'cycle'                  => $cycle,
             'membresDuCycle'         => $membresDuCycle,
-            'membresDisponibles'     => $membresDisponibles,
+            'membresDisponibles'     => $this->membresDisponiblesPourCycle($membresIds),
+            'statutsDisponibles'     => $statuts,
+            'statutsAutorisesDefaut' => $statutsCycle,
             'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
             'abonnementActifNom'     => $aboInfo['abonnement_nom'],
+            'deviseActive'           => $deviseCycle,
+            'modelesCautions'        => $this->modelesCautionsPour($assocId, $cycle->devise_id ?: $deviseActive?->id),
+            'cautionVerrouillee'     => $this->cautionDejaDeposee($cycle),
+            'deviseChangee'          => false,
         ]);
     }
 
@@ -733,6 +991,19 @@ class CycleController extends Controller
             (new TourService())->genererTours($cycle);
             $cycle->update(['statut' => 'actif']);
 
+            AuditLog::create([
+                'association_id'    => $cycle->association_id,
+                'user_id'           => Auth::id(),
+                'action'            => 'demarrage_cycle',
+                'model_type'        => 'Cycle',
+                'model_id'          => $cycle->id,
+                'nouvelles_valeurs' => [
+                    'libelle'          => $cycle->libelle,
+                    'nb_participants'  => CycleMembers::where('cycle_id', $cycle->id)->count(),
+                ],
+                'ip_address'        => $request->ip(),
+            ]);
+
             // Notifier tous les membres restants du démarrage
             $membresRestants = CycleMembers::where('cycle_id', $cycle->id)->get();
             foreach ($membresRestants as $mr) {
@@ -825,6 +1096,22 @@ class CycleController extends Controller
             }
         });
 
+        AuditLog::create([
+            'association_id'    => $cycle->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'changement_ordre_beneficiaires',
+            'model_type'        => 'CycleMembers',
+            'model_id'          => $currentEntry->id,
+            'nouvelles_valeurs' => [
+                'cycle_id'    => $cycle->id,
+                'member_id'   => $membre->id,
+                'direction'   => $direction,
+                'ancien_rang' => $currentRang,
+                'nouveau_rang'=> $targetRang,
+            ],
+            'ip_address'        => $request->ip(),
+        ]);
+
         return redirect()->back()->with('success', 'Ordre des bénéficiaires mis à jour avec succès.');
     }
 
@@ -841,6 +1128,21 @@ class CycleController extends Controller
 
         (new TourService())->cloturerTour($cycle, $tour, $request->input('motif'), Auth::id());
 
+        AuditLog::create([
+            'association_id'    => $cycle->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'cloture_tour',
+            'model_type'        => 'Tours',
+            'model_id'          => $tour->id,
+            'nouvelles_valeurs' => [
+                'cycle_id' => $cycle->id,
+                'numero'   => $tour->numero,
+                'forcee'   => true,
+                'motif'    => $request->input('motif'),
+            ],
+            'ip_address'        => $request->ip(),
+        ]);
+
         return redirect()->back()->with('success', "Le tour {$tour->numero} a fait l'objet d'une clôture forcée avec succès.");
     }
 
@@ -852,6 +1154,20 @@ class CycleController extends Controller
         $this->checkPermission('cloturer_tour');
 
         (new TourService())->cloturerTour($cycle, $tour, null, Auth::id());
+
+        AuditLog::create([
+            'association_id'    => $cycle->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'cloture_tour',
+            'model_type'        => 'Tours',
+            'model_id'          => $tour->id,
+            'nouvelles_valeurs' => [
+                'cycle_id' => $cycle->id,
+                'numero'   => $tour->numero,
+                'forcee'   => false,
+            ],
+            'ip_address'        => request()->ip(),
+        ]);
 
         return redirect()->back()->with('success', "Le tour {$tour->numero} a été clôturé.");
     }
@@ -866,6 +1182,19 @@ class CycleController extends Controller
         $cycle->update(['statut' => 'termine']);
         TourService::restituerCautionsCycle($cycle, Auth::id());
 
+        AuditLog::create([
+            'association_id'    => $cycle->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'cloture_cycle',
+            'model_type'        => 'Cycle',
+            'model_id'          => $cycle->id,
+            'nouvelles_valeurs' => [
+                'libelle' => $cycle->libelle,
+                'statut'  => 'termine',
+            ],
+            'ip_address'        => request()->ip(),
+        ]);
+
         return redirect()->back()->with('success', 'Cycle clôturé et cautions restantes restituées avec succès.');
     }
 
@@ -879,6 +1208,14 @@ class CycleController extends Controller
         if ($cycle->statut !== 'brouillon') {
             return redirect()->back()->with('error', 'Seul un cycle au statut brouillon peut être supprimé.');
         }
+
+        $donneesCycle = [
+            'libelle'            => $cycle->libelle,
+            'montant_cotisation' => $cycle->montant_cotisation,
+            'statut'             => $cycle->statut,
+        ];
+        $cycleId = $cycle->id;
+        $assocId = $cycle->association_id;
 
         \Illuminate\Support\Facades\DB::transaction(function () use ($cycle) {
             // Supprimer les cotisations et pénalités associées aux tours du cycle
@@ -903,6 +1240,16 @@ class CycleController extends Controller
             $cycle->delete();
         });
 
+        AuditLog::create([
+            'association_id'    => $assocId,
+            'user_id'           => Auth::id(),
+            'action'            => 'suppression_cycle',
+            'model_type'        => 'Cycle',
+            'model_id'          => $cycleId,
+            'anciennes_valeurs' => $donneesCycle,
+            'ip_address'        => request()->ip(),
+        ]);
+
         return redirect()->route('cycles.index')->with('success', 'Cycle brouillon supprimé avec succès.');
     }
 
@@ -926,8 +1273,33 @@ class CycleController extends Controller
             'delai_tolerance_jours' => 'nullable|integer|min:0',
             'montant_penalite'      => 'nullable|numeric|min:0',
             'frais_gestion'         => 'nullable|numeric|min:0',
+            'statuts_autorises'     => 'nullable|array',
+            'statuts_autorises.*'   => 'integer|exists:statuts_membres,id',
             'membres'               => 'nullable|array',
         ]);
+
+        $assocId = $cycle->association_id ?? Auth::user()?->association_id;
+
+        // Lot 12b : le montant de caution est figé dès qu'un dépôt existe.
+        $cautionVerrouillee = $this->cautionDejaDeposee($cycle);
+        if ($cautionVerrouillee && (float) ($data['montant_caution'] ?? 0) !== (float) ($cycle->montant_caution ?? 0)) {
+            return back()->with('error', 'Le montant de caution ne peut plus être modifié : un membre a déjà déposé une caution sur ce cycle.');
+        }
+
+        [$statutsAutorises, $codesAutorises] = $this->resoudreStatutsAutorises(
+            $data['statuts_autorises'] ?? null,
+            $assocId
+        );
+
+        $membresInterdits = $this->membresAvecStatutInterdit(
+            $request->input('membres', []),
+            $codesAutorises
+        );
+        if (! empty($membresInterdits)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'membres' => 'Ces membres ont un statut non autorisé pour ce cycle : ' . implode(', ', $membresInterdits) . '.',
+            ]);
+        }
 
         $periodicite = strtolower(trim($data['periodicite']));
         $validPeriodicites = ['mensuelle', 'trimestrielle', 'semestrielle', 'annuelle'];
@@ -944,16 +1316,39 @@ class CycleController extends Controller
         $aboInfo = $this->getAbonnementInfo($cycle->association_id ?? Auth::user()?->association_id);
         $fraisGestion = $aboInfo['has_abonnement'] ? $aboInfo['frais_gestion'] : ($data['frais_gestion'] ?? 0);
 
+        $anciennesValeurs = $cycle->getOriginal();
+
+        $deviseActive = Devise::activePourAssociation($cycle->association_id ?? Auth::user()?->association_id);
+
         $cycle->update([
             'libelle'               => $data['libelle'],
             'montant_cotisation'    => $data['montant_cotisation'],
-            'montant_caution'       => $data['montant_caution'] ?? 0,
+            'montant_caution'       => $cautionVerrouillee ? $cycle->montant_caution : ($data['montant_caution'] ?? 0),
+            'statuts_autorises'     => $statutsAutorises,
             'periodicite'           => $periodicite,
+            'devise_id'             => $cycle->devise_id ?: $deviseActive?->id,
+            'devise_code'           => $cycle->devise_code ?: $deviseActive?->code_devise,
+            'devise_symbole'        => $cycle->devise_symbole ?: ($deviseActive?->symbole ?: $deviseActive?->code_devise),
             'date_debut'            => $dateDebut->toDateString(),
             'date_fin'              => $dateFin->toDateString(),
             'delai_tolerance_jours' => $tolerance,
             'montant_penalite'      => $data['montant_penalite'] ?? 0,
             'frais_gestion'         => $fraisGestion,
+        ]);
+
+        AuditLog::create([
+            'association_id'    => $cycle->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'modification_cycle',
+            'model_type'        => 'Cycle',
+            'model_id'          => $cycle->id,
+            'anciennes_valeurs' => $anciennesValeurs,
+            'nouvelles_valeurs' => [
+                'libelle'            => $data['libelle'],
+                'montant_cotisation' => $data['montant_cotisation'],
+                'statuts_autorises'  => $statutsAutorises,
+            ],
+            'ip_address'        => $request->ip(),
         ]);
 
         // Mise à jour des membres du cycle si fourni
@@ -991,7 +1386,22 @@ class CycleController extends Controller
             $memberIds[] = $request->input('member_id');
         }
 
+        [, $codesAutorises] = $this->resoudreStatutsAutorises(
+            is_array($cycle->statuts_autorises) ? $cycle->statuts_autorises : null,
+            $cycle->association_id ?? Auth::user()?->association_id
+        );
+
+        $membresInterdits = $this->membresAvecStatutInterdit($memberIds, $codesAutorises);
+        if (! empty($membresInterdits)) {
+            $message = 'Ces membres ont un statut non autorisé pour ce cycle : ' . implode(', ', $membresInterdits) . '.';
+
+            return $request->wantsJson()
+                ? response()->json(['message' => $message], 422)
+                : redirect()->back()->with('error', $message);
+        }
+
         $currentMaxRang = CycleMembers::where('cycle_id', $cycle->id)->max('rang') ?? 0;
+        $ajoutes = [];
 
         foreach (array_unique($memberIds) as $mid) {
             $exists = CycleMembers::where('cycle_id', $cycle->id)->where('member_id', $mid)->exists();
@@ -1002,7 +1412,24 @@ class CycleController extends Controller
                     'member_id' => $mid,
                     'rang'      => $currentMaxRang,
                 ]);
+                $ajoutes[] = $mid;
             }
+        }
+
+        if (! empty($ajoutes)) {
+            AuditLog::create([
+                'association_id'    => $cycle->association_id,
+                'user_id'           => Auth::id(),
+                'action'            => 'ajout_membres_cycle',
+                'model_type'        => 'Cycle',
+                'model_id'          => $cycle->id,
+                'nouvelles_valeurs' => [
+                    'cycle_id'   => $cycle->id,
+                    'membres'    => $ajoutes,
+                    'nb_ajoutes' => count($ajoutes),
+                ],
+                'ip_address'        => request()->ip(),
+            ]);
         }
 
         if ($request->wantsJson()) {
@@ -1030,6 +1457,19 @@ class CycleController extends Controller
                     ->update(['rang' => $item['rang']]);
             }
         }
+
+        AuditLog::create([
+            'association_id'    => $cycle->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'modification_rangs_cycle',
+            'model_type'        => 'Cycle',
+            'model_id'          => $cycle->id,
+            'nouvelles_valeurs' => [
+                'cycle_id' => $cycle->id,
+                'rangs'    => $data['rangs'],
+            ],
+            'ip_address'        => $request->ip(),
+        ]);
 
         if ($request->wantsJson()) {
             return response()->json(['message' => 'Rangs mis à jour avec succès']);
@@ -1092,6 +1532,19 @@ class CycleController extends Controller
             }
 
             $cycle->update(['statut' => 'actif']);
+
+            AuditLog::create([
+                'association_id'    => $cycle->association_id,
+                'user_id'           => Auth::id(),
+                'action'            => 'demarrage_cycle',
+                'model_type'        => 'Cycle',
+                'model_id'          => $cycle->id,
+                'nouvelles_valeurs' => [
+                    'libelle'    => $cycle->libelle,
+                    'automatique' => true,
+                    'nb_participants' => $participants->count(),
+                ],
+            ]);
 
             foreach ($participants as $p) {
                 Notification::create([
@@ -1227,41 +1680,54 @@ class CycleController extends Controller
             'id'        => $m->id,
             'nom'       => $m->prenom . ' ' . $m->nom,
             'telephone' => $m->telephone,
+            'statut_id' => $m->statut_id,
+            'statut_code' => AccountStatus::memberCode($m),
+            'statut_nom'  => $m->statut_nom,
             'rang'      => $m->pivot->rang,
         ]);
 
         $membresIds = $cycle->membres->pluck('id')->toArray();
 
-        $membresDisponibles = members::where('statut', 'actif')
-            ->get()
-            ->map(fn($m) => [
-                'id'         => $m->id,
-                'nom'        => $m->prenom . ' ' . $m->nom,
-                'telephone'  => $m->telephone,
-                'dans_cycle' => in_array($m->id, $membresIds),
-            ]);
+        $assocId = $cycle->association_id ?? Auth::user()?->association_id;
+        $statuts = $this->statutsMembresDisponibles($assocId);
+        $statutsCycle = is_array($cycle->statuts_autorises) && ! empty($cycle->statuts_autorises)
+            ? array_map('intval', $cycle->statuts_autorises)
+            : $this->statutsAutorisesDefaut($statuts);
 
-        $aboInfo = $this->getAbonnementInfo($cycle->association_id ?? Auth::user()?->association_id);
+        $aboInfo = $this->getAbonnementInfo($assocId);
+        $deviseActive = Devise::activePourAssociation($assocId);
+        $deviseParent = $this->formatDeviseCycle($cycle, $deviseActive);
+        $deviseChangee = $deviseParent
+            && $deviseActive
+            && strcasecmp((string) $deviseParent['code'], (string) $deviseActive->code_devise) !== 0;
+
         $fraisGestion = $aboInfo['has_abonnement'] ? $aboInfo['frais_gestion'] : $cycle->frais_gestion;
 
         return Inertia::render('Cycles/Create', [
             'isRelance'              => true,
             'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
             'abonnementActifNom'     => $aboInfo['abonnement_nom'],
+            'deviseActive'           => $this->formatDevise($deviseActive),
+            'deviseChangee'          => $deviseChangee,
+            'modelesCautions'        => $this->modelesCautionsPour($assocId, $deviseActive?->id),
+            'cautionVerrouillee'     => false,
             'cycle'                  => [
                 'id'                    => null,
                 'cycle_parent_id'       => $cycle->id,
                 'libelle'               => "{$cycle->libelle} (Édition {$relanceCount})",
-                'montant_cotisation'    => $cycle->montant_cotisation,
-                'montant_caution'       => (float) ($cycle->montant_caution ?? 0),
+                'montant_cotisation'    => $deviseChangee ? null : $cycle->montant_cotisation,
+                'montant_caution'       => $deviseChangee ? null : (float) ($cycle->montant_caution ?? 0),
+                'statuts_autorises'     => $statutsCycle,
                 'periodicite'           => $cycle->periodicite,
                 'date_debut'            => $dateDebut,
                 'delai_tolerance_jours' => (int) ($cycle->delai_tolerance_jours ?? 0),
-                'montant_penalite'      => $cycle->montant_penalite,
+                'montant_penalite'      => $deviseChangee ? null : $cycle->montant_penalite,
                 'frais_gestion'         => $fraisGestion,
             ],
-            'membresDuCycle'     => $membresDuCycle,
-            'membresDisponibles' => $membresDisponibles,
+            'membresDuCycle'         => $membresDuCycle,
+            'membresDisponibles'     => $this->membresDisponiblesPourCycle($membresIds),
+            'statutsDisponibles'     => $statuts,
+            'statutsAutorisesDefaut' => $statutsCycle,
         ]);
     }
 
@@ -1279,6 +1745,23 @@ class CycleController extends Controller
         $membres = $cycle->membres()->orderBy('cycle_member.rang')->get();
         $nbMembres = max(1, $membres->count());
 
+        $assocId = $cycle->association_id ?? Auth::user()?->association_id;
+        $deviseActive = Devise::activePourAssociation($assocId);
+        $deviseParent = $this->formatDeviseCycle($cycle, $deviseActive);
+        $deviseChangee = $deviseParent
+            && $deviseActive
+            && strcasecmp((string) $deviseParent['code'], (string) $deviseActive->code_devise) !== 0;
+
+        // Si la devise a changé, on repasse par le formulaire pour ressaisir
+        // les montants dans la nouvelle devise (Option A, Lot 12a).
+        if ($deviseChangee) {
+            return redirect()->route('cycles.relancer-form', $cycle->id)
+                ->with('warning', 'La devise de l\'association a changé. Vérifiez et ressaisissez les montants avant de relancer.');
+        }
+
+        $aboInfo = $this->getAbonnementInfo($assocId);
+        $fraisGestion = $aboInfo['has_abonnement'] ? $aboInfo['frais_gestion'] : ($cycle->frais_gestion ?? 0);
+
         $dateDebut = Carbon::today()->addDay();
         $dateFin = $this->calculerDateFinAutomatique($dateDebut, $cycle->periodicite, $nbMembres, (int) ($cycle->delai_tolerance_jours ?? 0));
 
@@ -1289,17 +1772,21 @@ class CycleController extends Controller
         DB::beginTransaction();
         try {
             $nouveauCycle = Cycle::create([
-                'association_id'        => $cycle->association_id ?? Auth::user()?->association_id,
+                'association_id'        => $assocId,
                 'cycle_parent_id'       => $cycle->id,
                 'libelle'               => $nouveauLibelle,
                 'montant_cotisation'    => $cycle->montant_cotisation,
                 'montant_caution'       => $cycle->montant_caution ?? 0,
+                'statuts_autorises'     => is_array($cycle->statuts_autorises) ? $cycle->statuts_autorises : null,
                 'periodicite'           => $cycle->periodicite,
+                'devise_id'             => $deviseActive?->id ?: $cycle->devise_id,
+                'devise_code'           => $deviseActive?->code_devise ?: $cycle->devise_code,
+                'devise_symbole'        => $deviseActive?->symbole ?: ($deviseActive?->code_devise ?: $cycle->devise_symbole),
                 'date_debut'            => $dateDebut->toDateString(),
                 'date_fin'              => $dateFin->toDateString(),
                 'delai_tolerance_jours' => $cycle->delai_tolerance_jours,
                 'montant_penalite'      => $cycle->montant_penalite,
-                'frais_gestion'         => $cycle->frais_gestion,
+                'frais_gestion'         => $fraisGestion,
                 'statut'                => 'brouillon',
                 'createur_id'           => Auth::id() ?? $cycle->createur_id,
             ]);

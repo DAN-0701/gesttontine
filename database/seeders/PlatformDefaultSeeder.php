@@ -33,7 +33,10 @@ class PlatformDefaultSeeder extends Seeder
             'KEY-DEMO-2026-005',
         ];
         foreach ($cles as $cle) {
-            CleAcces::firstOrCreate(['cle' => $cle], ['statut' => 'non_utilise']);
+            CleAcces::firstOrCreate(
+                ['cle_hash' => CleAcces::hashKey($cle)],
+                ['cle' => $cle, 'statut' => 'non_utilise']
+            );
         }
 
         // 2. Rôles par défaut

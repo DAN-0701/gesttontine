@@ -3,6 +3,7 @@
 namespace Modules\Cotisation\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -46,13 +47,22 @@ class PenaliteController extends Controller
         return (int) $associationId;
     }
 
-    public function index()
+    public function index(Request $request)
     {
         $this->checkPermission('penalite.consulter');
         $associationId = $this->associationId();
 
-        $penalites = Penalites::withoutGlobalScopes()
-            ->where('association_id', $associationId)
+        $base = Penalites::withoutGlobalScopes()
+            ->where('association_id', $associationId);
+
+        $stats = [
+            'total'              => (clone $base)->count(),
+            'due'                => (clone $base)->where('statut', 'due')->count(),
+            'payee'              => (clone $base)->where('statut', 'payee')->count(),
+            'montant_en_attente' => (float) (clone $base)->where('statut', 'due')->sum('montant'),
+        ];
+
+        $query = (clone $base)
             ->with([
                 'membre',
                 'cycle',
@@ -61,10 +71,24 @@ class PenaliteController extends Controller
                 'reglePenalite.conditionParametre',
                 'appliquePar',
                 'traitePar',
-            ])
+            ]);
+
+        if ($request->filled('statut') && $request->input('statut') !== 'tous') {
+            $query->where('statut', $request->input('statut'));
+        }
+
+        if ($search = trim((string) $request->input('search'))) {
+            $query->whereHas('membre', function ($q) use ($search) {
+                $q->where('nom', 'like', "%{$search}%")
+                    ->orWhere('prenom', 'like', "%{$search}%");
+            });
+        }
+
+        $penalites = $query
             ->orderByDesc('date_application')
             ->orderByDesc('id')
-            ->get();
+            ->paginate(PerPage::resolve($request))
+            ->withQueryString();
 
         $membres = members::withoutGlobalScopes()
             ->where('association_id', $associationId)
@@ -91,6 +115,12 @@ class PenaliteController extends Controller
 
         return Inertia::render('Penalites/Index', [
             'penalites' => $penalites,
+            'stats' => $stats,
+            'filters' => [
+                'statut'   => $request->input('statut', 'tous'),
+                'search'   => $request->input('search', ''),
+                'per_page' => $penalites->perPage(),
+            ],
             'membres' => $membres,
             'regles' => $regles,
             'cotisations' => $cotisations,

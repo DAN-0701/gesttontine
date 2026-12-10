@@ -3,10 +3,12 @@
 namespace Modules\Members\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Modules\Members\Models\members as Member;
 use Modules\Cycle\Models\cycle as Cycle;
@@ -184,7 +186,9 @@ class MembrePortalController extends Controller
             default           => $query->orderBy('id', 'desc'),
         };
 
-        $cycles = $query->get()->map(function ($c) {
+        $cycles = $query->paginate(PerPage::resolve($request))
+            ->withQueryString()
+            ->through(function ($c) {
             $tourOuvert = $c->tours->where('statut', 'ouvert')->first()
                 ?? $c->tours->whereIn('statut', ['brouillon', 'en_attente'])->first();
 
@@ -210,9 +214,10 @@ class MembrePortalController extends Controller
             'member'  => $member,
             'cycles'  => $cycles,
             'filters' => [
-                'search' => $search,
-                'statut' => $statut,
-                'sort'   => $sort,
+                'search'   => $search,
+                'statut'   => $statut,
+                'sort'     => $sort,
+                'per_page' => $cycles->perPage(),
             ],
         ]);
     }
@@ -303,7 +308,7 @@ class MembrePortalController extends Controller
     /**
      * Historique des paiements
      */
-    public function paiements()
+    public function paiements(Request $request)
     {
         $member = $this->getAuthMember();
         if (!$member) return redirect()->route('login');
@@ -312,7 +317,8 @@ class MembrePortalController extends Controller
             ->whereHas('cotisation', fn($q) => $q->where('membre_id', $member->id))
             ->with(['cotisation.tour.cycle', 'cotisation.membre'])
             ->orderBy('date_paiement', 'desc')
-            ->get();
+            ->paginate(PerPage::resolve($request))
+            ->withQueryString();
 
         return Inertia::render('Membre/Paiements/Index', [
             'member'    => $member,
@@ -323,7 +329,7 @@ class MembrePortalController extends Controller
     /**
      * Mes cautions
      */
-    public function cautions()
+    public function cautions(Request $request)
     {
         $member = $this->getAuthMember();
         if (!$member) return redirect()->route('login');
@@ -331,7 +337,9 @@ class MembrePortalController extends Controller
         $cautions = Caution::withoutGlobalScopes()
             ->where('member_id', $member->id)
             ->with('cycle')
-            ->get();
+            ->orderByDesc('id')
+            ->paginate(PerPage::resolve($request))
+            ->withQueryString();
 
         return Inertia::render('Membre/Cautions/Index', [
             'member'   => $member,
@@ -342,7 +350,7 @@ class MembrePortalController extends Controller
     /**
      * Mes pénalités
      */
-    public function penalites()
+    public function penalites(Request $request)
     {
         $member = $this->getAuthMember();
         if (!$member) return redirect()->route('login');
@@ -357,7 +365,8 @@ class MembrePortalController extends Controller
             ])
             ->orderByDesc('date_application')
             ->orderByDesc('id')
-            ->get();
+            ->paginate(PerPage::resolve($request))
+            ->withQueryString();
 
         return Inertia::render('Membre/Penalites/Index', [
             'member'    => $member,
@@ -498,5 +507,45 @@ class MembrePortalController extends Controller
         }
 
         return back()->with('success', 'Vos informations ont été mises à jour avec succès.');
+    }
+
+    /**
+     * Consultation / téléchargement des documents officiels de l'association
+     * (charte ou organigramme) pour le membre connecté.
+     */
+    public function document(Request $request, string $type)
+    {
+        $member = $this->getAuthMember();
+
+        if (! $member) {
+            abort(403, 'Non authentifié.');
+        }
+
+        if (! in_array($type, ['charte', 'organigramme'], true)) {
+            abort(404);
+        }
+
+        $charte = Charte::withoutGlobalScopes()
+            ->where('association_id', $member->association_id)
+            ->first();
+
+        $path = $type === 'organigramme'
+            ? $charte?->doc_organigramme
+            : $charte?->doc_charte;
+
+        if (! $path || ! Storage::disk('public')->exists($path)) {
+            abort(404, 'Document indisponible.');
+        }
+
+        $absolutePath = Storage::disk('public')->path($path);
+        $fileName = $type.'.'.pathinfo($path, PATHINFO_EXTENSION);
+
+        if ($request->boolean('download')) {
+            return response()->download($absolutePath, $fileName);
+        }
+
+        return response()->file($absolutePath, [
+            'Content-Disposition' => 'inline; filename="'.$fileName.'"',
+        ]);
     }
 }

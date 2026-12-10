@@ -52,8 +52,9 @@
                         class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                     >
                         <option value="tous">Tous</option>
-                        <option value="actif">Actif</option>
-                        <option value="desactive">Désactivé</option>
+                        <option v-for="s in statutsList" :key="s.id" :value="s.code_statut">
+                            {{ s.description_statut || s.code_statut }}
+                        </option>
                     </select>
                 </div>
                 <div>
@@ -102,13 +103,12 @@
                                 <td class="py-3.5">
                                     <span
                                         :class="[
-                                            'inline-block px-2.5 py-0.5 rounded-full text-xs font-medium',
-                                            membre.statut === 'actif'
-                                                ? 'bg-emerald-50 text-emerald-700'
-                                                : 'bg-gray-100 text-gray-600'
+                                            'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border',
+                                            statutStyle(membre.statut_code).badge
                                         ]"
                                     >
-                                        {{ membre.statut === 'actif' ? 'Actif' : 'Désactivé' }}
+                                        <span :class="['w-1.5 h-1.5 rounded-full', statutStyle(membre.statut_code).dot]"></span>
+                                        {{ membre.statut_nom || statutLabel(membre.statut_code) }}
                                     </span>
                                 </td>
                                 <td class="py-3.5 text-right whitespace-nowrap">
@@ -139,27 +139,19 @@
                                             <span>Modifier</span>
                                         </Link>
 
-                                        <!-- Action Raccourci Activer / Désactiver (Demande 1) -->
-                                        <button
+                                        <!-- Action Raccourci : select de statut rapide (permission modifier_membre) -->
+                                        <select
                                             v-if="canEditMember"
-                                            type="button"
-                                            @click="askToggleStatut(membre)"
-                                            :class="[
-                                                'inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer',
-                                                membre.statut === 'actif'
-                                                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-700'
-                                                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
-                                            ]"
-                                            :title="membre.statut === 'actif' ? 'Désactiver le membre' : 'Activer le membre'"
+                                            :value="membre.statut_id ?? ''"
+                                            @change="updateStatut(membre, $event)"
+                                            class="px-2 py-1 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] cursor-pointer"
+                                            title="Changer le statut du membre"
                                         >
-                                            <svg v-if="membre.statut === 'actif'" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
-                                            </svg>
-                                            <svg v-else class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                            </svg>
-                                            <span>{{ membre.statut === 'actif' ? 'Désactiver' : 'Activer' }}</span>
-                                        </button>
+                                            <option v-if="!membre.statut_id" value="" disabled>—</option>
+                                            <option v-for="s in statutsList" :key="s.id" :value="s.id">
+                                                {{ s.description_statut || s.code_statut }}
+                                            </option>
+                                        </select>
                                     </div>
                                 </td>
                             </tr>
@@ -172,13 +164,15 @@
                     </table>
                 </div>
 
-                <!-- Pagination (Demande 4 : 10 par page) -->
+                <!-- Pagination -->
                 <Pagination
                     v-if="paginationLinks.length"
                     :links="paginationLinks"
                     :from="membresPagination?.from"
                     :to="membresPagination?.to"
                     :total="membresPagination?.total"
+                    :per-page="perPage"
+                    @update:per-page="changePerPage"
                 />
             </div>
 
@@ -225,13 +219,12 @@
                             <p class="text-xs text-gray-400 font-medium">Statut actuel</p>
                             <span
                                 :class="[
-                                    'inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold mt-1',
-                                    selectedMember.statut === 'actif'
-                                        ? 'bg-emerald-50 text-emerald-700'
-                                        : 'bg-gray-100 text-gray-600'
+                                    'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border mt-1',
+                                    statutStyle(selectedMember.statut_code).badge
                                 ]"
                             >
-                                {{ selectedMember.statut === 'actif' ? 'Actif' : 'Désactivé' }}
+                                <span :class="['w-1.5 h-1.5 rounded-full', statutStyle(selectedMember.statut_code).dot]"></span>
+                                {{ selectedMember.statut_nom || statutLabel(selectedMember.statut_code) }}
                             </span>
                         </div>
                     </div>
@@ -325,17 +318,6 @@
                     </form>
                 </div>
             </div>
-
-            <!-- Confirmation Modal Card (Demande 4) -->
-            <ConfirmModal
-                :show="confirmData.show"
-                :title="confirmData.title"
-                :message="confirmData.message"
-                :confirmText="confirmData.confirmText"
-                :isDanger="confirmData.isDanger"
-                @confirm="handleConfirmAction"
-                @cancel="confirmData.show = false"
-            />
         </div>
     </AppLayout>
 </template>
@@ -344,15 +326,32 @@
 import { ref, computed } from 'vue'
 import { Link, router, usePage, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
-import ConfirmModal from '@/Components/ConfirmModal.vue'
 import Pagination from '@/Components/Pagination.vue'
+import { formatDateFr } from '@/utils/date'
+import { statutStyle, statutLabel } from '@/utils/statut'
 
 const props = defineProps({
     membres: {
         type: [Array, Object],
         default: () => []
     },
+    statuts: {
+        type: Array,
+        default: () => [],
+    },
     filters: Object,
+})
+
+const statutsList = computed(() => {
+    if (props.statuts && props.statuts.length > 0) {
+        return props.statuts
+    }
+    return [
+        { id: 1, code_statut: 'actif', description_statut: 'Membre actif' },
+        { id: 2, code_statut: 'desactive', description_statut: 'Membre désactivé' },
+        { id: 3, code_statut: 'suspendu', description_statut: 'Membre suspendu' },
+        { id: 4, code_statut: 'radie', description_statut: 'Membre radié' },
+    ]
 })
 
 const page = usePage()
@@ -383,6 +382,7 @@ const canEditMember = computed(() => {
 
 const search = ref(props.filters?.search || '')
 const statut = ref(props.filters?.statut || 'tous')
+const perPage = ref(Number(props.filters?.per_page) || 10)
 
 const displayedMembres = computed(() => {
     if (Array.isArray(props.membres)) {
@@ -394,8 +394,14 @@ const displayedMembres = computed(() => {
 function handleSearch() {
     router.get('/membres', {
         search: search.value,
-        statut: statut.value
+        statut: statut.value,
+        per_page: perPage.value,
     }, { preserveState: true })
+}
+
+function changePerPage(value) {
+    perPage.value = Number(value) || 10
+    handleSearch()
 }
 
 // Modal Détails (Demande 1)
@@ -407,37 +413,18 @@ function viewDetails(membre) {
     showDetailsModal.value = true
 }
 
-// Modal Confirmation Card (Demande 4)
-const confirmData = ref({
-    show: false,
-    title: '',
-    message: '',
-    confirmText: 'Confirmer',
-    isDanger: false,
-    action: null,
-})
+// Changement rapide de statut depuis la liste
+function updateStatut(membre, event) {
+    const statutId = Number(event.target.value)
+    if (!statutId || statutId === membre.statut_id) return
 
-function askToggleStatut(membre) {
-    const actionName = membre.statut === 'actif' ? 'désactiver' : 'réactiver'
-    confirmData.value = {
-        show: true,
-        title: `${membre.statut === 'actif' ? 'Désactiver' : 'Réactiver'} le membre`,
-        message: `Voulez-vous vraiment ${actionName} le membre ${membre.prenom} ${membre.nom} ?`,
-        confirmText: membre.statut === 'actif' ? 'Désactiver' : 'Réactiver',
-        isDanger: membre.statut === 'actif',
-        action: () => {
-            router.post(`/members/${membre.id}/toggle-statut`, {}, {
-                preserveScroll: true,
-            })
-        }
-    }
-}
-
-function handleConfirmAction() {
-    if (confirmData.value.action) {
-        confirmData.value.action()
-    }
-    confirmData.value.show = false
+    router.post(`/members/${membre.id}/statut`, { statut_id: statutId }, {
+        preserveScroll: true,
+        onError: () => {
+            // En cas d'erreur, on remet la valeur d'origine.
+            event.target.value = membre.statut_id ?? ''
+        },
+    })
 }
 
 // Import Excel / CSV (Demande 10)
@@ -461,13 +448,6 @@ function submitImport() {
 }
 
 function formatDate(dateStr) {
-    if (!dateStr) return '—'
-    const d = new Date(dateStr)
-    if (isNaN(d.getTime())) return dateStr
-    return d.toLocaleDateString('fr-FR', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric'
-    })
+    return formatDateFr(dateStr, '—')
 }
 </script>

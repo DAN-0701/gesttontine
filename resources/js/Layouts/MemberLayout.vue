@@ -88,6 +88,9 @@
                                 >
                                     Tout effacer
                                 </button>
+                                <a href="/notifications/liste" class="text-xs text-gray-500 hover:text-gray-800 hover:underline font-semibold">
+                                    Tout voir
+                                </a>
                             </div>
                         </div>
                         <div class="max-h-80 overflow-y-auto divide-y divide-gray-50">

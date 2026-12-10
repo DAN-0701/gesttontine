@@ -22,7 +22,9 @@ class AbonnementServiceProvider extends ModuleServiceProvider
      *
      * @var string[]
      */
-    // protected array $commands = [];
+    protected array $commands = [
+        \Modules\Abonnement\Console\Commands\VerifierAbonnementsCommand::class,
+    ];
 
     /**
      * Provider classes to register.

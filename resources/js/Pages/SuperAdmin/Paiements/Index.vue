@@ -17,11 +17,12 @@
                                 <th class="p-3.5">Montant</th>
                                 <th class="p-3.5">Type de paiement</th>
                                 <th class="p-3.5">Statut</th>
+                                <th class="p-3.5 text-right">Reçu</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
                             <tr v-for="p in paiements.data" :key="p.id" class="hover:bg-gray-50">
-                                <td class="p-3.5 text-gray-600">{{ p.date_paiement }}</td>
+                                <td class="p-3.5 text-gray-600">{{ formatDateTimeFr(p.date_paiement) }}</td>
                                 <td class="p-3.5 font-bold text-gray-900">
                                     {{ p.association ? p.association.nom : '-' }}
                                 </td>
@@ -40,6 +41,15 @@
                                         {{ p.annule ? 'Annulé' : 'Validé' }}
                                     </span>
                                 </td>
+                                <td class="p-3.5 text-right">
+                                    <button
+                                        type="button"
+                                        @click="ouvrirRecu(p)"
+                                        class="px-2.5 py-1 rounded-lg border border-gray-200 hover:bg-gray-50 text-[11px] font-bold text-gray-700"
+                                    >
+                                        Reçu
+                                    </button>
+                                </td>
                             </tr>
                         </tbody>
                     </table>
@@ -48,17 +58,43 @@
                 <div v-if="paiements.data.length === 0" class="p-12 text-center text-gray-400 text-sm">
                     Aucun paiement trouvé.
                 </div>
+
+                <div class="px-4 pb-4">
+                    <Pagination
+                        :links="paiements.links"
+                        :from="paiements.from"
+                        :to="paiements.to"
+                        :total="paiements.total"
+                        :per-page="paiements.per_page"
+                        @update:per-page="changePerPage"
+                    />
+                </div>
             </div>
         </div>
     </SuperAdminLayout>
 </template>
 
 <script setup>
+import { router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
+import { formatDateTimeFr } from '@/utils/date'
 
 defineProps({
     paiements: Object,
 })
+
+function ouvrirRecu(p) {
+    window.open(`/paiements/${p.id}/recu?print=1`, '_blank')
+}
+
+function changePerPage(value) {
+    router.get('/super-admin/paiements', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
+}
 
 function formatMontant(v) {
     if (!v) return '0'

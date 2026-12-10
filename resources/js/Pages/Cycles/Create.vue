@@ -24,16 +24,20 @@
                 <div class="flex items-center justify-between">
                     <h2 class="text-base font-bold text-gray-900">Paramètres du cycle</h2>
                     <div class="flex items-center gap-2">
-                        <label class="text-xs font-semibold text-gray-700">Devise :</label>
-                        <select
-                            v-model="currency"
-                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-300 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                        >
-                            <option value="FCFA">FCFA</option>
-                            <option value="EUR">Euro (€)</option>
-                            <option value="USD">Dollar ($)</option>
-                        </select>
+                        <label class="text-xs font-semibold text-gray-700">Devise du cycle :</label>
+                        <span class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-[#1B6B4A]">
+                            {{ deviseActive ? `${deviseActive.code} (${deviseActive.symbole})` : 'FCFA' }}
+                        </span>
                     </div>
+                </div>
+
+                <div v-if="deviseChangee" class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
+                    <p class="font-bold">La devise de l'association a changé depuis la création du cycle précédent.</p>
+                    <p class="mt-1">
+                        Les montants ont été vidés : ressaisissez-les dans la devise
+                        {{ deviseActive ? deviseActive.symbole : 'FCFA' }}.
+                        Les frais de gestion restent exprimés en FCFA.
+                    </p>
                 </div>
 
                 <!-- Ligne 1 -->
@@ -95,13 +99,33 @@
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4 pt-2">
                     <div>
                         <label class="block text-xs font-semibold text-gray-800 mb-1.5">Caution obligatoire ({{ currencyLabel }})</label>
+                        <select
+                            v-if="availableCautionModels.length > 0 && !cautionVerrouillee"
+                            v-model="selectedCautionModele"
+                            @change="applyCautionModele"
+                            class="w-full mb-2 px-3 py-2 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        >
+                            <option :value="null">— Choisir un modèle de caution —</option>
+                            <option v-for="mc in availableCautionModels" :key="mc.id" :value="mc.id">
+                                {{ mc.nom }} — {{ formatMoney(mc.montant) }} {{ currencyLabel }}
+                            </option>
+                        </select>
                         <input
                             v-model.number="form.montant_caution"
                             type="number"
                             min="0"
                             placeholder="ex: 50000"
-                            class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            :disabled="cautionVerrouillee"
+                            :class="[
+                                'w-full px-3.5 py-2.5 rounded-lg border text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]',
+                                cautionVerrouillee
+                                    ? 'border-gray-200 bg-gray-50 text-gray-500 cursor-not-allowed'
+                                    : 'border-gray-300 bg-white text-gray-900'
+                            ]"
                         />
+                        <p v-if="cautionVerrouillee" class="text-[10px] text-amber-700 font-semibold mt-1">
+                            Montant verrouillé : un membre a déjà déposé une caution sur ce cycle.
+                        </p>
                         <p v-if="form.errors.montant_caution" class="text-xs text-red-600 mt-1">{{ form.errors.montant_caution }}</p>
                     </div>
                     <div>
@@ -123,7 +147,7 @@
                         />
                     </div>
                     <div>
-                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Frais de gestion ({{ currencyLabel }})</label>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Frais de gestion (FCFA)</label>
                         <input
                             :value="effectiveFraisGestion"
                             type="number"
@@ -132,13 +156,48 @@
                             class="w-full px-3.5 py-2.5 rounded-lg border border-gray-200 bg-gray-50 text-sm text-gray-700 font-bold cursor-not-allowed"
                         />
                         <p class="text-[10px] text-[#1B6B4A] font-semibold mt-1">
-                            Frais de gestion : {{ formatMoney(effectiveFraisGestion) }} FCFA — Définis par votre abonnement{{ abonnementActifNom ? ` (${abonnementActifNom})` : '' }}.
+                            Frais de gestion : {{ formatMoney(effectiveFraisGestion) }} FCFA — toujours en FCFA, définis par votre abonnement{{ abonnementActifNom ? ` (${abonnementActifNom})` : '' }}.
                         </p>
                     </div>
                 </div>
-            </div>
 
-            <!-- Sélection et Organisation des Membres -->
+                <!-- Statuts autorisés pour le cycle -->
+                <div class="pt-4 border-t border-gray-100 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-800">Statuts autorisés pour ce cycle <span class="text-red-500 font-bold">*</span></label>
+                            <p class="text-[10px] text-gray-400 mt-0.5">Seuls les membres dont le statut est coché peuvent participer à ce cycle.</p>
+                        </div>
+                        <span class="text-xs font-semibold text-gray-500">{{ selectedStatuts.length }} statut(s) sélectionné(s)</span>
+                    </div>
+
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+                        <label
+                            v-for="s in statutsUtilisables"
+                            :key="s.id"
+                            :class="[
+                                'flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors',
+                                selectedStatuts.includes(Number(s.id))
+                                    ? 'border-[#1B6B4A] bg-emerald-50 text-[#1B6B4A]'
+                                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+                            ]"
+                        >
+                            <input
+                                type="checkbox"
+                                :value="Number(s.id)"
+                                v-model="form.statuts_autorises"
+                                class="rounded border-gray-300 text-[#1B6B4A] focus:ring-[#1B6B4A]"
+                            />
+                            <span>{{ s.description_statut || s.code_statut }}</span>
+                        </label>
+                    </div>
+
+                    <p v-if="form.errors.statuts_autorises" class="text-xs text-red-600">{{ form.errors.statuts_autorises }}</p>
+                    <p v-if="selectedStatuts.length === 0" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                        Sélectionnez au moins un statut : sans statut autorisé, aucun membre ne peut être ajouté.
+                    </p>
+                </div>
+            </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                 <!-- Colonne gauche: Membres disponibles -->
                 <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
@@ -198,7 +257,12 @@
                                     <p class="text-sm font-semibold text-gray-900">
                                         {{ m.nom }}
                                     </p>
-                                    <p class="text-xs text-gray-400">{{ m.telephone }}</p>
+                                    <p class="text-xs text-gray-400">
+                                        {{ m.telephone }}
+                                        <span class="ml-1 px-1.5 py-0.5 rounded bg-gray-100 text-[10px] font-semibold text-gray-600">
+                                            {{ m.statut_nom || m.statut_code }}
+                                        </span>
+                                    </p>
                                 </div>
                             </div>
                         </div>
@@ -210,7 +274,7 @@
 
                     <div class="pt-2 border-t border-gray-100 flex items-center justify-between">
                         <p class="text-xs text-gray-400">
-                            Seuls les membres actifs sont listés.
+                            Seuls les membres dont le statut est autorisé sont listés.
                         </p>
                         <!-- Bouton Modal Création Membre en direct (Demande 9: sans quitter ni reset le cycle) -->
                         <button
@@ -237,6 +301,21 @@
                         Le rang 1 reçoit au tour 1. Les rangs se renumérotent seuls : deux membres ne peuvent pas avoir le même rang.
                     </p>
 
+                    <!-- Alerte membres au statut non autorisé -->
+                    <div v-if="membresIncompatibles.length" class="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
+                        <p class="text-xs font-semibold text-amber-800">
+                            {{ membresIncompatibles.length }} membre(s) du cycle ont un statut désormais interdit :
+                            {{ membresIncompatibles.map(m => m.nom).join(', ') }}.
+                        </p>
+                        <button
+                            type="button"
+                            @click="retirerMembresIncompatibles"
+                            class="text-xs font-bold text-amber-800 underline hover:text-amber-900 cursor-pointer"
+                        >
+                            Les retirer du cycle
+                        </button>
+                    </div>
+
                     <!-- Liste ordonnée des membres du cycle -->
                     <div class="space-y-3">
                         <div
@@ -249,6 +328,9 @@
                                     {{ index + 1 }}
                                 </span>
                                 <span class="text-sm font-semibold text-gray-900">{{ cm.nom }}</span>
+                                <span v-if="cm.statut_nom || cm.statut_code" class="px-1.5 py-0.5 rounded bg-gray-100 text-[10px] font-semibold text-gray-600">
+                                    {{ cm.statut_nom || cm.statut_code }}
+                                </span>
                             </div>
 
                             <div class="flex items-center gap-1.5">
@@ -301,8 +383,8 @@
                         </p>
                         <p class="text-xs text-emerald-100">
                             {{ cycleMembers.length }} cotisations de {{ formatMoney(form.montant_cotisation || 0) }} {{ currencyLabel }}
-                            <template v-if="form.frais_gestion > 0">
-                                · moins {{ formatMoney(form.frais_gestion) }} {{ currencyLabel }} de frais
+                            <template v-if="isFcfa && form.frais_gestion > 0">
+                                · moins {{ formatMoney(form.frais_gestion) }} FCFA de frais
                             </template>
                         </p>
                     </div>
@@ -320,7 +402,7 @@
                 <button
                     type="button"
                     @click="submit"
-                    :disabled="form.processing || cycleMembers.length === 0"
+                    :disabled="form.processing || cycleMembers.length === 0 || selectedStatuts.length === 0 || membresIncompatibles.length > 0"
                     class="inline-flex items-center gap-2 px-6 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
                 >
                     <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -469,6 +551,30 @@ const props = defineProps({
         type: Array,
         default: () => []
     },
+    statutsDisponibles: {
+        type: Array,
+        default: () => []
+    },
+    statutsAutorisesDefaut: {
+        type: Array,
+        default: () => []
+    },
+    deviseActive: {
+        type: Object,
+        default: null,
+    },
+    modelesCautions: {
+        type: Array,
+        default: () => [],
+    },
+    cautionVerrouillee: {
+        type: Boolean,
+        default: false,
+    },
+    deviseChangee: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 const effectiveFraisGestion = computed(() => {
@@ -480,13 +586,23 @@ const effectiveFraisGestion = computed(() => {
 
 const isEditing = computed(() => !!props.cycle?.id && !props.isRelance)
 
-// Devise
-const currency = ref('FCFA')
-const currencyLabel = computed(() => {
-    if (currency.value === 'EUR') return '€'
-    if (currency.value === 'USD') return '$'
-    return 'FCFA'
-})
+// Devise figée dans le cycle (Lot 12a)
+const currencyLabel = computed(() => props.deviseActive?.symbole || 'FCFA')
+const isFcfa = computed(() =>
+    ['FCFA', 'XOF', 'XAF'].includes(String(props.deviseActive?.code || 'FCFA').toUpperCase())
+)
+
+// Modèles de caution réutilisables (Lot 12b)
+const selectedCautionModele = ref(null)
+const availableCautionModels = computed(() => props.modelesCautions || [])
+
+function applyCautionModele() {
+    if (selectedCautionModele.value === null) return
+    const modele = availableCautionModels.value.find(m => Number(m.id) === Number(selectedCautionModele.value))
+    if (modele) {
+        form.montant_caution = Number(modele.montant)
+    }
+}
 
 // Formulaire Cycle
 const form = useForm({
@@ -499,6 +615,10 @@ const form = useForm({
     delai_tolerance_jours: props.cycle?.delai_tolerance_jours ?? 2,
     montant_penalite: props.cycle?.montant_penalite ?? 1000,
     frais_gestion: props.fraisGestionAbonnement ?? props.cycle?.frais_gestion ?? 0,
+    statuts_autorises: (props.cycle?.statuts_autorises && props.cycle.statuts_autorises.length
+        ? props.cycle.statuts_autorises
+        : props.statutsAutorisesDefaut
+    ).map(Number),
     membres: [],
 })
 
@@ -511,8 +631,29 @@ const selectedAvailableIds = ref([])
 const memberSearch = ref('')
 const isAllSelected = ref(false)
 
+const selectedStatuts = computed(() => (form.statuts_autorises || []).map(Number))
+
+const statutsUtilisables = computed(() =>
+    props.statutsDisponibles.filter(s => s.actif || selectedStatuts.value.includes(Number(s.id)))
+)
+
+const codesAutorises = computed(() => {
+    const ids = new Set(selectedStatuts.value)
+    return new Set(
+        props.statutsDisponibles
+            .filter(s => ids.has(Number(s.id)))
+            .map(s => String(s.code_statut || '').toLowerCase())
+    )
+})
+
+function statutAutorise(member) {
+    return codesAutorises.value.has(String(member.statut_code || '').toLowerCase())
+}
+
+const membresIncompatibles = computed(() => cycleMembers.value.filter(m => !statutAutorise(m)))
+
 const filteredAvailableMembers = computed(() => {
-    let list = availableMembersList.value.filter(m => !isAlreadyInCycle(m.id))
+    let list = availableMembersList.value.filter(m => statutAutorise(m) && !isAlreadyInCycle(m.id))
     if (!memberSearch.value) return list
     const q = memberSearch.value.toLowerCase()
     return list.filter(m =>
@@ -538,12 +679,16 @@ function toggleSelectAll() {
 function addSelectedMembers() {
     selectedAvailableIds.value.forEach(id => {
         const found = availableMembersList.value.find(m => m.id === id)
-        if (found && !isAlreadyInCycle(id)) {
+        if (found && statutAutorise(found) && !isAlreadyInCycle(id)) {
             cycleMembers.value.push({ ...found })
         }
     })
     selectedAvailableIds.value = []
     isAllSelected.value = false
+}
+
+function retirerMembresIncompatibles() {
+    cycleMembers.value = cycleMembers.value.filter(m => statutAutorise(m))
 }
 
 // Confirmation Card pour retirer un membre (Demande 4)
@@ -591,8 +736,8 @@ function moveDown(index) {
 }
 
 const totalCagnotte = computed(() => {
-    const total = (cycleMembers.value.length * (form.montant_cotisation || 0)) - (form.frais_gestion || 0)
-    return Math.max(0, total)
+    const total = cycleMembers.value.length * (form.montant_cotisation || 0)
+    return Math.max(0, isFcfa.value ? total - (form.frais_gestion || 0) : total)
 })
 
 const autoDateFinPreview = computed(() => {
@@ -620,6 +765,7 @@ const autoDateFinPreview = computed(() => {
 
 function submit() {
     form.membres = cycleMembers.value.map(m => m.id)
+    form.statuts_autorises = selectedStatuts.value
     if (isEditing.value) {
         form.put(`/cycles/${props.cycle.id}`)
     } else {
@@ -659,6 +805,9 @@ async function submitCreateMember() {
                 id: data.member.id,
                 nom: `${data.member.prenom} ${data.member.nom}`,
                 telephone: data.member.telephone,
+                statut_id: data.member.statut_id || null,
+                statut_code: 'actif',
+                statut_nom: 'Actif',
                 dans_cycle: false,
             }
             availableMembersList.value.unshift(newMember)

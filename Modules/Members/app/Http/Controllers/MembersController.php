@@ -36,10 +36,34 @@ class MembersController extends Controller
     }
 
     /**
+     * Statuts disponibles pour l'association : statuts globaux (association_id null)
+     * + statuts personnalisés de l'association.
+     */
+    private function statutsDisponibles(?int $assocId)
+    {
+        return StatutMembre::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->whereNull('association_id');
+                if ($assocId !== null) {
+                    $q->orWhere('association_id', $assocId);
+                }
+            })
+            ->orderByRaw('association_id IS NULL')
+            ->orderBy('id')
+            ->get()
+            ->where('actif', true)
+            ->unique('code_statut')
+            ->values();
+    }
+
+    /**
      * Liste des membres (Image 03)
      */
     public function index(Request $request)
     {
+        $this->checkPermission('voir_membres');
+
+        $assocId = Auth::user()?->association_id;
         $query = members::query();
 
         if ($search = $request->input('search')) {
@@ -52,17 +76,40 @@ class MembersController extends Controller
 
         if ($statut = $request->input('statut')) {
             if ($statut !== 'tous') {
-                $query->where('statut', $statut);
+                $statutIds = StatutMembre::withoutGlobalScopes()
+                    ->where('code_statut', $statut)
+                    ->where(function ($q) use ($assocId) {
+                        $q->whereNull('association_id');
+                        if ($assocId !== null) {
+                            $q->orWhere('association_id', $assocId);
+                        }
+                    })
+                    ->pluck('id');
+
+                $query->where(function ($q) use ($statut, $statutIds) {
+                    $q->where('statut', $statut)
+                      ->orWhereIn('statut_id', $statutIds);
+                });
             }
         }
 
-        $membres = $query->orderBy('id', 'desc')->paginate(10)->withQueryString();
+        $perPage = (int) $request->input('per_page', 10);
+        if (! in_array($perPage, [10, 25, 50, 100], true)) {
+            $perPage = 10;
+        }
+
+        $membres = $query
+            ->orderBy('id', 'desc')
+            ->paginate($perPage)
+            ->withQueryString();
 
         return Inertia::render('Membres/Index', [
             'membres' => $membres,
+            'statuts' => $this->statutsDisponibles($assocId),
             'filters' => [
                 'search' => $search,
                 'statut' => $statut ?? 'tous',
+                'per_page' => $perPage,
             ],
         ]);
     }
@@ -75,7 +122,7 @@ class MembersController extends Controller
         $this->checkGestionnaire();
 
         $assocId = Auth::user()?->association_id;
-        $statuts = StatutMembre::all();
+        $statuts = $this->statutsDisponibles($assocId);
         $typesPieces = TypePieceIdentite::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
                 $q->where('association_id', $assocId)->orWhereNull('association_id');
@@ -118,7 +165,7 @@ class MembersController extends Controller
 
         $statutCode = $data['statut'] ?? 'actif';
         if (!empty($data['statut_id'])) {
-            $sm = StatutMembre::find($data['statut_id']);
+            $sm = StatutMembre::withoutGlobalScopes()->find($data['statut_id']);
             if ($sm) $statutCode = $sm->code_statut;
         }
 
@@ -178,8 +225,28 @@ class MembersController extends Controller
     {
         $this->checkPermission('modifier_membre');
 
+        return $this->renderMember($member);
+    }
+
+    public function show(members $member)
+    {
+        // La fiche est consultable avec « voir_membres » ; la modification
+        // reste réservée à « modifier_membre » (vérifiée sur update).
+        $user = Auth::user();
+        $canView = $user && method_exists($user, 'hasPermission')
+            && ($user->hasPermission('voir_membres') || $user->hasPermission('modifier_membre'));
+
+        if (! $canView) {
+            abort(403, "Action non autorisée : permission 'voir_membres' requise.");
+        }
+
+        return $this->renderMember($member);
+    }
+
+    private function renderMember(members $member)
+    {
         $assocId = Auth::user()?->association_id;
-        $statuts = StatutMembre::all();
+        $statuts = $this->statutsDisponibles($assocId);
         $typesPieces = TypePieceIdentite::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
                 $q->where('association_id', $assocId)->orWhereNull('association_id');
@@ -192,11 +259,6 @@ class MembersController extends Controller
             'statuts'     => $statuts,
             'typesPieces' => $typesPieces,
         ]);
-    }
-
-    public function show(members $member)
-    {
-        return $this->edit($member);
     }
 
     /**
@@ -213,12 +275,50 @@ class MembersController extends Controller
             'email'                 => 'nullable|email|unique:members,email,' . $member->id,
             'adresse'               => 'required|string',
             'date_adhesion'         => 'required|date',
-            'statut'                => 'required|in:actif,desactive,radie,suspendu',
+            'statut_id'             => 'nullable|exists:statuts_membres,id',
+            'statut'                => 'nullable|in:actif,desactive,radie,suspendu',
             'type_piece_identite'   => 'nullable|string',
             'numero_piece_identite' => 'nullable|string',
         ]);
 
-        $member->update($data);
+        $statutCode = $data['statut'] ?? $member->statut ?? 'actif';
+        if (! empty($data['statut_id'])) {
+            $sm = StatutMembre::withoutGlobalScopes()->find($data['statut_id']);
+            if ($sm) {
+                $statutCode = $sm->code_statut;
+            }
+        }
+
+        $payload = [
+            'nom'                   => $data['nom'],
+            'prenom'                => $data['prenom'],
+            'telephone'             => $data['telephone'],
+            'email'                 => $data['email'] ?? null,
+            'adresse'               => $data['adresse'],
+            'date_adhesion'         => $data['date_adhesion'],
+            'type_piece_identite'   => $data['type_piece_identite'] ?? null,
+            'numero_piece_identite' => $data['numero_piece_identite'] ?? null,
+            // La colonne historique n'accepte que actif / desactive.
+            'statut'                => in_array($statutCode, ['actif', 'desactive'], true) ? $statutCode : 'actif',
+            'statut_id'             => $data['statut_id'] ?? $member->statut_id,
+        ];
+
+        $member->update($payload);
+
+        AuditLog::create([
+            'association_id'    => $member->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'modification_membre',
+            'model_type'        => 'members',
+            'model_id'          => $member->id,
+            'nouvelles_valeurs' => [
+                'nom'       => $member->nom,
+                'prenom'    => $member->prenom,
+                'telephone' => $member->telephone,
+                'statut'    => $member->statut,
+            ],
+            'ip_address'        => $request->ip(),
+        ]);
 
         return redirect()->route('members.index')->with('success', 'Membre modifié avec succès.');
     }
@@ -230,7 +330,25 @@ class MembersController extends Controller
     {
         $this->checkPermission('supprimer_membre');
 
+        $donnees = [
+            'nom'       => $member->nom,
+            'prenom'    => $member->prenom,
+            'telephone' => $member->telephone,
+        ];
+        $memberId = $member->id;
+        $assocId = $member->association_id;
+
         $member->delete();
+
+        AuditLog::create([
+            'association_id'    => $assocId,
+            'user_id'           => Auth::id(),
+            'action'            => 'suppression_membre',
+            'model_type'        => 'members',
+            'model_id'          => $memberId,
+            'anciennes_valeurs' => $donnees,
+            'ip_address'        => request()->ip(),
+        ]);
 
         return redirect()->route('members.index')->with('success', 'Membre supprimé avec succès.');
     }
@@ -243,10 +361,94 @@ class MembersController extends Controller
         $this->checkPermission('modifier_membre');
 
         $nouveauStatut = $member->statut === 'actif' ? 'desactive' : 'actif';
-        $member->update(['statut' => $nouveauStatut]);
+
+        $statut = StatutMembre::withoutGlobalScopes()
+            ->where('code_statut', $nouveauStatut)
+            ->where(function ($q) use ($member) {
+                $q->whereNull('association_id');
+                if ($member->association_id !== null) {
+                    $q->orWhere('association_id', $member->association_id);
+                }
+            })
+            ->orderByRaw('association_id IS NULL')
+            ->first();
+
+        $member->update([
+            'statut' => $nouveauStatut,
+            'statut_id' => $statut?->id ?? $member->statut_id,
+        ]);
+
+        AuditLog::create([
+            'association_id'    => $member->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'changement_statut_membre',
+            'model_type'        => 'members',
+            'model_id'          => $member->id,
+            'nouvelles_valeurs' => [
+                'statut'    => $nouveauStatut,
+                'statut_id' => $member->statut_id,
+            ],
+            'ip_address'        => request()->ip(),
+        ]);
 
         $message = $nouveauStatut === 'desactive' ? 'Membre désactivé avec succès.' : 'Membre réactivé avec succès.';
         return redirect()->back()->with('success', $message);
+    }
+
+    /**
+     * Changer le statut d'un membre depuis la liste (select rapide).
+     *
+     * Remplace l'ancien bouton Activer/Désactiver : l'administrateur choisit
+     * directement le statut souhaité dans la liste déroulante.
+     */
+    public function updateStatut(Request $request, members $member)
+    {
+        $this->checkPermission('modifier_membre');
+
+        $data = $request->validate([
+            'statut_id' => 'required|integer',
+        ]);
+
+        // Le statut doit être actif et appartenir à l'association du membre
+        // (ou être un statut global).
+        $statut = StatutMembre::withoutGlobalScopes()
+            ->where('id', $data['statut_id'])
+            ->where('actif', true)
+            ->where(function ($q) use ($member) {
+                $q->whereNull('association_id');
+                if ($member->association_id !== null) {
+                    $q->orWhere('association_id', $member->association_id);
+                }
+            })
+            ->first();
+
+        if (! $statut) {
+            return back()->with('error', 'Ce statut n\'est pas disponible pour ce membre.');
+        }
+
+        $code = strtolower(trim((string) $statut->code_statut));
+        $ancienCode = $member->statut_code;
+
+        $member->update([
+            // La colonne historique n'accepte que actif / desactive.
+            'statut'    => in_array($code, ['actif', 'desactive'], true) ? $code : 'actif',
+            'statut_id' => $statut->id,
+        ]);
+
+        AuditLog::create([
+            'association_id'    => $member->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'changement_statut_membre',
+            'model_type'        => 'Member',
+            'model_id'          => $member->id,
+            'anciennes_valeurs' => ['statut' => $ancienCode],
+            'nouvelles_valeurs' => ['statut' => $code, 'statut_id' => $statut->id],
+            'ip_address'        => $request->ip(),
+        ]);
+
+        $libelle = $statut->description_statut ?: $statut->code_statut;
+
+        return back()->with('success', "Statut du membre mis à jour : {$libelle}.");
     }
 
     /**
@@ -265,12 +467,15 @@ class MembersController extends Controller
             fprintf($handle, chr(0xEF).chr(0xBB).chr(0xBF));
             
             // En-têtes des colonnes
-            fputcsv($handle, ['nom', 'prenom', 'telephone', 'email', 'adresse', 'date_adhesion', 'statut'], ';');
+            fputcsv($handle, [
+                'nom', 'prenom', 'telephone', 'email', 'adresse', 'date_adhesion',
+                'statut', 'type_piece_identite', 'numero_piece_identite',
+            ], ';');
 
-            // Exemples
-            fputcsv($handle, ['Kouassi', 'Jean', '0701992231', 'jean.kouassi@email.com', 'Abidjan Cocody', '2026-01-15', 'actif'], ';');
-            fputcsv($handle, ['Konan', 'Amoin Estelle', '0502334455', 'estelle.konan@email.com', 'Yopougon Selmer', '2026-02-01', 'actif'], ';');
-            fputcsv($handle, ['Diallo', 'Mamadou', '0103445566', '', 'Treichville Arras', '2026-02-10', 'actif'], ';');
+            // Exemples (type de pièce : CNI, PASSEPORT, PERMIS, ATTESTATION ou AUTRE)
+            fputcsv($handle, ['Kouassi', 'Jean', '0701992231', 'jean.kouassi@email.com', 'Abidjan Cocody', '2026-01-15', 'actif', 'CNI', 'CI0012345678'], ';');
+            fputcsv($handle, ['Konan', 'Amoin Estelle', '0502334455', 'estelle.konan@email.com', 'Yopougon Selmer', '2026-02-01', 'actif', 'PASSEPORT', 'P1234567'], ';');
+            fputcsv($handle, ['Diallo', 'Mamadou', '0103445566', '', 'Treichville Arras', '2026-02-10', 'actif', '', ''], ';');
 
             fclose($handle);
         };
@@ -442,24 +647,88 @@ class MembersController extends Controller
             return false;
         };
 
-        $nomIdx       = $findCol(['nom'], $headers);
-        $prenomIdx    = $findCol(['prenom'], $headers);
-        $telIdx       = $findCol(['tel', 'contact', 'numero', 'cellulaire', 'phone'], $headers);
-        $emailIdx     = $findCol(['email', 'mail', 'courriel'], $headers);
-        $adresseIdx   = $findCol(['adresse', 'domicile', 'ville', 'commune'], $headers);
-        $dateAdhIdx   = $findCol(['adhesion', 'date'], $headers);
-        $statutIdx    = $findCol(['statut', 'etat'], $headers);
+        $nomIdx         = $findCol(['nom'], $headers);
+        $prenomIdx      = $findCol(['prenom'], $headers);
+        $telIdx         = $findCol(['telephone', 'tel', 'contact', 'cellulaire', 'phone'], $headers);
+        $emailIdx       = $findCol(['email', 'mail', 'courriel'], $headers);
+        $adresseIdx     = $findCol(['adresse', 'domicile', 'ville', 'commune'], $headers);
+        $dateAdhIdx     = $findCol(['adhesion', 'date'], $headers);
+        $statutIdx      = $findCol(['statut', 'etat'], $headers);
+        $typePieceIdx   = $findCol(['type_piece', 'type de piece', 'typepiece'], $headers);
+        $numeroPieceIdx = $findCol(['numero_piece', 'numero de piece', 'num_piece', 'n_piece'], $headers);
 
         if ($nomIdx === false || $prenomIdx === false || $telIdx === false) {
             // Si pas d'en-tête explicite détecté, assumer l'ordre par colonnes par défaut:
-            // 0: nom, 1: prenom, 2: telephone, 3: email, 4: adresse, 5: date_adhesion, 6: statut
-            $nomIdx = 0; $prenomIdx = 1; $telIdx = 2; $emailIdx = 3; $adresseIdx = 4; $dateAdhIdx = 5; $statutIdx = 6;
+            // 0: nom, 1: prenom, 2: telephone, 3: email, 4: adresse, 5: date_adhesion,
+            // 6: statut, 7: type_piece_identite, 8: numero_piece_identite
+            $nomIdx = 0; $prenomIdx = 1; $telIdx = 2; $emailIdx = 3; $adresseIdx = 4;
+            $dateAdhIdx = 5; $statutIdx = 6; $typePieceIdx = 7; $numeroPieceIdx = 8;
         }
+
+        $assocId = Auth::user()?->association_id;
+
+        // Normalisation commune pour comparer les statuts / types de pièce saisis
+        // sans tenir compte de la casse, des accents ni des espaces superflus.
+        $normalizeText = function ($value) {
+            $value = strtolower(trim((string) $value));
+            $ascii = @iconv('UTF-8', 'ASCII//TRANSLIT', $value);
+
+            return $ascii !== false ? strtolower($ascii) : $value;
+        };
+
+        // Statuts autorisés (uniquement les statuts actifs de l'association + globaux).
+        $statutsAutorises = $this->statutsDisponibles($assocId);
+        $statutMap = [];
+        foreach ($statutsAutorises as $statutModele) {
+            $statutMap[$normalizeText($statutModele->code_statut)] = $statutModele;
+            if (!empty($statutModele->description_statut)) {
+                $statutMap[$normalizeText($statutModele->description_statut)] = $statutModele;
+            }
+        }
+        $statutDefaut = $statutsAutorises->firstWhere('est_defaut', true)
+            ?? $statutsAutorises->firstWhere('code_statut', 'actif')
+            ?? $statutsAutorises->first();
+
+        $libellesStatuts = $statutsAutorises
+            ->map(fn ($s) => $s->description_statut ?: $s->code_statut)
+            ->filter()
+            ->unique()
+            ->values()
+            ->implode(', ');
+
+        // Types de pièce autorisés (globaux + ceux de l'association, actifs uniquement).
+        $typesPiecesAutorises = TypePieceIdentite::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->whereNull('association_id');
+                if ($assocId !== null) {
+                    $q->orWhere('association_id', $assocId);
+                }
+            })
+            ->where('statut', true)
+            ->get();
+
+        $typePieceMap = [];
+        foreach ($typesPiecesAutorises as $typePieceModele) {
+            $typePieceMap[$normalizeText($typePieceModele->code_piece)] = $typePieceModele;
+            if (!empty($typePieceModele->nom_piece)) {
+                $typePieceMap[$normalizeText($typePieceModele->nom_piece)] = $typePieceModele;
+            }
+        }
+
+        $libellesTypesPieces = $typesPiecesAutorises
+            ->pluck('code_piece')
+            ->filter()
+            ->unique()
+            ->values()
+            ->implode(', ');
 
         $imported = 0;
         $ignoredDb = 0;
         $ignoredFileDuplicates = 0;
         $missingInfo = 0;
+        $statutsInvalides = 0;
+        $typesPiecesInvalides = 0;
+        $lignesRejetees = [];
         $seenInFile = [];
 
         for ($i = 1; $i < count($rows); $i++) {
@@ -474,13 +743,49 @@ class MembersController extends Controller
             $email     = ($emailIdx !== false && isset($row[$emailIdx]) && trim((string)$row[$emailIdx]) !== '') ? trim((string)$row[$emailIdx]) : null;
             $adresse   = ($adresseIdx !== false && isset($row[$adresseIdx]) && trim((string)$row[$adresseIdx]) !== '') ? trim((string)$row[$adresseIdx]) : 'Non renseignée';
             $dateAdh   = ($dateAdhIdx !== false && isset($row[$dateAdhIdx])) ? $parseDate($row[$dateAdhIdx]) : now()->toDateString();
-            
-            $statutVal = ($statutIdx !== false && isset($row[$statutIdx])) ? strtolower(trim((string)$row[$statutIdx])) : 'actif';
-            $statut    = in_array($statutVal, ['actif', 'desactive']) ? $statutVal : 'actif';
+            $typePieceRaw = ($typePieceIdx !== false && isset($row[$typePieceIdx])) ? trim((string) $row[$typePieceIdx]) : '';
+            $numeroPiece  = ($numeroPieceIdx !== false && isset($row[$numeroPieceIdx])) ? trim((string) $row[$numeroPieceIdx]) : '';
+            $statutRaw    = ($statutIdx !== false && isset($row[$statutIdx])) ? trim((string) $row[$statutIdx]) : '';
 
             if (!$nom || !$prenom || !$telephone) {
                 $missingInfo++;
                 continue;
+            }
+
+            // Validation du statut : refuser un code inconnu ou un statut désactivé
+            // au lieu de l'importer silencieusement (ex. « actf »).
+            if ($statutRaw !== '') {
+                $statutKey = $normalizeText($statutRaw);
+                if (!isset($statutMap[$statutKey])) {
+                    $statutsInvalides++;
+                    if (count($lignesRejetees) < 5) {
+                        $lignesRejetees[] = "ligne " . ($i + 1) . " : statut « {$statutRaw} » inconnu ou inactif";
+                    }
+                    continue;
+                }
+                $statutRef = $statutMap[$statutKey];
+            } else {
+                $statutRef = $statutDefaut;
+            }
+
+            $statutId   = $statutRef?->id;
+            $statutCode = strtolower($statutRef?->code_statut ?? 'actif');
+            // La colonne `statut` n'accepte que actif/desactive : les autres codes
+            // (suspendu, radie...) bloquent l'accès mais restent identifiés par statut_id.
+            $statutEnum = $statutCode === 'actif' ? 'actif' : 'desactive';
+
+            // Validation du type de pièce fourni (facultatif, mais cohérent si présent).
+            $typePieceCode = null;
+            if ($typePieceRaw !== '') {
+                $typePieceKey = $normalizeText($typePieceRaw);
+                if (!isset($typePieceMap[$typePieceKey])) {
+                    $typesPiecesInvalides++;
+                    if (count($lignesRejetees) < 5) {
+                        $lignesRejetees[] = "ligne " . ($i + 1) . " : type de pièce « {$typePieceRaw} » inconnu";
+                    }
+                    continue;
+                }
+                $typePieceCode = $typePieceMap[$typePieceKey]->code_piece;
             }
 
             // Détecter doublon dans le fichier lui-même
@@ -498,13 +803,17 @@ class MembersController extends Controller
             }
 
             members::create([
-                'nom'           => $nom,
-                'prenom'        => $prenom,
-                'telephone'     => $telephone,
-                'email'         => $email,
-                'adresse'       => $adresse,
-                'date_adhesion' => $dateAdh,
-                'statut'        => $statut,
+                'association_id'        => $assocId,
+                'nom'                   => $nom,
+                'prenom'                => $prenom,
+                'telephone'             => $telephone,
+                'email'                 => $email,
+                'adresse'               => $adresse,
+                'date_adhesion'         => $dateAdh,
+                'statut'                => $statutEnum,
+                'statut_id'             => $statutId,
+                'type_piece_identite'   => $typePieceCode,
+                'numero_piece_identite' => $numeroPiece !== '' ? $numeroPiece : null,
             ]);
             $imported++;
         }
@@ -520,8 +829,43 @@ class MembersController extends Controller
         if ($missingInfo > 0) {
             $details[] = "{$missingInfo} ligne(s) avec informations incomplètes";
         }
+        if ($statutsInvalides > 0) {
+            $details[] = "{$statutsInvalides} ligne(s) rejetée(s) pour statut inconnu ou inactif"
+                . ($libellesStatuts !== '' ? " (statuts acceptés : {$libellesStatuts})" : '');
+        }
+        if ($typesPiecesInvalides > 0) {
+            $details[] = "{$typesPiecesInvalides} ligne(s) rejetée(s) pour type de pièce inconnu"
+                . ($libellesTypesPieces !== '' ? " (types acceptés : {$libellesTypesPieces})" : '');
+        }
 
         $message = "Résultat de l'import : " . implode(', ', $details) . ".";
-        return redirect()->back()->with('success', $message);
+        if (!empty($lignesRejetees)) {
+            $message .= ' Détails : ' . implode(' ; ', $lignesRejetees) . '.';
+        }
+
+        if ($imported > 0) {
+            AuditLog::create([
+                'association_id'    => Auth::user()?->association_id,
+                'user_id'           => Auth::id(),
+                'action'            => 'import_membres',
+                'model_type'        => 'members',
+                'model_id'          => null,
+                'nouvelles_valeurs' => [
+                    'importes'          => $imported,
+                    'doublons_fichier'  => $ignoredFileDuplicates,
+                    'deja_en_base'      => $ignoredDb,
+                    'incomplets'        => $missingInfo,
+                    'statuts_invalides' => $statutsInvalides,
+                    'types_pieces_invalides' => $typesPiecesInvalides,
+                ],
+                'ip_address'        => request()->ip(),
+            ]);
+        }
+
+        $flashType = ($imported === 0 && ($statutsInvalides > 0 || $typesPiecesInvalides > 0))
+            ? 'error'
+            : 'success';
+
+        return redirect()->back()->with($flashType, $message);
     }
 }

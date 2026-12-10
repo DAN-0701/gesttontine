@@ -4,6 +4,7 @@ namespace Modules\Administration\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -11,6 +12,7 @@ use Inertia\Inertia;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\CleAcces;
 use Modules\Association\Models\Role;
+use Modules\Association\Models\RolePermission;
 use Modules\Association\Models\Permission;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\StatutUser;
@@ -25,6 +27,9 @@ use Modules\Administration\Models\Notification;
 use App\Notifications\SubscriptionAccessKeyNotification;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification as MailNotification;
+use Illuminate\Validation\Rule;
+use App\Support\AccountStatus;
+use App\Support\PerPage;
 use Modules\Members\Models\members as Member;
 use Modules\Cycle\Models\cycle as Cycle;
 use Modules\Cotisation\Models\Paiements;
@@ -34,7 +39,7 @@ class PlatformAdminController extends Controller
 {
     private function checkSuperAdmin()
     {
-        $user = auth()->user();
+        $user = Auth::user();
         if (!$user || $user->association_id !== null) {
             abort(403, 'Accès réservé au Super Administrateur de la plateforme.');
         }
@@ -95,7 +100,7 @@ class PlatformAdminController extends Controller
             $query->where('statut', $request->statut);
         }
 
-        $associations = $query->latest()->paginate(15);
+        $associations = $query->latest()->paginate(PerPage::resolve($request))->withQueryString();
 
         return Inertia::render('SuperAdmin/Associations/Index', [
             'associations' => $associations,
@@ -134,11 +139,11 @@ class PlatformAdminController extends Controller
     /**
      * Clés d'accès
      */
-    public function clesAcces()
+    public function clesAcces(Request $request)
     {
         $this->checkSuperAdmin();
 
-        $cles = CleAcces::with('association')->latest()->paginate(20);
+        $cles = CleAcces::with('association')->latest()->paginate(PerPage::resolve($request))->withQueryString();
 
         return Inertia::render('SuperAdmin/ClesAcces/Index', [
             'cles' => $cles,
@@ -182,6 +187,8 @@ class PlatformAdminController extends Controller
 
         $cle->update(['statut' => 'revoque']);
 
+        $this->journaliser('revocation_cle', $cle->id, ['statut' => 'revoque'], 'CleAcces');
+
         return back()->with('success', 'Clé d\'accès révoquée avec succès.');
     }
 
@@ -196,7 +203,8 @@ class PlatformAdminController extends Controller
             ->with(['association', 'roleModel'])
             ->whereNotNull('association_id')
             ->latest('id')
-            ->paginate(20);
+            ->paginate(PerPage::resolve($request))
+            ->withQueryString();
 
         return Inertia::render('SuperAdmin/Utilisateurs/Index', [
             'users' => $users,
@@ -213,7 +221,8 @@ class PlatformAdminController extends Controller
         $members = Member::withoutGlobalScopes()
             ->with('association')
             ->latest('id')
-            ->paginate(20);
+            ->paginate(PerPage::resolve($request))
+            ->withQueryString();
 
         return Inertia::render('SuperAdmin/Membres/Index', [
             'members' => $members,
@@ -231,7 +240,8 @@ class PlatformAdminController extends Controller
             ->with(['association', 'createur'])
             ->withCount('membres')
             ->latest('id')
-            ->paginate(20);
+            ->paginate(PerPage::resolve($request))
+            ->withQueryString();
 
         return Inertia::render('SuperAdmin/Cycles/Index', [
             'cycles' => $cycles,
@@ -248,7 +258,8 @@ class PlatformAdminController extends Controller
         $paiements = Paiements::withoutGlobalScopes()
             ->with(['cotisation.tour.cycle', 'association'])
             ->latest('id')
-            ->paginate(20);
+            ->paginate(PerPage::resolve($request))
+            ->withQueryString();
 
         return Inertia::render('SuperAdmin/Paiements/Index', [
             'paiements' => $paiements,
@@ -280,18 +291,537 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * Journal d'audit
+     * Active / désactive un statut membre global.
+     */
+    public function toggleStatutMembreGlobal($statut)
+    {
+        $this->checkSuperAdmin();
+
+        $modele = StatutMembre::withoutGlobalScopes()->findOrFail($statut);
+        if ($modele->association_id !== null) {
+            abort(403, 'Ce statut appartient à une association.');
+        }
+
+        $modele->update(['actif' => ! $modele->actif]);
+
+        $this->journaliser(
+            $modele->actif ? 'activation_statut_membre_global' : 'desactivation_statut_membre_global',
+            $modele->id,
+            ['code_statut' => $modele->code_statut, 'actif' => (bool) $modele->actif],
+            'StatutMembre'
+        );
+
+        return back()->with('success', $modele->actif
+            ? 'Statut membre global activé.'
+            : 'Statut membre global désactivé.');
+    }
+
+    /**
+     * Active / désactive un statut utilisateur global.
+     */
+    public function toggleStatutUserGlobal($statut)
+    {
+        $this->checkSuperAdmin();
+
+        $modele = StatutUser::withoutGlobalScopes()->findOrFail($statut);
+        if ($modele->association_id !== null) {
+            abort(403, 'Ce statut appartient à une association.');
+        }
+
+        $modele->update(['actif' => ! $modele->actif]);
+
+        $this->journaliser(
+            $modele->actif ? 'activation_statut_utilisateur_global' : 'desactivation_statut_utilisateur_global',
+            $modele->id,
+            ['code_statut' => $modele->code_statut, 'actif' => (bool) $modele->actif],
+            'StatutUser'
+        );
+
+        return back()->with('success', $modele->actif
+            ? 'Statut utilisateur global activé.'
+            : 'Statut utilisateur global désactivé.');
+    }
+
+    /**
+     * Active / désactive une périodicité globale.
+     */
+    public function togglePeriodiciteGlobal($periodicite)
+    {
+        $this->checkSuperAdmin();
+
+        $modele = Periodicite::withoutGlobalScopes()->findOrFail($periodicite);
+        if ($modele->association_id !== null) {
+            abort(403, 'Cette périodicité appartient à une association.');
+        }
+
+        $modele->update(['actif' => ! $modele->actif]);
+
+        $this->journaliser(
+            $modele->actif ? 'activation_periodicite_globale' : 'desactivation_periodicite_globale',
+            $modele->id,
+            ['code_periodicite' => $modele->code_periodicite, 'actif' => (bool) $modele->actif],
+            'Periodicite'
+        );
+
+        return back()->with('success', $modele->actif
+            ? 'Périodicité globale activée.'
+            : 'Périodicité globale désactivée.');
+    }
+
+    /**
+     * Rôles globaux (gérés par le Super Administrateur).
+     */
+    public function roles()
+    {
+        $this->checkSuperAdmin();
+
+        $roles = Role::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->whereNull('deleted_at')
+            ->with(['permissions' => fn ($q) => $q->withoutGlobalScopes()])
+            ->orderBy('nom')
+            ->get();
+
+        $permissions = Permission::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->orderBy('nom')
+            ->get();
+
+        return Inertia::render('SuperAdmin/Roles/Index', [
+            'roles' => $roles,
+            'permissions' => $permissions,
+        ]);
+    }
+
+    public function storeRole(Request $request)
+    {
+        $this->checkSuperAdmin();
+
+        $validated = $request->validate([
+            'nom' => [
+                'required', 'string', 'max:100',
+                Rule::unique('roles', 'nom')->where(function ($q) {
+                    $q->whereNull('association_id')->whereNull('deleted_at');
+                }),
+            ],
+            'description' => 'nullable|string|max:255',
+            'permission_ids' => 'nullable|array',
+            'permission_ids.*' => 'exists:permissions,id',
+        ], [
+            'nom.unique' => 'Un rôle global portant ce nom existe déjà.',
+        ]);
+
+        $role = Role::create([
+            'association_id' => null,
+            'nom' => strtolower(trim($validated['nom'])),
+            'description' => $validated['description'] ?? null,
+            'statut' => true,
+            'est_defaut' => false,
+        ]);
+
+        foreach ($validated['permission_ids'] ?? [] as $permissionId) {
+            RolePermission::create([
+                'role_id' => $role->id,
+                'permission_id' => $permissionId,
+            ]);
+        }
+
+        $this->journaliser('creation_role_global', $role->id, ['nom' => $role->nom], 'Role');
+
+        return back()->with('success', 'Rôle global créé avec succès.');
+    }
+
+    public function updateRole(Request $request, Role $role)
+    {
+        $this->checkSuperAdmin();
+
+        if ($role->association_id !== null) {
+            abort(403, 'Ce rôle appartient à une association.');
+        }
+
+        $validated = $request->validate([
+            'nom' => [
+                'required', 'string', 'max:100',
+                Rule::unique('roles', 'nom')->where(function ($q) {
+                    $q->whereNull('association_id')->whereNull('deleted_at');
+                })->ignore($role->id),
+            ],
+            'description' => 'nullable|string|max:255',
+            'permission_ids' => 'present|array',
+            'permission_ids.*' => 'exists:permissions,id',
+        ], [
+            'nom.unique' => 'Un rôle global portant ce nom existe déjà.',
+        ]);
+
+        $role->update([
+            'nom' => strtolower(trim($validated['nom'])),
+            'description' => $validated['description'] ?? null,
+        ]);
+
+        RolePermission::where('role_id', $role->id)->delete();
+        foreach ($validated['permission_ids'] as $permissionId) {
+            RolePermission::create([
+                'role_id' => $role->id,
+                'permission_id' => $permissionId,
+            ]);
+        }
+
+        $this->journaliser('modification_role_global', $role->id, ['nom' => $role->nom], 'Role');
+
+        return back()->with('success', 'Rôle global mis à jour.');
+    }
+
+    public function toggleRole(Role $role)
+    {
+        $this->checkSuperAdmin();
+
+        if ($role->association_id !== null) {
+            abort(403, 'Ce rôle appartient à une association.');
+        }
+
+        $role->update(['statut' => ! $role->statut]);
+
+        $this->journaliser(
+            $role->statut ? 'activation_role_global' : 'suspension_role_global',
+            $role->id,
+            ['nom' => $role->nom, 'statut' => (bool) $role->statut],
+            'Role'
+        );
+
+        return back()->with('success', $role->statut
+            ? 'Rôle global activé.'
+            : 'Rôle global désactivé.');
+    }
+
+    public function destroyRole(Role $role)
+    {
+        $this->checkSuperAdmin();
+
+        if ($role->association_id !== null) {
+            abort(403, 'Ce rôle appartient à une association.');
+        }
+
+        $nom = $role->nom;
+        $role->delete();
+
+        $this->journaliser('suppression_role_global', $role->id, ['nom' => $nom], 'Role');
+
+        return back()->with('success', 'Rôle global supprimé (suppression logique).');
+    }
+
+    /**
+     * Gestion complète des Super Administrateurs de la plateforme.
+     */
+    public function superAdmins()
+    {
+        $this->checkSuperAdmin();
+
+        $superAdmins = Users::withTrashed()
+            ->whereNull('association_id')
+            ->with(['statutModel' => fn ($q) => $q->withoutGlobalScopes()])
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (Users $user) => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'statut_id' => $user->statut_id,
+                'statut_nom' => $user->statutModel
+                    ? ($user->statutModel->description_statut ?: $user->statutModel->code_statut)
+                    : 'Actif',
+                'actif' => AccountStatus::isUserAllowed($user),
+                'supprime' => $user->trashed(),
+                'created_at' => $user->created_at,
+                'last_login_at' => $user->last_login_at,
+            ]);
+
+        $statuts = StatutUser::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->orderBy('id')
+            ->get();
+
+        return Inertia::render('SuperAdmin/SuperAdmins/Index', [
+            'superAdmins' => $superAdmins,
+            'statuts' => $statuts,
+        ]);
+    }
+
+    public function storeSuperAdmin(Request $request)
+    {
+        $this->checkSuperAdmin();
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => [
+                'required', 'email', 'max:255',
+                Rule::unique('users', 'email')->whereNull('deleted_at'),
+            ],
+            'password' => 'required|string|min:8',
+        ], [
+            'email.unique' => 'Cette adresse email est déjà utilisée.',
+        ]);
+
+        $statutActif = $this->statutGlobalParCode('actif');
+
+        $user = Users::create([
+            'association_id' => null,
+            'role_id' => null,
+            'statut_id' => $statutActif?->id,
+            'name' => $validated['name'],
+            'email' => $validated['email'],
+            'password' => Hash::make($validated['password']),
+            'role' => 'administrateur',
+            'force_password_change' => false,
+        ]);
+
+        $this->journaliser('creation_super_admin', $user->id, ['email' => $user->email]);
+
+        return back()->with('success', 'Super Administrateur créé avec succès.');
+    }
+
+    public function updateSuperAdmin(Request $request, $user)
+    {
+        $this->checkSuperAdmin();
+
+        $cible = Users::withTrashed()->whereNull('association_id')->findOrFail($user);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => [
+                'required', 'email', 'max:255',
+                Rule::unique('users', 'email')->whereNull('deleted_at')->ignore($cible->id),
+            ],
+            'password' => 'nullable|string|min:8',
+        ], [
+            'email.unique' => 'Cette adresse email est déjà utilisée.',
+        ]);
+
+        $donnees = [
+            'name' => $validated['name'],
+            'email' => $validated['email'],
+        ];
+
+        if (! empty($validated['password'])) {
+            $donnees['password'] = Hash::make($validated['password']);
+            $donnees['force_password_change'] = false;
+        }
+
+        $cible->update($donnees);
+
+        $this->journaliser('modification_super_admin', $cible->id, ['email' => $cible->email]);
+
+        return back()->with('success', 'Super Administrateur mis à jour.');
+    }
+
+    public function toggleSuperAdmin($user)
+    {
+        $this->checkSuperAdmin();
+
+        $cible = Users::withTrashed()->whereNull('association_id')->findOrFail($user);
+
+        if ($cible->id === Auth::id()) {
+            return back()->with('error', 'Vous ne pouvez pas désactiver votre propre compte.');
+        }
+
+        if ($cible->trashed()) {
+            return back()->with('error', 'Ce compte est supprimé. Restaurez-le avant de changer son statut.');
+        }
+
+        $actif = AccountStatus::isUserAllowed($cible);
+        $code = $actif ? 'desactive' : 'actif';
+        $statut = $this->statutGlobalParCode($code);
+
+        if (! $statut) {
+            return back()->with('error', "Le statut « {$code} » est introuvable. Vérifiez les statuts utilisateurs globaux.");
+        }
+
+        $cible->update(['statut_id' => $statut->id]);
+
+        $this->journaliser(
+            $actif ? 'desactivation_super_admin' : 'activation_super_admin',
+            $cible->id,
+            ['email' => $cible->email, 'statut' => $code]
+        );
+
+        return back()->with('success', $actif
+            ? 'Super Administrateur désactivé.'
+            : 'Super Administrateur activé.');
+    }
+
+    public function destroySuperAdmin($user)
+    {
+        $this->checkSuperAdmin();
+
+        $cible = Users::withTrashed()->whereNull('association_id')->findOrFail($user);
+
+        if ($cible->id === Auth::id()) {
+            return back()->with('error', 'Vous ne pouvez pas supprimer votre propre compte.');
+        }
+
+        if ($cible->trashed()) {
+            return back()->with('error', 'Ce compte est déjà supprimé.');
+        }
+
+        $cible->delete();
+
+        $this->journaliser('suppression_super_admin', $cible->id, ['email' => $cible->email]);
+
+        return back()->with('success', 'Super Administrateur supprimé (suppression logique).');
+    }
+
+    public function restoreSuperAdmin($user)
+    {
+        $this->checkSuperAdmin();
+
+        $cible = Users::withTrashed()->whereNull('association_id')->findOrFail($user);
+
+        if (! $cible->trashed()) {
+            return back()->with('info', 'Ce compte est déjà actif.');
+        }
+
+        $cible->restore();
+
+        $statutActif = $this->statutGlobalParCode('actif');
+        if ($statutActif) {
+            $cible->update(['statut_id' => $statutActif->id]);
+        }
+
+        $this->journaliser('restauration_super_admin', $cible->id, ['email' => $cible->email]);
+
+        return back()->with('success', 'Super Administrateur restauré.');
+    }
+
+    private function statutGlobalParCode(string $code): ?StatutUser
+    {
+        return StatutUser::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->where('code_statut', $code)
+            ->first();
+    }
+
+    private function journaliser(string $action, int $modelId, array $valeurs = [], string $modelType = 'User'): void
+    {
+        AuditLog::create([
+            'association_id' => null,
+            'user_id' => Auth::id(),
+            'action' => $action,
+            'model_type' => $modelType,
+            'model_id' => $modelId,
+            'nouvelles_valeurs' => $valeurs,
+            'ip_address' => request()->ip(),
+        ]);
+    }
+
+    /**
+     * Journal d'audit (Super Admin) : recherche, filtres, tri et pagination.
      */
     public function auditLogs(Request $request)
     {
         $this->checkSuperAdmin();
 
-        $logs = AuditLog::with(['user', 'association'])
-            ->latest()
-            ->paginate(25);
+        $perPage = (int) $request->input('per_page', 10);
+        if (! in_array($perPage, [10, 25, 50, 100], true)) {
+            $perPage = 10;
+        }
+
+        $search        = trim((string) $request->input('search', ''));
+        $associationId = $request->input('association_id');
+        $userId        = $request->input('user_id');
+        $roleId        = $request->input('role_id');
+        $action        = $request->input('action');
+        $module        = $request->input('model_type');
+        $dateDebut     = $request->input('date_debut');
+        $dateFin       = $request->input('date_fin');
+
+        $sort = (string) $request->input('sort', 'created_at');
+        if (! in_array($sort, ['created_at', 'action', 'model_type', 'ip_address', 'id'], true)) {
+            $sort = 'created_at';
+        }
+        $direction = strtolower((string) $request->input('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
+
+        $query = AuditLog::with(['user', 'association']);
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('action', 'like', "%{$search}%")
+                    ->orWhere('model_type', 'like', "%{$search}%")
+                    ->orWhere('ip_address', 'like', "%{$search}%")
+                    ->orWhereHas('user', function ($u) use ($search) {
+                        $u->where('name', 'like', "%{$search}%")
+                            ->orWhere('email', 'like', "%{$search}%");
+                    })
+                    ->orWhereHas('association', fn ($a) => $a->where('nom', 'like', "%{$search}%"));
+            });
+        }
+
+        if (! empty($associationId)) {
+            $query->where('association_id', $associationId);
+        }
+
+        if (! empty($userId)) {
+            $query->where('user_id', $userId);
+        }
+
+        if (! empty($roleId)) {
+            $role = Role::withoutGlobalScopes()->whereNull('deleted_at')->find($roleId);
+            if ($role) {
+                // Un rôle d'association peut remplacer un rôle global de même nom :
+                // on filtre par nom pour retrouver tous les utilisateurs concernés.
+                $roleIds = Role::withoutGlobalScopes()
+                    ->where('nom', $role->nom)
+                    ->pluck('id');
+
+                $query->whereHas('user', function ($u) use ($role, $roleIds) {
+                    $u->whereIn('role_id', $roleIds)->orWhere('role', $role->nom);
+                });
+            }
+        }
+
+        if (! empty($action)) {
+            $query->where('action', $action);
+        }
+
+        if (! empty($module)) {
+            $query->where('model_type', $module);
+        }
+
+        if (! empty($dateDebut)) {
+            $query->whereDate('created_at', '>=', $dateDebut);
+        }
+
+        if (! empty($dateFin)) {
+            $query->whereDate('created_at', '<=', $dateFin);
+        }
+
+        $logs = $query
+            ->orderBy($sort, $direction)
+            ->orderBy('id', 'desc')
+            ->paginate($perPage)
+            ->withQueryString();
 
         return Inertia::render('SuperAdmin/AuditLogs/Index', [
-            'logs' => $logs,
+            'logs'         => $logs,
+            'associations' => Association::orderBy('nom')->get(['id', 'nom']),
+            'users'        => Users::orderBy('name')->get(['id', 'name', 'email', 'association_id']),
+            'roles'        => Role::withoutGlobalScopes()
+                ->whereNull('deleted_at')
+                ->orderBy('nom')
+                ->get(['id', 'nom', 'association_id']),
+            'actions'      => AuditLog::query()->select('action')->distinct()->orderBy('action')->pluck('action')->filter()->values(),
+            'modules'      => AuditLog::query()->select('model_type')->whereNotNull('model_type')->distinct()->orderBy('model_type')->pluck('model_type')->filter()->values(),
+            'filters'      => [
+                'search'         => $search,
+                'association_id' => $associationId,
+                'user_id'        => $userId,
+                'role_id'        => $roleId,
+                'action'         => $action,
+                'model_type'     => $module,
+                'date_debut'     => $dateDebut,
+                'date_fin'       => $dateFin,
+                'sort'           => $sort,
+                'direction'      => $direction,
+                'per_page'       => $perPage,
+            ],
         ]);
     }
 
@@ -322,13 +852,18 @@ class PlatformAdminController extends Controller
             'description' => 'nullable|string|max:255',
         ]);
 
-        TypePieceIdentite::create([
+        $piece = TypePieceIdentite::create([
             'association_id' => null, // Pièce globale prédéfinie
             'code_piece'     => strtoupper(trim($validated['code_piece'])),
             'nom_piece'      => $validated['nom_piece'],
             'description'    => $validated['description'] ?? null,
             'statut'         => true,
         ]);
+
+        $this->journaliser('creation_type_piece_global', $piece->id, [
+            'code_piece' => $piece->code_piece,
+            'nom_piece'  => $piece->nom_piece,
+        ], 'TypePieceIdentite');
 
         return back()->with('success', 'Nouveau type de pièce de base enregistré.');
     }
@@ -346,6 +881,12 @@ class PlatformAdminController extends Controller
         ]);
 
         $piece->update($validated);
+
+        $this->journaliser('modification_type_piece_global', $piece->id, [
+            'nom_piece'   => $piece->nom_piece,
+            'description' => $piece->description,
+            'statut'      => (bool) $piece->statut,
+        ], 'TypePieceIdentite');
 
         return back()->with('success', 'Type de pièce mis à jour avec succès.');
     }
@@ -418,6 +959,11 @@ class PlatformAdminController extends Controller
 
         $moyen->update($validated);
 
+        $this->journaliser('modification_moyen_paiement_global', $moyen->id, [
+            'nom_paiement' => $moyen->nom_paiement,
+            'statut'       => $moyen->statut,
+        ], 'MoyenPaiement');
+
         return back()->with('success', 'Moyen de paiement mis à jour.');
     }
 
@@ -427,6 +973,13 @@ class PlatformAdminController extends Controller
 
         $nouveauStatut = $moyen->statut === 'actif' ? 'inactif' : 'actif';
         $moyen->update(['statut' => $nouveauStatut]);
+
+        $this->journaliser(
+            $nouveauStatut === 'actif' ? 'activation_moyen_paiement_global' : 'desactivation_moyen_paiement_global',
+            $moyen->id,
+            ['nom_paiement' => $moyen->nom_paiement, 'statut' => $nouveauStatut],
+            'MoyenPaiement'
+        );
 
         return back()->with('success', 'Statut du moyen de paiement mis à jour.');
     }
@@ -504,6 +1057,12 @@ class PlatformAdminController extends Controller
             'statut'            => $validated['statut'] ?? $devise->statut,
         ]);
 
+        $this->journaliser('modification_devise_globale', $devise->id, [
+            'code_devise' => $devise->code_devise,
+            'nom_devise'  => $devise->nom_devise,
+            'statut'      => $devise->statut,
+        ], 'Devise');
+
         return back()->with('success', "Devise {$devise->code_devise} mise à jour.");
     }
 
@@ -514,20 +1073,28 @@ class PlatformAdminController extends Controller
         $nouveauStatut = $devise->statut === 'actif' ? 'inactif' : 'actif';
         $devise->update(['statut' => $nouveauStatut]);
 
+        $this->journaliser(
+            $nouveauStatut === 'actif' ? 'activation_devise_globale' : 'desactivation_devise_globale',
+            $devise->id,
+            ['code_devise' => $devise->code_devise, 'statut' => $nouveauStatut],
+            'Devise'
+        );
+
         return back()->with('success', "Statut de la devise {$devise->code_devise} mis à jour.");
     }
 
     /**
      * Super Admin : Gestion des formules d'abonnement
      */
-    public function abonnements()
+    public function abonnements(Request $request)
     {
         $this->checkSuperAdmin();
 
         $abonnements = Abonnement::withCount(['souscriptions', 'associationAbonnements'])
             ->with(['souscriptions' => fn($q) => $q->with('cleAcces')->latest()->limit(5)])
             ->orderBy('montant', 'asc')
-            ->get();
+            ->paginate(PerPage::resolve($request))
+            ->withQueryString();
 
         return Inertia::render('SuperAdmin/Abonnements/Index', [
             'abonnements' => $abonnements,
@@ -617,13 +1184,14 @@ class PlatformAdminController extends Controller
     /**
      * Super Admin : Liste des souscriptions vendues & gestion des clés
      */
-    public function souscriptions()
+    public function souscriptions(Request $request)
     {
         $this->checkSuperAdmin();
 
         $souscriptions = SouscriptionAbonnement::with(['abonnement', 'cleAcces.association'])
             ->latest('id')
-            ->get();
+            ->paginate(PerPage::resolve($request))
+            ->withQueryString();
 
         $abonnements = Abonnement::where('statut', 'actif')
             ->orderBy('montant', 'asc')
@@ -696,7 +1264,7 @@ class PlatformAdminController extends Controller
             'nouvelles_valeurs' => [
                 'abonnement_id' => $abonnement->id,
                 'email'         => $validated['email'],
-                'cle'           => $cle->cle,
+                'cle_acces_id'  => $cle->id,
                 'mode'          => 'entreprise',
             ],
             'ip_address'        => $request->ip(),
@@ -726,6 +1294,19 @@ class PlatformAdminController extends Controller
             'titre'   => 'Clé d\'activation renvoyée',
             'message' => "La clé {$souscription->cleAcces->cle} a été renvoyée à {$souscription->email}.",
             'lue'     => false,
+        ]);
+
+        AuditLog::create([
+            'user_id'           => auth()->id(),
+            'action'            => 'renvoi_cle',
+            'model_type'        => 'CleAcces',
+            'model_id'          => $souscription->cleAcces->id,
+            'nouvelles_valeurs' => [
+                'cle_acces_id'    => $souscription->cleAcces->id,
+                'souscription_id' => $souscription->id,
+                'email'           => $souscription->email,
+            ],
+            'ip_address'        => $request->ip(),
         ]);
 
         return back()->with('success', "Clé {$souscription->cleAcces->cle} renvoyée à {$souscription->email}.");
@@ -772,7 +1353,7 @@ class PlatformAdminController extends Controller
             'action'            => 'generation_cle',
             'model_type'        => 'CleAcces',
             'model_id'          => $nouvelleCle->id,
-            'nouvelles_valeurs' => ['cle' => $nouvelleCle->cle],
+            'nouvelles_valeurs' => ['cle_acces_id' => $nouvelleCle->id, 'souscription_id' => $souscription->id],
             'ip_address'        => $request->ip(),
         ]);
 

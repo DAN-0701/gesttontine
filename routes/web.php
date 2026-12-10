@@ -36,6 +36,8 @@ Route::middleware('auth:web')->group(function () {
     Route::get('/utilisateurs', [user::class, 'index'])->name('utilisateurs.index');
     Route::post('/utilisateurs', [user::class, 'store'])->name('utilisateurs.store');
     Route::post('/utilisateurs/{user}/role', [user::class, 'assignRole'])->name('utilisateurs.assign-role');
+    Route::post('/utilisateurs/{user}/toggle-statut', [user::class, 'toggleStatut'])->name('utilisateurs.toggle-statut');
+    Route::post('/utilisateurs/{user}/statut', [user::class, 'updateStatut'])->name('utilisateurs.update-statut');
 });
 
 Route::post('/password/forgot', [PasswordResetController::class, 'forgotPassword'])
@@ -79,8 +81,10 @@ Route::prefix('membre')->middleware(['web', 'auth:member'])->group(function () {
     Route::get('/cycles', [MembrePortalController::class, 'cycles'])->name('membre.cycles');
     Route::get('/cycles/{id}', [MembrePortalController::class, 'showCycle'])->name('membre.cycles.show');
     Route::get('/paiements', [MembrePortalController::class, 'paiements'])->name('membre.paiements');
+    Route::get('/paiements/{paiement}/recu', [PaiementController::class, 'recu'])->name('membre.paiements.recu');
     Route::get('/cautions', [MembrePortalController::class, 'cautions'])->name('membre.cautions');
     Route::get('/penalites', [MembrePortalController::class, 'penalites'])->name('membre.penalites');
+    Route::get('/documents/{type}', [MembrePortalController::class, 'document'])->name('membre.documents.show');
     Route::post('/payer', [MembrePortalController::class, 'payer'])->name('membre.payer');
     Route::post('/paiement-en-ligne/initier', [OnlinePaymentController::class, 'initier'])->name('membre.paiement-en-ligne.initier');
     Route::post('/profil', [MembrePortalController::class, 'updateProfil'])->name('membre.profil.update');
@@ -112,6 +116,20 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::get('/cycles', [PlatformAdminController::class, 'cycles'])->name('superadmin.cycles');
     Route::get('/paiements', [PlatformAdminController::class, 'paiements'])->name('superadmin.paiements');
     Route::get('/parametres', [PlatformAdminController::class, 'parametres'])->name('superadmin.parametres');
+    Route::post('/parametres/statuts-membres/{statut}/toggle', [PlatformAdminController::class, 'toggleStatutMembreGlobal'])->name('superadmin.parametres.statuts-membres.toggle');
+    Route::post('/parametres/statuts-utilisateurs/{statut}/toggle', [PlatformAdminController::class, 'toggleStatutUserGlobal'])->name('superadmin.parametres.statuts-utilisateurs.toggle');
+    Route::post('/parametres/periodicites/{periodicite}/toggle', [PlatformAdminController::class, 'togglePeriodiciteGlobal'])->name('superadmin.parametres.periodicites.toggle');
+    Route::get('/roles', [PlatformAdminController::class, 'roles'])->name('superadmin.roles');
+    Route::post('/roles', [PlatformAdminController::class, 'storeRole'])->name('superadmin.roles.store');
+    Route::post('/roles/{role}', [PlatformAdminController::class, 'updateRole'])->name('superadmin.roles.update');
+    Route::post('/roles/{role}/toggle', [PlatformAdminController::class, 'toggleRole'])->name('superadmin.roles.toggle');
+    Route::post('/roles/{role}/supprimer', [PlatformAdminController::class, 'destroyRole'])->name('superadmin.roles.destroy');
+    Route::get('/super-admins', [PlatformAdminController::class, 'superAdmins'])->name('superadmin.super-admins');
+    Route::post('/super-admins', [PlatformAdminController::class, 'storeSuperAdmin'])->name('superadmin.super-admins.store');
+    Route::post('/super-admins/{user}', [PlatformAdminController::class, 'updateSuperAdmin'])->name('superadmin.super-admins.update');
+    Route::post('/super-admins/{user}/toggle', [PlatformAdminController::class, 'toggleSuperAdmin'])->name('superadmin.super-admins.toggle');
+    Route::post('/super-admins/{user}/supprimer', [PlatformAdminController::class, 'destroySuperAdmin'])->name('superadmin.super-admins.destroy');
+    Route::post('/super-admins/{user}/restaurer', [PlatformAdminController::class, 'restoreSuperAdmin'])->name('superadmin.super-admins.restore');
     Route::get('/types-pieces', [PlatformAdminController::class, 'typesPieces'])->name('superadmin.types-pieces');
     Route::post('/types-pieces', [PlatformAdminController::class, 'storeTypePiece'])->name('superadmin.types-pieces.store');
     Route::post('/types-pieces/{id}', [PlatformAdminController::class, 'updateTypePiece'])->name('superadmin.types-pieces.update');
@@ -150,6 +168,8 @@ Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function
 
     Route::get('/statuts-membres', [AssociationAdminController::class, 'statutsMembres'])->name('admin.statuts-membres');
     Route::post('/statuts-membres', [AssociationAdminController::class, 'storeStatutMembre'])->name('admin.statuts-membres.store');
+    Route::post('/statuts-membres/{statut}', [AssociationAdminController::class, 'updateStatutMembre'])->name('admin.statuts-membres.update');
+    Route::post('/statuts-membres/{statut}/toggle', [AssociationAdminController::class, 'toggleStatutMembre'])->name('admin.statuts-membres.toggle');
 
     Route::get('/types-pieces', [AssociationAdminController::class, 'typesPieces'])->name('admin.types-pieces');
     Route::post('/types-pieces', [AssociationAdminController::class, 'storeTypePiece'])->name('admin.types-pieces.store');
@@ -161,14 +181,23 @@ Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function
     Route::post('/moyens-paiement/{moyen}/toggle', [AssociationAdminController::class, 'toggleMoyenPaiement'])->name('admin.moyens-paiement.toggle');
 
     Route::post('/statuts-utilisateurs', [AssociationAdminController::class, 'storeStatutUser'])->name('admin.statuts-utilisateurs.store');
+    Route::post('/statuts-utilisateurs/{statut}', [AssociationAdminController::class, 'updateStatutUser'])->name('admin.statuts-utilisateurs.update');
+    Route::post('/statuts-utilisateurs/{statut}/toggle', [AssociationAdminController::class, 'toggleStatutUser'])->name('admin.statuts-utilisateurs.toggle');
 
     Route::get('/periodicites', [AssociationAdminController::class, 'periodicites'])->name('admin.periodicites');
     Route::post('/periodicites', [AssociationAdminController::class, 'storePeriodicite'])->name('admin.periodicites.store');
+    Route::post('/periodicites/{periodicite}', [AssociationAdminController::class, 'updatePeriodicite'])->name('admin.periodicites.update');
+    Route::post('/periodicites/{periodicite}/toggle', [AssociationAdminController::class, 'togglePeriodicite'])->name('admin.periodicites.toggle');
 
     Route::get('/devises', [AssociationAdminController::class, 'devises'])->name('admin.devises');
     Route::post('/devises', [AssociationAdminController::class, 'storeDevise'])->name('admin.devises.store');
     Route::post('/devises/{devise}/toggle', [AssociationAdminController::class, 'toggleDevise'])->name('admin.devises.toggle');
     Route::post('/devises/{devise}/defaut', [AssociationAdminController::class, 'setDefautDevise'])->name('admin.devises.defaut');
+
+    Route::get('/modeles-cautions', [AssociationAdminController::class, 'modelesCautions'])->name('admin.modeles-cautions');
+    Route::post('/modeles-cautions', [AssociationAdminController::class, 'storeModeleCaution'])->name('admin.modeles-cautions.store');
+    Route::post('/modeles-cautions/{modele}', [AssociationAdminController::class, 'updateModeleCaution'])->name('admin.modeles-cautions.update');
+    Route::post('/modeles-cautions/{modele}/toggle', [AssociationAdminController::class, 'toggleModeleCaution'])->name('admin.modeles-cautions.toggle');
 
     Route::get('/parametres-penalites', [ParametrePenaliteController::class, 'index'])->name('admin.parametres-penalites');
     Route::post('/parametres-penalites', [ParametrePenaliteController::class, 'store'])->name('admin.parametres-penalites.store');
@@ -183,10 +212,17 @@ Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function
     Route::post('/penalites-regles/{regle}/supprimer', [AssociationAdminController::class, 'destroyPenaliteRegle'])->name('admin.penalites-regles.destroy');
 
     Route::get('/charte', [AssociationAdminController::class, 'charte'])->name('admin.charte');
-    Route::post('/charte', [AssociationAdminController::class, 'updateCharte'])->name('admin.charte.update');
+    Route::post('/charte/identite', [AssociationAdminController::class, 'updateCharteIdentite'])->name('admin.charte.identite');
+    Route::post('/charte/logo', [AssociationAdminController::class, 'updateCharteLogo'])->name('admin.charte.logo');
+    Route::delete('/charte/logo', [AssociationAdminController::class, 'deleteCharteLogo'])->name('admin.charte.logo.delete');
+    Route::post('/charte/document', [AssociationAdminController::class, 'updateCharteDocument'])->name('admin.charte.document');
+    Route::post('/charte/organigramme', [AssociationAdminController::class, 'updateCharteOrganigramme'])->name('admin.charte.organigramme');
+    Route::post('/charte/informations', [AssociationAdminController::class, 'updateCharteInformations'])->name('admin.charte.informations');
 
     Route::get('/utilisateurs/{user}/permissions', [AssociationAdminController::class, 'userPermissions'])->name('admin.user-permissions');
     Route::post('/utilisateurs/{user}/permissions', [AssociationAdminController::class, 'updateUserPermission'])->name('admin.user-permissions.update');
+
+    Route::get('/audit-logs', [AssociationAdminController::class, 'auditLogs'])->name('admin.audit-logs');
 });
 
 /*
@@ -202,5 +238,6 @@ Route::middleware(['web', 'auth:web'])->group(function () {
     Route::post('/paiements/anticipe', [PaiementController::class, 'payerAnticipe'])->name('paiements.anticipe');
     Route::get('/paiements/manuel', [PaiementController::class, 'manuelForm'])->name('paiements.manuel');
     Route::post('/paiements/manuel', [PaiementController::class, 'storeManuel'])->name('paiements.manuel.store');
+    Route::get('/paiements/{paiement}/recu', [PaiementController::class, 'recu'])->name('paiements.recu');
     Route::post('/cotisations/{cotisation}/utiliser-caution', [PaiementController::class, 'utiliserCaution'])->name('cotisations.utiliser-caution');
 });

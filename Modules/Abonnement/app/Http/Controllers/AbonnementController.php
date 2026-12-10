@@ -4,6 +4,7 @@ namespace Modules\Abonnement\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Notifications\SubscriptionAccessKeyNotification;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -11,8 +12,11 @@ use Illuminate\Support\Facades\Notification as MailNotification;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Modules\Abonnement\Models\Abonnement;
+use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
+use Modules\Abonnement\Services\AbonnementNotificationService;
 use Modules\Administration\Models\Notification;
+use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CleAcces;
 use Modules\Cotisation\Services\Gateways\PaymentGatewayManager;
@@ -120,6 +124,12 @@ class AbonnementController extends Controller
         if ($decision === 'accepte') {
             $this->finaliserSouscription($souscription, 'ACCEPTED', $request->ip());
             $souscription->refresh();
+
+            if ($souscription->association_id) {
+                return redirect()->route('abonnement.index')
+                    ->with('success', 'Paiement validé : votre abonnement a été mis à jour.');
+            }
+
             return redirect()->route('abonnements.resultat', ['reference' => $reference]);
         }
 
@@ -164,6 +174,10 @@ class AbonnementController extends Controller
             if (in_array($check['status'], ['ACCEPTED', 'REFUSED'])) {
                 $this->finaliserSouscription($souscription, $check['status'], $request->ip());
             }
+        }
+
+        if ($souscription->association_id) {
+            return redirect()->route('abonnement.index');
         }
 
         return redirect()->route('abonnements.resultat', ['reference' => $reference]);
@@ -227,6 +241,47 @@ class AbonnementController extends Controller
                 return;
             }
 
+            $montantPaye = $sub->abonnement ? (float) $sub->abonnement->montant : 0;
+
+            // ---------------------------------------------------------------
+            // Cas 1 : souscription / changement d'abonnement d'une association
+            // ---------------------------------------------------------------
+            if ($sub->association_id) {
+                $sub->update([
+                    'montant_paye'      => $montantPaye,
+                    'statut'            => 'paye',
+                    'date_souscription' => now(),
+                ]);
+
+                $this->activerAbonnementAssociation($sub, $ip);
+
+                Notification::create([
+                    'association_id' => $sub->association_id,
+                    'type'           => 'paiement_abonnement',
+                    'titre'          => "Abonnement payé : " . ($sub->abonnement?->nom ?? 'Pack'),
+                    'message'        => "Paiement de " . number_format($montantPaye, 0, ',', ' ') . " FCFA validé pour l'association.",
+                    'lue'            => false,
+                ]);
+
+                AuditLog::create([
+                    'association_id'    => $sub->association_id,
+                    'action'            => 'paiement_abonnement',
+                    'model_type'        => 'SouscriptionAbonnement',
+                    'model_id'          => $sub->id,
+                    'nouvelles_valeurs' => [
+                        'reference'      => $sub->reference_paiement,
+                        'montant_paye'   => $montantPaye,
+                        'abonnement_id'  => $sub->abonnement_id,
+                    ],
+                    'ip_address'        => $ip,
+                ]);
+
+                return;
+            }
+
+            // ---------------------------------------------------------------
+            // Cas 2 : souscription publique (clé d'accès entreprise)
+            // ---------------------------------------------------------------
             // 1. Rechercher une clé non_utilise non encore réservée par une autre souscription payée
             $assignedKeyIds = SouscriptionAbonnement::whereNotNull('cle_acces_id')
                 ->where('statut', 'paye')
@@ -262,7 +317,6 @@ class AbonnementController extends Controller
             }
 
             // 2. Valider le paiement et attribuer la clé à la souscription
-            $montantPaye = $sub->abonnement ? (float) $sub->abonnement->montant : 0;
             $sub->update([
                 'montant_paye'      => $montantPaye,
                 'cle_acces_id'      => $cle->id,
@@ -311,5 +365,105 @@ class AbonnementController extends Controller
                 'lue'     => false,
             ]);
         });
+    }
+
+    /**
+     * Active, renouvelle ou change la formule d'abonnement d'une association.
+     * Conserve un historique complet via association_abonnements et le journal d'audit.
+     */
+    private function activerAbonnementAssociation(SouscriptionAbonnement $souscription, ?string $ip = null): void
+    {
+        $association = Association::find($souscription->association_id);
+        $nouvelleFormule = $souscription->abonnement;
+
+        if (! $association || ! $nouvelleFormule) {
+            return;
+        }
+
+        $ancien = AssociationAbonnement::with('abonnement')
+            ->where('association_id', $association->id)
+            ->where('statut', 'actif')
+            ->orderByDesc('date_fin')
+            ->first();
+
+        // Détermination du type de changement pour l'historique
+        $type = 'souscription';
+        if ($ancien) {
+            if ((int) $ancien->abonnement_id === (int) $nouvelleFormule->id) {
+                $type = 'renouvellement';
+            } elseif ((float) $nouvelleFormule->montant >= (float) ($ancien->abonnement?->montant ?? 0)) {
+                $type = 'montee';
+            } else {
+                $type = 'descente';
+            }
+        }
+
+        // L'ancien abonnement est archivé : les données restent consultables dans l'historique.
+        AssociationAbonnement::where('association_id', $association->id)
+            ->where('statut', 'actif')
+            ->update(['statut' => 'expire']);
+
+        $dateDebut = Carbon::today();
+        $dateFin = $dateDebut->copy()->addMonths(max(1, (int) $nouvelleFormule->duree_mois));
+
+        AssociationAbonnement::create([
+            'association_id'       => $association->id,
+            'abonnement_id'        => $nouvelleFormule->id,
+            'date_debut'           => $dateDebut->toDateString(),
+            'date_fin'             => $dateFin->toDateString(),
+            'statut'               => 'actif',
+            'type_changement'      => $type,
+            'ancien_abonnement_id' => $ancien?->abonnement_id,
+        ]);
+
+        // Rétablissement automatique de l'accès après une souscription valide
+        if ($association->statut === 'suspendue') {
+            $association->update(['statut' => 'en_activite']);
+
+            AuditLog::create([
+                'association_id'    => $association->id,
+                'action'            => 'reactivation_abonnement',
+                'model_type'        => 'Association',
+                'model_id'          => $association->id,
+                'anciennes_valeurs' => ['statut' => 'suspendue'],
+                'nouvelles_valeurs' => ['statut' => 'en_activite'],
+                'ip_address'        => $ip,
+            ]);
+        }
+
+        AuditLog::create([
+            'association_id'    => $association->id,
+            'action'            => 'changement_abonnement',
+            'model_type'        => 'AssociationAbonnement',
+            'model_id'          => $association->id,
+            'anciennes_valeurs' => $ancien ? [
+                'abonnement' => $ancien->abonnement?->nom,
+                'date_fin'   => optional($ancien->date_fin)->toDateString(),
+                'montant'    => $ancien->abonnement?->montant,
+            ] : null,
+            'nouvelles_valeurs' => [
+                'type'          => $type,
+                'abonnement'    => $nouvelleFormule->nom,
+                'montant'       => $nouvelleFormule->montant,
+                'date_debut'    => $dateDebut->toDateString(),
+                'date_fin'      => $dateFin->toDateString(),
+                'reference'     => $souscription->reference_paiement,
+            ],
+            'ip_address'        => $ip,
+        ]);
+
+        $libelleType = match ($type) {
+            'montee'        => 'montée en gamme',
+            'descente'      => 'changement de formule',
+            'renouvellement'=> 'renouvellement',
+            default         => 'souscription',
+        };
+
+        AbonnementNotificationService::notifier(
+            $association,
+            'changement_abonnement',
+            "Abonnement {$nouvelleFormule->nom} activé",
+            "Votre abonnement a été mis à jour ({$libelleType}) : {$nouvelleFormule->nom}, valable jusqu'au {$dateFin->format('d/m/Y')}."
+        );
     }
 }

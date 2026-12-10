@@ -120,15 +120,18 @@
                             <p v-if="form.errors.date_adhesion" class="mt-1 text-xs text-red-600">{{ form.errors.date_adhesion }}</p>
                         </div>
                         <div>
-                            <label class="block text-xs font-semibold text-gray-900 mb-1.5">Statut</label>
+                            <label class="block text-xs font-semibold text-gray-900 mb-1.5">Statut <span class="text-red-500 font-bold">*</span></label>
                             <select
-                                v-model="form.statut"
-                                class="w-full px-4 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent"
+                                v-model="form.statut_id"
+                                required
+                                class="w-full px-4 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent capitalize"
                             >
-                                <option value="actif">Actif</option>
-                                <option value="desactive">Désactivé</option>
+                                <option :value="null" disabled>Sélectionner un statut</option>
+                                <option v-for="s in statutsList" :key="s.id" :value="s.id">
+                                    {{ s.code_statut }} - {{ s.description_statut || s.code_statut }}
+                                </option>
                             </select>
-                            <p v-if="form.errors.statut" class="mt-1 text-xs text-red-600">{{ form.errors.statut }}</p>
+                            <p v-if="form.errors.statut_id" class="mt-1 text-xs text-red-600">{{ form.errors.statut_id }}</p>
                         </div>
                     </div>
 
@@ -168,6 +171,18 @@ const props = defineProps({
     typesPieces: Array,
 })
 
+const statutsList = computed(() => {
+    if (props.statuts && props.statuts.length > 0) {
+        return props.statuts
+    }
+    return [
+        { id: 1, code_statut: 'actif', description_statut: 'Membre actif' },
+        { id: 2, code_statut: 'desactive', description_statut: 'Membre désactivé' },
+        { id: 3, code_statut: 'suspendu', description_statut: 'Membre suspendu' },
+        { id: 4, code_statut: 'radie', description_statut: 'Membre radié' },
+    ]
+})
+
 const typesPiecesList = computed(() => {
     if (props.typesPieces && props.typesPieces.length > 0) {
         return props.typesPieces
@@ -190,7 +205,9 @@ const form = useForm({
     type_piece_identite: props.member?.type_piece_identite || (typesPiecesList.value[0]?.code_piece || 'CNI'),
     numero_piece_identite: props.member?.numero_piece_identite || '',
     date_adhesion: props.member?.date_adhesion || '',
-    statut: props.member?.statut || 'actif',
+    statut_id: props.member?.statut_id
+        ?? statutsList.value.find(s => s.code_statut === props.member?.statut)?.id
+        ?? null,
 })
 
 function submit() {

@@ -31,6 +31,12 @@ class members extends Model
         'user_id',
     ];
 
+    protected $appends = [
+        'statut_nom',
+        'statut_code',
+        'actif',
+    ];
+
     public function association()
     {
         return $this->belongsTo(\Modules\Association\Models\Association::class, 'association_id');
@@ -39,6 +45,58 @@ class members extends Model
     public function user()
     {
         return $this->belongsTo(\App\Models\Users::class, 'user_id');
+    }
+
+    public function statutModel()
+    {
+        return $this->belongsTo(\Modules\Association\Models\StatutMembre::class, 'statut_id');
+    }
+
+    private bool $statutResolu = false;
+
+    private ?\Modules\Association\Models\StatutMembre $statutReference = null;
+
+    private function resolveStatutReference(): ?\Modules\Association\Models\StatutMembre
+    {
+        if ($this->statutResolu) {
+            return $this->statutReference;
+        }
+
+        $this->statutResolu = true;
+        $this->statutReference = $this->statut_id
+            ? \Modules\Association\Models\StatutMembre::withoutGlobalScopes()->find($this->statut_id)
+            : null;
+
+        return $this->statutReference;
+    }
+
+    /**
+     * Code technique du statut (actif, desactive, radie, suspendu...).
+     */
+    public function getStatutCodeAttribute(): string
+    {
+        $statut = $this->resolveStatutReference();
+
+        return strtolower($statut?->code_statut ?: ($this->statut ?: 'actif'));
+    }
+
+    /**
+     * Libellé lisible du statut.
+     */
+    public function getStatutNomAttribute(): string
+    {
+        $statut = $this->resolveStatutReference();
+
+        if ($statut) {
+            return $statut->description_statut ?: $statut->code_statut;
+        }
+
+        return $this->statut === 'actif' ? 'Actif' : 'Désactivé';
+    }
+
+    public function getActifAttribute(): bool
+    {
+        return $this->statut_code === 'actif';
     }
 
     public function account()

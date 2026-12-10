@@ -197,6 +197,20 @@ class PaiementController extends Controller
             $cotisation->save();
         }
 
+        AuditLog::create([
+            'association_id'    => $paiement->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => 'annulation_paiement',
+            'model_type'        => 'Paiements',
+            'model_id'          => $paiement->id,
+            'anciennes_valeurs' => [
+                'montant'           => $paiement->montant,
+                'cotisation_id'     => $paiement->cotisation_id,
+                'motif_annulation'  => $data['motif_annulation'],
+            ],
+            'ip_address'        => $request->ip(),
+        ]);
+
         return redirect()->back()->with('success', 'Paiement annulé avec succès.');
     }
 
@@ -363,6 +377,58 @@ class PaiementController extends Controller
             DB::rollBack();
             return back()->withErrors(['error' => 'Erreur lors de l\'enregistrement : ' . $e->getMessage()]);
         }
+    }
+
+    /**
+     * Reçu imprimable / PDF d'un paiement (impression navigateur).
+     */
+    public function recu(Request $request, Paiements $paiement)
+    {
+        $paiement->load([
+            'cotisation.membre',
+            'cotisation.tour.cycle',
+            'moyenPaiement',
+            'enregistrePar',
+            'association',
+        ]);
+
+        $cotisation = $paiement->cotisation;
+        $cycle = $cotisation?->tour?->cycle;
+        $membre = $cotisation?->membre;
+        $association = $paiement->association ?: $cycle?->association;
+        $assocId = $paiement->association_id ?? $cycle?->association_id;
+
+        // Contrôle d'accès : utilisateur de la même association, super admin,
+        // ou membre propriétaire du paiement.
+        $webUser = Auth::guard('web')->user();
+        $memberAccount = Auth::guard('member')->user();
+
+        if ($webUser) {
+            $estSuperAdmin = method_exists($webUser, 'isSuperAdmin') && $webUser->isSuperAdmin();
+            if (! $estSuperAdmin && (int) $webUser->association_id !== (int) $assocId) {
+                abort(403, 'Ce reçu ne concerne pas votre association.');
+            }
+        } elseif ($memberAccount) {
+            if (! $membre || (int) $membre->id !== (int) $memberAccount->member_id) {
+                abort(403, 'Ce reçu ne vous appartient pas.');
+            }
+        } else {
+            abort(403);
+        }
+
+        $charte = $assocId
+            ? \Modules\Association\Models\Charte::where('association_id', $assocId)->first()
+            : null;
+
+        return view('recu.paiement', [
+            'paiement'     => $paiement,
+            'cotisation'   => $cotisation,
+            'cycle'        => $cycle,
+            'membre'       => $membre,
+            'association'  => $association,
+            'charte'       => $charte,
+            'autoPrint'    => $request->boolean('print'),
+        ]);
     }
 
     /**
@@ -551,6 +617,22 @@ class PaiementController extends Controller
             }
 
             \Illuminate\Support\Facades\DB::commit();
+
+            AuditLog::create([
+                'association_id'    => $assocId,
+                'user_id'           => Auth::id(),
+                'action'            => 'paiement_anticipe',
+                'model_type'        => 'Paiements',
+                'model_id'          => null,
+                'nouvelles_valeurs' => [
+                    'membre_id'       => $validated['member_id'],
+                    'cycle_id'        => $validated['cycle_id'],
+                    'mode'            => $validated['mode_anticipation'],
+                    'total_paye'      => $totalPaye,
+                    'nb_cotisations'  => $cotisationsAPayer->count(),
+                ],
+                'ip_address'        => $request->ip(),
+            ]);
 
             if ($request->wantsJson()) {
                 return response()->json([

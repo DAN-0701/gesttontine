@@ -3,8 +3,11 @@
 namespace Modules\Administration\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Support\PerPage;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
 use Modules\Administration\Models\Notification;
 
 class NotificationController extends Controller
@@ -71,6 +74,40 @@ class NotificationController extends Controller
         return response()->json([
             'notifications' => $notifications,
             'non_lues' => $nonLues,
+        ]);
+    }
+
+    /**
+     * Page complète des notifications, avec filtres et pagination.
+     */
+    public function page(Request $request)
+    {
+        $query = Notification::orderBy('created_at', 'desc');
+        $this->applyScope($query);
+
+        if ($request->filled('etat')) {
+            $request->input('etat') === 'non_lues'
+                ? $query->where('lue', false)
+                : $query->where('lue', true);
+        }
+
+        if ($search = trim((string) $request->input('search'))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('titre', 'like', "%{$search}%")
+                    ->orWhere('message', 'like', "%{$search}%")
+                    ->orWhere('type', 'like', "%{$search}%");
+            });
+        }
+
+        $notifications = $query->paginate(PerPage::resolve($request))->withQueryString();
+
+        return Inertia::render('Notifications/Index', [
+            'notifications' => $notifications,
+            'filters'       => [
+                'search'   => $request->input('search', ''),
+                'etat'     => $request->input('etat', ''),
+                'per_page' => $notifications->perPage(),
+            ],
         ]);
     }
 

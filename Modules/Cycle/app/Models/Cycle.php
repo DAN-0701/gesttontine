@@ -5,6 +5,7 @@ namespace Modules\Cycle\Models;
 use App\Models\Users;
 use App\Traits\BelongsToAssociation;
 use Illuminate\Database\Eloquent\Model;
+use Modules\Association\Models\Devise;
 use Modules\Members\Models\members;
 
 class cycle extends Model
@@ -12,15 +13,22 @@ class cycle extends Model
     use BelongsToAssociation;
     public $timestamps = false;
 
+    protected $casts = [
+        'statuts_autorises' => 'array',
+    ];
+
     protected $fillable = [
         'association_id',
         'cycle_parent_id',
         'libelle',
         'montant_cotisation',
         'montant_caution',
+        'statuts_autorises',
         'periodicite',
         'periodicite_id',
         'devise_id',
+        'devise_code',
+        'devise_symbole',
         'date_debut',
         'date_fin',
         'delai_tolerance_jours',
@@ -33,6 +41,20 @@ class cycle extends Model
     public function createur()
     {
         return $this->belongsTo(Users::class, 'createur_id');
+    }
+
+    public function devise()
+    {
+        return $this->belongsTo(Devise::class, 'devise_id');
+    }
+
+    /**
+     * Symbole de la devise figée dans le cycle, avec repli historique FCFA.
+     */
+    public function getDeviseSymboleAfficheAttribute(): string
+    {
+        return $this->devise_symbole
+            ?: ($this->devise?->symbole ?: ($this->devise_code ?: 'FCFA'));
     }
 
     public function membres()

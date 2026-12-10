@@ -81,7 +81,7 @@
                             </svg>
                         </div>
                         <p class="text-2xl font-bold text-gray-900 mt-2">
-                            {{ formatMoney(cycle.encaisse) }} FCFA
+                            {{ formatMoney(cycle.encaisse) }} {{ deviseLabel }}
                         </p>
                         <div class="w-full bg-gray-200 h-1.5 rounded-full mt-3 overflow-hidden">
                             <div
@@ -107,7 +107,7 @@
                         </p>
                         <div class="h-1.5 mt-3"></div>
                         <p class="text-xs text-gray-500 mt-2">
-                            {{ formatMoney(cycle.montant_retard) }} FCFA non réglés
+                            {{ formatMoney(cycle.montant_retard) }} {{ deviseLabel }} non réglés
                         </p>
                     </div>
 
@@ -120,7 +120,7 @@
                             </svg>
                         </div>
                         <p class="text-2xl font-bold text-gray-900 mt-2">
-                            {{ formatMoney(cycle.montant_penalite) }} FCFA
+                            {{ formatMoney(cycle.montant_penalite) }} {{ deviseLabel }}
                         </p>
                         <div class="h-1.5 mt-3"></div>
                         <p class="text-xs text-gray-500 mt-2">
@@ -137,7 +137,7 @@
                             </svg>
                         </div>
                         <p class="text-2xl font-bold text-gray-900 mt-2">
-                            {{ formatMoney(cycle.cagnotte) }} FCFA
+                            {{ formatMoney(cycle.cagnotte) }} {{ deviseLabel }}
                         </p>
                         <div class="h-1.5 mt-3"></div>
                         <p class="text-xs text-gray-500 mt-2">
@@ -189,10 +189,10 @@
                                     >
                                         <td class="py-3 font-semibold text-gray-900">{{ item.membre }}</td>
                                         <td class="py-3 text-gray-600">{{ item.telephone }}</td>
-                                        <td class="py-3 font-medium">{{ formatMoney(item.reste_du) }} FCFA</td>
+                                        <td class="py-3 font-medium">{{ formatMoney(item.reste_du) }} {{ deviseLabel }}</td>
                                         <td class="py-3">
                                             <span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-600">
-                                                {{ formatMoney(item.penalite) }} FCFA due
+                                                {{ formatMoney(item.penalite) }} {{ deviseLabel }} due
                                             </span>
                                         </td>
                                     </tr>
@@ -229,6 +229,7 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
@@ -244,6 +245,8 @@ const props = defineProps({
 function onCycleChange(newCycleId) {
     router.get('/dashboard', { cycle_id: newCycleId }, { preserveState: true })
 }
+
+const deviseLabel = computed(() => props.cycle?.devise_symbole || 'FCFA')
 
 function getProgressPercentage() {
     if (!props.cycle || !props.cycle.total_attendu || props.cycle.total_attendu === 0) return 0

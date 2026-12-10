@@ -14,6 +14,7 @@ Route::middleware(['web', 'auth:web'])->group(function () {
 // et par les membres connectés (guard member) depuis leurs layouts respectifs.
 Route::middleware(['web', 'auth:web,member'])->group(function () {
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
+    Route::get('/notifications/liste', [NotificationController::class, 'page'])->name('notifications.page');
     Route::post('/notifications/{notification}/lue', [NotificationController::class, 'marquerLue'])->name('notifications.lue');
     Route::post('/notifications/lire-toutes', [NotificationController::class, 'marquerToutesLues'])->name('notifications.lire-toutes');
     Route::delete('/notifications/{notification}', [NotificationController::class, 'destroy'])->name('notifications.destroy');

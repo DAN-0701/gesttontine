@@ -16,9 +16,11 @@ class StatutMembre extends Model
         'code_statut',
         'description_statut',
         'est_defaut',
+        'actif',
     ];
 
     protected $casts = [
         'est_defaut' => 'boolean',
+        'actif' => 'boolean',
     ];
 }

@@ -4,6 +4,7 @@ namespace Modules\Administration\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Modules\Association\Models\ParametrePenalite;
@@ -13,9 +14,9 @@ class ParametrePenaliteController extends Controller
 {
     private const CATEGORIES = ['action', 'condition', 'mode'];
 
-    private function checkPermission(string $permission): void
+    private function checkPermission(string ...$permissions): void
     {
-        $user = auth()->user();
+        $user = Auth::user();
 
         if (!$user) {
             abort(401);
@@ -25,16 +26,20 @@ class ParametrePenaliteController extends Controller
             return;
         }
 
-        if (method_exists($user, 'hasPermission') && $user->hasPermission($permission)) {
-            return;
+        if (method_exists($user, 'hasPermission')) {
+            foreach ($permissions as $permission) {
+                if ($user->hasPermission($permission)) {
+                    return;
+                }
+            }
         }
 
-        abort(403, "Action non autorisée : permission '{$permission}' requise.");
+        abort(403, "Action non autorisée : permission '".implode(' ou ', $permissions)."' requise.");
     }
 
     private function associationId(): int
     {
-        $associationId = auth()->user()?->association_id;
+        $associationId = Auth::user()?->association_id;
 
         if ($associationId === null) {
             abort(403, 'Cette page est réservée aux administrateurs d\'association.');
@@ -45,7 +50,7 @@ class ParametrePenaliteController extends Controller
 
     public function index()
     {
-        $this->checkPermission('parametre_penalite.gerer');
+        $this->checkPermission('parametre_penalite.gerer', 'voir_parametres_penalites');
         $associationId = $this->associationId();
 
         $parametres = ParametrePenalite::visiblesPour($associationId)

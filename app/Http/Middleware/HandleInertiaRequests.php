@@ -32,6 +32,7 @@ class HandleInertiaRequests extends Middleware
                     'association_nom'      => $user->association ? $user->association->nom : null,
                     'is_super_admin'       => method_exists($user, 'isSuperAdmin') ? $user->isSuperAdmin() : ($user->association_id === null),
                     'is_association_admin' => method_exists($user, 'isAssociationAdmin') ? $user->isAssociationAdmin() : ($user->role === 'administrateur'),
+                    'home_path'            => method_exists($user, 'homePath') ? $user->homePath() : '/dashboard',
                     'permissions'          => method_exists($user, 'getPermissionsArray')
                         ? $user->getPermissionsArray()
                         : [],

@@ -198,10 +198,35 @@
                             </div>
                         </template>
 
-                        <!-- 3. Montant total -->
-                        <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
-                            <span class="text-xs font-bold text-emerald-900">3. Montant à régler :</span>
-                            <span class="text-lg font-black text-emerald-800">{{ formatMontant(calculerMontantTotal()) }} FCFA</span>
+                        <!-- 3. Montant (partiel autorisé) -->
+                        <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold text-emerald-900">3. Montant à régler :</span>
+                                <span class="text-lg font-black text-emerald-800">{{ formatMontant(montantSaisi) }} FCFA</span>
+                            </div>
+
+                            <template v-if="paymentTypeObjet === 'cotisation'">
+                                <input
+                                    v-model.number="paymentForm.montant"
+                                    type="number"
+                                    min="1"
+                                    :max="montantMax"
+                                    class="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white text-sm font-bold text-emerald-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                                    placeholder="Montant à payer"
+                                />
+                                <div class="flex items-center justify-between text-[11px]">
+                                    <span class="text-emerald-800">
+                                        Reste dû : <strong>{{ formatMontant(montantMax) }} FCFA</strong>
+                                    </span>
+                                    <span class="text-emerald-700 font-semibold">Paiement partiel accepté</span>
+                                </div>
+                                <p v-if="resteApresPaiement > 0" class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                                    Après ce paiement, il restera <strong>{{ formatMontant(resteApresPaiement) }} FCFA</strong> à régler.
+                                </p>
+                                <p v-else-if="montantSaisi > 0" class="text-[11px] text-emerald-800 bg-emerald-100 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                                    Cette sélection sera entièrement soldée.
+                                </p>
+                            </template>
                         </div>
 
                         <div v-if="paymentError" class="p-3 rounded-lg bg-red-50 text-red-700 text-xs font-semibold">
@@ -216,7 +241,7 @@
                         <button
                             type="button"
                             @click="confirmerPaiement"
-                            :disabled="paymentLoading || calculerMontantTotal() === 0 || !paymentForm.moyen_paiement_id"
+                            :disabled="paymentLoading || montantSaisi <= 0 || montantMax === 0 || !paymentForm.moyen_paiement_id"
                             class="px-5 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
                         >
                             {{ paymentLoading ? 'Redirection...' : 'Confirmer et payer' }}
@@ -229,7 +254,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { Link } from '@inertiajs/vue3'
 import MemberLayout from '@/Layouts/MemberLayout.vue'
 
@@ -261,6 +286,7 @@ const paymentForm = ref({
     mode_paiement: 'un_tour',
     tour_ids: [],
     moyen_paiement_id: props.moyensPaiementEnLigne?.[0]?.id || null,
+    montant: null,
 })
 
 const toursNonRegles = computed(() => {
@@ -304,7 +330,9 @@ function openPayerModal(specificTourId = null) {
         mode_paiement: 'un_tour',
         tour_ids: specificTourId ? [specificTourId] : toursNonRegles.value.slice(0, 1).map(c => c.tour_id),
         moyen_paiement_id: moyensEnLigneList.value[0]?.id || null,
+        montant: null,
     }
+    paymentForm.value.montant = calculerMontantTotal()
     showPaymentModal.value = true
 }
 
@@ -315,6 +343,7 @@ function openCautionModal() {
         mode_paiement: 'un_tour',
         tour_ids: [],
         moyen_paiement_id: moyensEnLigneList.value[0]?.id || null,
+        montant: cautionRestante.value,
     }
     showPaymentModal.value = true
 }
@@ -339,11 +368,42 @@ function calculerMontantTotal() {
     return 0
 }
 
+// Montant maximum correspondant à la sélection (reste dû).
+const montantMax = computed(() => Math.max(0, Number(calculerMontantTotal()) || 0))
+
+const montantSaisi = computed(() => {
+    const valeur = Number(paymentForm.value.montant)
+    return Number.isFinite(valeur) && valeur > 0 ? valeur : 0
+})
+
+const resteApresPaiement = computed(() => Math.max(0, montantMax.value - montantSaisi.value))
+
+// Toute modification de la sélection remet le montant au maximum disponible.
+watch(
+    () => [paymentForm.value.mode_paiement, (paymentForm.value.tour_ids || []).join(',')],
+    () => {
+        paymentForm.value.montant = montantMax.value
+    },
+)
+
 async function confirmerPaiement() {
     if (!paymentForm.value.moyen_paiement_id) {
         paymentError.value = 'Veuillez sélectionner un moyen de paiement.'
         return
     }
+
+    const montant = Number(paymentForm.value.montant)
+
+    if (!Number.isFinite(montant) || montant <= 0) {
+        paymentError.value = 'Veuillez saisir un montant supérieur à 0.'
+        return
+    }
+
+    if (montant > montantMax.value) {
+        paymentError.value = `Le montant ne peut pas dépasser ${formatMontant(montantMax.value)} FCFA.`
+        return
+    }
+
     paymentLoading.value = true
     paymentError.value = ''
 
@@ -361,6 +421,7 @@ async function confirmerPaiement() {
                 moyen_paiement_id: paymentForm.value.moyen_paiement_id,
                 mode_paiement: paymentForm.value.mode_paiement,
                 tour_ids: paymentForm.value.tour_ids,
+                montant: montant,
             })
         })
 

@@ -69,8 +69,8 @@
                             <div>
                                 <h3 class="text-lg font-bold text-gray-900">{{ c.libelle }}</h3>
                                 <p class="text-xs text-gray-500 mt-0.5">
-                                    {{ c.membres_count }} membre(s) · {{ formatMoney(c.montant_cotisation) }} FCFA / {{ c.periodicite }}
-                                    <span v-if="c.montant_caution > 0" class="ml-1.5 text-amber-700 font-semibold">· Caution : {{ formatMoney(c.montant_caution) }} FCFA</span>
+                                    {{ c.membres_count }} membre(s) · {{ formatMoney(c.montant_cotisation) }} {{ c.devise_symbole || 'FCFA' }} / {{ c.periodicite }}
+                                    <span v-if="c.montant_caution > 0" class="ml-1.5 text-amber-700 font-semibold">· Caution : {{ formatMoney(c.montant_caution) }} {{ c.devise_symbole || 'FCFA' }}</span>
                                 </p>
                             </div>
                             <span
@@ -194,13 +194,15 @@
                 </div>
             </div>
 
-            <!-- Pagination (Demande 4 : 5 par page) -->
+            <!-- Pagination -->
             <Pagination
                 v-if="paginationLinks.length"
                 :links="paginationLinks"
                 :from="cyclesPagination?.from"
                 :to="cyclesPagination?.to"
                 :total="cyclesPagination?.total"
+                :per-page="perPage"
+                @update:per-page="changePerPage"
             />
 
             <!-- Confirmation Modal Card (Demande 4) -->
@@ -273,6 +275,7 @@ import { Link, router, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
 import Pagination from '@/Components/Pagination.vue'
+import { formatDateFr } from '@/utils/date'
 
 const props = defineProps({
     cycles: {
@@ -286,6 +289,7 @@ const page = usePage()
 
 const search = ref(props.filters?.search || '')
 const statut = ref(props.filters?.statut || 'tous')
+const perPage = ref(Number(props.filters?.per_page) || 10)
 
 const cyclesPagination = computed(() => {
     return Array.isArray(props.cycles) ? null : props.cycles
@@ -305,8 +309,14 @@ const displayedCycles = computed(() => {
 function handleSearch() {
     router.get('/cycles', {
         search: search.value,
-        statut: statut.value
+        statut: statut.value,
+        per_page: perPage.value,
     }, { preserveState: true })
+}
+
+function changePerPage(value) {
+    perPage.value = Number(value) || 10
+    handleSearch()
 }
 
 const canCreateCycle = computed(() => {
@@ -436,13 +446,6 @@ function formatMoney(amount) {
 }
 
 function formatDate(dateStr) {
-    if (!dateStr) return '—'
-    const d = new Date(dateStr)
-    if (isNaN(d.getTime())) return dateStr
-    return d.toLocaleDateString('fr-FR', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric'
-    })
+    return formatDateFr(dateStr, '—')
 }
 </script>

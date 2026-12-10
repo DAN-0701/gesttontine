@@ -106,9 +106,9 @@
             <!-- Dernières opérations d'audit -->
             <div class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
                 <div class="flex items-center justify-between pb-3 border-b border-gray-100">
-                    <h2 class="text-base font-bold text-gray-900">Journal d'Audit Récent (Opérations Sensibles)</h2>
+                    <h2 class="text-base font-bold text-gray-900">Dernières modifications du système</h2>
                     <Link href="/super-admin/audit-logs" class="text-xs text-[#1B6B4A] hover:underline font-bold">
-                        Consulter tout le journal →
+                        Consulter tout l'historique →
                     </Link>
                 </div>
 
@@ -125,10 +125,10 @@
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
                             <tr v-for="log in recentLogs" :key="log.id" class="hover:bg-gray-50">
-                                <td class="p-3 text-gray-500">{{ log.created_at }}</td>
+                                <td class="p-3 text-gray-500">{{ formatDateTimeFr(log.created_at) }}</td>
                                 <td class="p-3 font-semibold">{{ log.association ? log.association.nom : 'Plateforme' }}</td>
                                 <td class="p-3">{{ log.user ? log.user.name : 'Système' }}</td>
-                                <td class="p-3 font-mono text-[11px] font-bold text-gray-900">{{ log.action }}</td>
+                                <td class="p-3 font-semibold text-gray-900">{{ actionLabel(log.action) }}</td>
                                 <td class="p-3 text-gray-400 font-mono">{{ log.ip_address || '-' }}</td>
                             </tr>
                         </tbody>
@@ -143,6 +143,8 @@
 import { Link } from '@inertiajs/vue3'
 import { LayoutDashboard, Building2, Users, RefreshCw, Wallet } from 'lucide-vue-next'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import { formatDateTimeFr } from '@/utils/date'
+import { actionLabel } from '@/utils/labels'
 
 defineProps({
     stats: Object,

@@ -30,7 +30,7 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100">
-                            <tr v-for="sub in souscriptions" :key="sub.id" class="hover:bg-gray-50">
+                            <tr v-for="sub in souscriptionsList" :key="sub.id" class="hover:bg-gray-50">
                                 <td class="px-4 py-3">
                                     <div class="font-bold text-gray-900">{{ sub.prenom }} {{ sub.nom }}</div>
                                     <div class="text-xs text-gray-500">{{ sub.email }}</div>
@@ -110,13 +110,24 @@
                                     </div>
                                 </td>
                             </tr>
-                            <tr v-if="!souscriptions || !souscriptions.length">
+                            <tr v-if="souscriptionsList.length === 0">
                                 <td colspan="7" class="px-4 py-8 text-center text-gray-500">
                                     Aucune souscription enregistrée pour le moment.
                                 </td>
                             </tr>
                         </tbody>
                     </table>
+                </div>
+
+                <div class="px-4 pb-4">
+                    <Pagination
+                        :links="souscriptions.links"
+                        :from="souscriptions.from"
+                        :to="souscriptions.to"
+                        :total="souscriptions.total"
+                        :per-page="souscriptions.per_page"
+                        @update:per-page="changePerPage"
+                    />
                 </div>
             </div>
         </div>
@@ -195,10 +206,11 @@
 import { ref, computed } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
 
 const props = defineProps({
     souscriptions: {
-        type: Array,
+        type: [Array, Object],
         default: () => [],
     },
     abonnements: {
@@ -206,6 +218,18 @@ const props = defineProps({
         default: () => [],
     },
 })
+
+const souscriptionsList = computed(() =>
+    Array.isArray(props.souscriptions) ? props.souscriptions : (props.souscriptions?.data || [])
+)
+
+function changePerPage(value) {
+    router.get('/super-admin/souscriptions', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
+}
 
 const showModal = ref(false)
 const form = useForm({

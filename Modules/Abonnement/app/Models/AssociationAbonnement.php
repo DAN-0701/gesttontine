@@ -15,6 +15,8 @@ class AssociationAbonnement extends Model
         'date_debut',
         'date_fin',
         'statut',
+        'type_changement',
+        'ancien_abonnement_id',
     ];
 
     protected $casts = [
@@ -30,5 +32,10 @@ class AssociationAbonnement extends Model
     public function abonnement()
     {
         return $this->belongsTo(Abonnement::class, 'abonnement_id');
+    }
+
+    public function ancienAbonnement()
+    {
+        return $this->belongsTo(Abonnement::class, 'ancien_abonnement_id');
     }
 }

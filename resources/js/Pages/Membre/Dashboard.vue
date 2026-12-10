@@ -121,14 +121,21 @@
                             <p class="text-xs font-bold text-gray-900">Charte de l'association</p>
                             <p class="text-[11px] text-gray-500 mt-0.5">Règles et statuts de la tontine</p>
                         </div>
-                        <a
-                            v-if="charte && charte.doc_charte"
-                            :href="`/storage/${charte.doc_charte}`"
-                            target="_blank"
-                            class="px-3 py-1.5 rounded-lg bg-white border border-gray-300 text-xs font-bold text-gray-800 hover:bg-gray-50"
-                        >
-                            Télécharger PDF
-                        </a>
+                        <div v-if="charte && charte.doc_charte" class="flex items-center gap-2">
+                            <a
+                                :href="`/membre/documents/charte`"
+                                target="_blank"
+                                class="px-3 py-1.5 rounded-lg bg-white border border-gray-300 text-xs font-bold text-gray-800 hover:bg-gray-50"
+                            >
+                                Consulter
+                            </a>
+                            <a
+                                :href="`/membre/documents/charte?download=1`"
+                                class="px-3 py-1.5 rounded-lg bg-[#1B6B4A] text-xs font-bold text-white hover:bg-[#155A3E]"
+                            >
+                                Télécharger
+                            </a>
+                        </div>
                         <span v-else class="text-[11px] text-gray-400 italic">Non renseigné</span>
                     </div>
 
@@ -138,14 +145,21 @@
                             <p class="text-xs font-bold text-gray-900">Organigramme</p>
                             <p class="text-[11px] text-gray-500 mt-0.5">Membres du bureau et responsables</p>
                         </div>
-                        <a
-                            v-if="charte && charte.doc_organigramme"
-                            :href="`/storage/${charte.doc_organigramme}`"
-                            target="_blank"
-                            class="px-3 py-1.5 rounded-lg bg-white border border-gray-300 text-xs font-bold text-gray-800 hover:bg-gray-50"
-                        >
-                            Télécharger PDF
-                        </a>
+                        <div v-if="charte && charte.doc_organigramme" class="flex items-center gap-2">
+                            <a
+                                :href="`/membre/documents/organigramme`"
+                                target="_blank"
+                                class="px-3 py-1.5 rounded-lg bg-white border border-gray-300 text-xs font-bold text-gray-800 hover:bg-gray-50"
+                            >
+                                Consulter
+                            </a>
+                            <a
+                                :href="`/membre/documents/organigramme?download=1`"
+                                class="px-3 py-1.5 rounded-lg bg-[#1B6B4A] text-xs font-bold text-white hover:bg-[#155A3E]"
+                            >
+                                Télécharger
+                            </a>
+                        </div>
                         <span v-else class="text-[11px] text-gray-400 italic">Non renseigné</span>
                     </div>
                 </div>

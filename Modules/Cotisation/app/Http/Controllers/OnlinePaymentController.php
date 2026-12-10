@@ -44,6 +44,7 @@ class OnlinePaymentController extends Controller
             'mode_paiement' => 'nullable|in:un_tour,plusieurs_tours,tout_cycle',
             'tour_ids' => 'nullable|array',
             'tour_ids.*' => 'exists:tours,id',
+            'montant' => 'nullable|numeric|min:1',
         ]);
 
         $typeObjet = $validated['type_objet'] ?? 'cotisation';
@@ -124,6 +125,21 @@ class OnlinePaymentController extends Controller
 
             if (empty($cotisationIds) || $montantTotal <= 0) {
                 return response()->json(['message' => 'Toutes les cotisations sélectionnées sont déjà réglées.'], 400);
+            }
+
+            // Paiement partiel : le membre peut régler une partie du reste dû.
+            // Le reliquat reste dû sur la (ou les) cotisation(s) et la
+            // cotisation passe au statut "partielle".
+            if (! empty($validated['montant'])) {
+                $montantDemande = (float) $validated['montant'];
+
+                if ($montantDemande > $montantTotal) {
+                    return response()->json([
+                        'message' => 'Le montant saisi dépasse le reste dû (' . number_format($montantTotal, 0, ',', ' ') . ' FCFA).',
+                    ], 422);
+                }
+
+                $montantTotal = $montantDemande;
             }
 
             $description = "Cotisation(s) {$cycle->libelle} (".count($cotisationIds).' tour(s))';
@@ -385,7 +401,16 @@ class OnlinePaymentController extends Controller
                     $typePaiement = 'anticipe_total';
                 }
 
+                // Le montant réellement payé peut être partiel : on le répartit
+                // sur les cotisations sélectionnées, de la plus ancienne à la
+                // plus récente. Le reliquat éventuel reste dû.
+                $montantRestantADistribuer = (float) $tx->montant;
+
                 foreach ($cotisationIds as $cotId) {
+                    if ($montantRestantADistribuer <= 0) {
+                        break;
+                    }
+
                     $cotisation = Cotisation::withoutGlobalScopes()->lockForUpdate()->find($cotId);
                     if (! $cotisation) {
                         continue;
@@ -396,11 +421,13 @@ class OnlinePaymentController extends Controller
                         continue;
                     }
 
+                    $aPayer = min($reste, $montantRestantADistribuer);
+
                     Paiements::create([
                         'association_id' => $tx->association_id,
                         'type_paiement' => $typePaiement,
                         'cotisation_id' => $cotisation->id,
-                        'montant' => $reste,
+                        'montant' => $aPayer,
                         'date_paiement' => now()->toDateString(),
                         'mode' => $modeNom,
                         'moyen_paiement_id' => $tx->moyen_paiement_id,
@@ -410,9 +437,13 @@ class OnlinePaymentController extends Controller
                         'enregistre_par' => null,
                     ]);
 
-                    $cotisation->montant_paye = $cotisation->montant_attendu;
-                    $cotisation->statut = 'payee';
+                    $cotisation->montant_paye += $aPayer;
+                    $cotisation->statut = $cotisation->montant_paye >= $cotisation->montant_attendu
+                        ? 'payee'
+                        : 'partielle';
                     $cotisation->save();
+
+                    $montantRestantADistribuer -= $aPayer;
                 }
             }
 

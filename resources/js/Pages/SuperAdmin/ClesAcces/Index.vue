@@ -37,20 +37,41 @@
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
                             <tr v-for="c in cles.data" :key="c.id" class="hover:bg-gray-50">
-                                <td class="p-3.5 font-mono font-bold text-gray-900">{{ c.cle }}</td>
+                                <td class="p-3.5">
+                                    <div class="flex items-center gap-2">
+                                        <span class="font-mono font-bold text-gray-900">
+                                            {{ revelees[c.id] ? c.cle : masquerCle(c.cle) }}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            @click="toggleReveal(c)"
+                                            class="px-2 py-0.5 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold text-[10px]"
+                                            :title="revelees[c.id] ? 'Masquer la clé' : 'Réafficher la clé'"
+                                        >
+                                            {{ revelees[c.id] ? 'Masquer' : 'Révéler' }}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            @click="copierCle(c)"
+                                            class="px-2 py-0.5 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold text-[10px]"
+                                        >
+                                            {{ copieId === c.id ? 'Copiée ✓' : 'Copier' }}
+                                        </button>
+                                    </div>
+                                </td>
                                 <td class="p-3.5">
                                     <span :class="[
                                         'px-2.5 py-0.5 rounded-full text-[10px] font-bold capitalize',
                                         c.statut === 'non_utilise' ? 'bg-emerald-100 text-emerald-800' :
                                         c.statut === 'utilise' ? 'bg-blue-100 text-blue-800' : 'bg-red-100 text-red-800'
                                     ]">
-                                        {{ c.statut }}
+                                        {{ c.statut === 'non_utilise' ? 'non utilisée' : (c.statut === 'utilise' ? 'utilisée' : 'révoquée') }}
                                     </span>
                                 </td>
                                 <td class="p-3.5 font-semibold text-gray-800">
                                     {{ c.association ? c.association.nom : 'Non encore attribuée' }}
                                 </td>
-                                <td class="p-3.5 text-gray-500">{{ c.created_at }}</td>
+                                <td class="p-3.5 text-gray-500">{{ formatDateFr(c.created_at) }}</td>
                                 <td class="p-3.5 text-right">
                                     <button
                                         v-if="c.statut === 'non_utilise'"
@@ -69,21 +90,77 @@
                 <div v-if="cles.data.length === 0" class="p-12 text-center text-gray-400 text-sm">
                     Aucune clé d'accès générée.
                 </div>
+
+                <div class="px-4 pb-4">
+                    <Pagination
+                        :links="cles.links"
+                        :from="cles.from"
+                        :to="cles.to"
+                        :total="cles.total"
+                        :per-page="cles.per_page"
+                        @update:per-page="changePerPage"
+                    />
+                </div>
             </div>
         </div>
     </SuperAdminLayout>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, reactive } from 'vue'
 import { router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
+import { formatDateFr } from '@/utils/date'
 
 defineProps({
     cles: Object,
 })
 
 const nombreCles = ref(1)
+const revelees = reactive({})
+const copieId = ref(null)
+
+function masquerCle(cle) {
+    if (!cle) return '—'
+    return '••••-••••-••••'
+}
+
+function toggleReveal(cle) {
+    revelees[cle.id] = !revelees[cle.id]
+}
+
+async function copierCle(cle) {
+    if (!cle.cle) return
+
+    try {
+        await navigator.clipboard.writeText(cle.cle)
+        copieId.value = cle.id
+        setTimeout(() => {
+            if (copieId.value === cle.id) copieId.value = null
+        }, 2000)
+    } catch (e) {
+        // Repli pour les navigateurs sans API clipboard.
+        const input = document.createElement('textarea')
+        input.value = cle.cle
+        document.body.appendChild(input)
+        input.select()
+        document.execCommand('copy')
+        document.body.removeChild(input)
+        copieId.value = cle.id
+        setTimeout(() => {
+            if (copieId.value === cle.id) copieId.value = null
+        }, 2000)
+    }
+}
+
+function changePerPage(value) {
+    router.get('/super-admin/cles-acces', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
+}
 
 function genererCles() {
     router.post('/super-admin/cles-acces', {

@@ -49,8 +49,8 @@ class AssociationRegistrationController extends Controller
             'cle_acces.required' => 'La clé d\'accès entreprise est obligatoire.',
         ]);
 
-        // Vérifier la clé d'accès
-        $cle = CleAcces::where('cle', $validated['cle_acces'])->first();
+        // Vérifier la clé d'accès (recherche par hash, jamais par valeur en clair)
+        $cle = CleAcces::findByCle($validated['cle_acces']);
 
         if (!$cle) {
             return back()->withErrors(['cle_acces' => 'Cette clé d\'accès est invalide.']);
@@ -231,6 +231,19 @@ class AssociationRegistrationController extends Controller
                 'contenu_organigramme' => $validated['contenu_organigramme'] ?? null,
             ]);
         }
+
+        AuditLog::create([
+            'association_id'    => $association->id,
+            'user_id'           => Auth::id(),
+            'action'            => 'creation_charte_association',
+            'model_type'        => 'Association',
+            'model_id'          => $association->id,
+            'nouvelles_valeurs' => [
+                'doc_charte'       => (bool) $docChartePath,
+                'doc_organigramme' => (bool) $docOrgaPath,
+            ],
+            'ip_address'        => $request->ip(),
+        ]);
 
         return redirect()->route('login')->with('success', 'Votre association et le compte administrateur ont été créés avec succès ! Vous pouvez maintenant vous connecter.');
     }

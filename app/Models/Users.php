@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Modules\Cotisation\Models\Paiements;
@@ -17,7 +18,7 @@ use App\Traits\BelongsToAssociation;
 
 class Users extends Authenticatable
 {
-    use HasFactory, Notifiable, BelongsToAssociation;
+    use HasFactory, Notifiable, SoftDeletes, BelongsToAssociation;
 
     protected $table = 'users';
 
@@ -99,6 +100,49 @@ class Users extends Authenticatable
         return $this->association_id === null;
     }
 
+    /**
+     * Rôle effectif de l'utilisateur.
+     *
+     * Règle de priorité : un rôle créé par l'association et portant le même nom
+     * qu'un rôle global prend le dessus pour les utilisateurs de cette association.
+     */
+    public function effectiveRole(): ?Role
+    {
+        if (! $this->role_id) {
+            return null;
+        }
+
+        $assigned = Role::withoutGlobalScopes()
+            ->where('id', $this->role_id)
+            ->whereNull('deleted_at')
+            ->first();
+
+        if (! $assigned) {
+            return null;
+        }
+
+        // Un rôle de l'association portant le même nom que le rôle assigné
+        // (généralement global) est prioritaire au sein de cette association.
+        if ($this->association_id !== null) {
+            $override = Role::withoutGlobalScopes()
+                ->where('association_id', $this->association_id)
+                ->where('nom', $assigned->nom)
+                ->whereNull('deleted_at')
+                ->where('statut', true)
+                ->first();
+
+            if ($override) {
+                return $override;
+            }
+        }
+
+        if (! $assigned->statut) {
+            return null;
+        }
+
+        return $assigned;
+    }
+
     public function isAssociationAdmin(): bool
     {
         if ($this->isSuperAdmin()) {
@@ -107,10 +151,10 @@ class Users extends Authenticatable
         if ($this->role === 'administrateur') {
             return true;
         }
-        if ($this->roleModel && strtolower($this->roleModel->nom) === 'administrateur') {
-            return true;
-        }
-        return false;
+
+        $role = $this->effectiveRole();
+
+        return $role !== null && strtolower($role->nom) === 'administrateur';
     }
 
     /**
@@ -154,9 +198,10 @@ class Users extends Authenticatable
         }
 
         // 3. Vérification via le rôle dynamique (table roles_permissions)
-        if ($this->role_id) {
+        $effectiveRole = $this->effectiveRole();
+        if ($effectiveRole) {
             $hasRolePerm = Role::withoutGlobalScopes()
-                ->where('id', $this->role_id)
+                ->where('id', $effectiveRole->id)
                 ->whereHas('permissions', fn($q) => $q->withoutGlobalScopes()->where('nom', $permissionNom))
                 ->exists();
             if ($hasRolePerm) {
@@ -173,6 +218,7 @@ class Users extends Authenticatable
                 'creer_utilisateur', 'changer_beneficiaire',
                 'consulter_moyens_paiement',
                 'penalite.consulter',
+                'voir_membres', 'voir_cycles', 'voir_cotisations', 'voir_utilisateurs',
                 'consulter' => true,
                 default => false,
             },
@@ -181,11 +227,47 @@ class Users extends Authenticatable
                 'payer_penalite', 'utiliser_caution',
                 'penalite.consulter', 'penalite.appliquer', 'penalite.annuler',
                 'consulter_moyens_paiement',
+                'voir_membres', 'voir_cycles', 'voir_cotisations',
                 'consulter' => true,
                 default => false,
             },
             default => false,
         };
+    }
+
+    /**
+     * Première page accessible à l'utilisateur après connexion.
+     *
+     * L'administrateur de l'association voit le tableau de bord ; un rôle
+     * limité (par exemple un auditeur sans droit cycle) est redirigé vers
+     * le premier écran qu'il est autorisé à consulter.
+     */
+    public function homePath(): string
+    {
+        if ($this->isSuperAdmin()) {
+            return '/super-admin/dashboard';
+        }
+
+        if ($this->force_password_change) {
+            return '/mot-de-passe-obligatoire';
+        }
+
+        $candidates = [
+            'voir_cycles'           => '/dashboard',
+            'voir_membres'          => '/membres',
+            'voir_cotisations'      => '/cotisations',
+            'penalite.consulter'    => '/penalites',
+            'voir_utilisateurs'     => '/utilisateurs',
+            'voir_moyens_paiement'  => '/administration/moyens-paiement',
+        ];
+
+        foreach ($candidates as $permission => $path) {
+            if ($this->hasPermission($permission)) {
+                return $path;
+            }
+        }
+
+        return '/dashboard';
     }
 
     /**
@@ -204,6 +286,11 @@ class Users extends Authenticatable
             'creer_utilisateur', 'changer_beneficiaire',
             'penalite.consulter', 'penalite.appliquer', 'penalite.annuler',
             'parametre_penalite.gerer', 'regle_penalite.gerer',
+            'voir_membres', 'voir_cycles', 'voir_cotisations', 'voir_utilisateurs',
+            'voir_roles', 'voir_statuts_membres', 'voir_statuts_utilisateurs',
+            'voir_types_pieces', 'voir_periodicites', 'voir_devises', 'voir_charte',
+            'voir_abonnement', 'voir_moyens_paiement', 'voir_parametres_penalites',
+            'voir_regles_penalites',
             'consulter',
         ];
 

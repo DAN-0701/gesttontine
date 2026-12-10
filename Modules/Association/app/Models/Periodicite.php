@@ -18,9 +18,11 @@ class Periodicite extends Model
         'duree_jours',
         'duree_mois',
         'est_defaut',
+        'actif',
     ];
 
     protected $casts = [
         'est_defaut' => 'boolean',
+        'actif' => 'boolean',
     ];
 }

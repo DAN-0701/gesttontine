@@ -16,3 +16,6 @@ Artisan::command('inspire', function () {
 | l'avancement des tours et la clôture automatique des cycles.
 */
 Schedule::command('cycles:update')->everyMinute();
+
+// Vérification quotidienne des abonnements (rappels 30/15/7/1 jours + suspension)
+Schedule::command('abonnements:verifier')->dailyAt('08:00');

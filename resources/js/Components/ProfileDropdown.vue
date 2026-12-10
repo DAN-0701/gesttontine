@@ -264,16 +264,19 @@ const currentUser = computed(() => {
         return page.props.auth.member
     }
     return {
-        id: 1,
-        name: 'Super Admin',
-        email: 'superadmin@gesttontine.com',
-        role: 'administrateur',
-        is_super_admin: true,
+        id: null,
+        name: 'Utilisateur',
+        email: '',
+        role: null,
+        is_super_admin: false,
     }
 })
 
 const roleLabel = computed(() => {
-    if (isMember.value) return 'Membre Participant'
+    if (isMember.value) {
+        const statut = currentUser.value.statut
+        return statut ? `Membre · ${statut}` : 'Membre'
+    }
     if (currentUser.value.is_super_admin) return 'Super Administrateur'
     if (currentUser.value.role === 'administrateur') return 'Administrateur'
     if (currentUser.value.role === 'gestionnaire') return 'Gestionnaire'

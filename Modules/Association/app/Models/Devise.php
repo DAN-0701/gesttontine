@@ -55,19 +55,25 @@ class Devise extends Model
     }
 
     /**
-     * Devise par défaut d'une association
+     * Devise active (unique) d'une association.
+     *
+     * Lot 12a : une seule devise est active par association. On privilégie le
+     * pivot marqué par défaut, puis le premier pivot actif, puis XOF, puis la
+     * première devise globale active.
      */
     public static function defautPourAssociation(?int $associationId): ?self
     {
         if ($associationId) {
-            $defautPivot = AssociationDevise::where('association_id', $associationId)
-                ->where('est_defaut', true)
+            $pivots = AssociationDevise::where('association_id', $associationId)
                 ->where('est_actif', true)
                 ->with('devise')
-                ->first();
+                ->get();
 
-            if ($defautPivot && $defautPivot->devise && $defautPivot->devise->statut === 'actif') {
-                return $defautPivot->devise;
+            $defautPivot = $pivots->first(fn ($p) => $p->est_defaut);
+            $pivot = $defautPivot ?: $pivots->first();
+
+            if ($pivot && $pivot->devise && $pivot->devise->statut === 'actif') {
+                return $pivot->devise;
             }
         }
 
@@ -76,5 +82,13 @@ class Devise extends Model
             ->where('code_devise', 'XOF')
             ->first()
             ?? self::whereNull('association_id')->where('statut', 'actif')->first();
+    }
+
+    /**
+     * Alias explicite utilisé par les cycles et l'écran des devises.
+     */
+    public static function activePourAssociation(?int $associationId): ?self
+    {
+        return self::defautPourAssociation($associationId);
     }
 }

@@ -8,7 +8,7 @@
 
             <div class="grid md:grid-cols-2 gap-6">
                 <div
-                    v-for="c in cautions"
+                    v-for="c in cautionsList"
                     :key="c.id"
                     class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4"
                 >
@@ -41,22 +41,49 @@
                 </div>
             </div>
 
-            <div v-if="cautions.length === 0" class="bg-white rounded-2xl border border-gray-200 p-12 text-center text-gray-400 text-sm">
+            <div v-if="cautionsList.length === 0" class="bg-white rounded-2xl border border-gray-200 p-12 text-center text-gray-400 text-sm">
                 Aucune caution enregistrée.
+            </div>
+
+            <div v-if="cautionsPagination" class="bg-white rounded-2xl border border-gray-200 shadow-2xs px-4 pb-4">
+                <Pagination
+                    :links="cautions.links"
+                    :from="cautions.from"
+                    :to="cautions.to"
+                    :total="cautions.total"
+                    :per-page="cautions.per_page"
+                    @update:per-page="changePerPage"
+                />
             </div>
         </div>
     </MemberLayout>
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import { router } from '@inertiajs/vue3'
 import MemberLayout from '@/Layouts/MemberLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
 
-defineProps({
-    cautions: Array,
+const props = defineProps({
+    cautions: [Array, Object],
 })
+
+const cautionsPagination = computed(() => !Array.isArray(props.cautions) ? props.cautions : null)
+const cautionsList = computed(() =>
+    Array.isArray(props.cautions) ? props.cautions : (props.cautions?.data || [])
+)
 
 function formatMontant(v) {
     if (!v) return '0'
     return Number(v).toLocaleString('fr-FR')
+}
+
+function changePerPage(value) {
+    router.get('/membre/cautions', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
 }
 </script>

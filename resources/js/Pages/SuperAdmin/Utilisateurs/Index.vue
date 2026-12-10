@@ -35,15 +35,36 @@
                 <div v-if="users.data.length === 0" class="p-12 text-center text-gray-400 text-sm">
                     Aucun utilisateur trouvé.
                 </div>
+
+                <div class="px-4 pb-4">
+                    <Pagination
+                        :links="users.links"
+                        :from="users.from"
+                        :to="users.to"
+                        :total="users.total"
+                        :per-page="users.per_page"
+                        @update:per-page="changePerPage"
+                    />
+                </div>
             </div>
         </div>
     </SuperAdminLayout>
 </template>
 
 <script setup>
+import { router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
 
 defineProps({
     users: Object,
 })
+
+function changePerPage(value) {
+    router.get('/super-admin/utilisateurs', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
+}
 </script>

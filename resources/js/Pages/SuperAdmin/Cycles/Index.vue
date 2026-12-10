@@ -29,7 +29,7 @@
                                 <td class="p-3.5 font-bold">{{ formatMontant(c.montant_cotisation) }} FCFA</td>
                                 <td class="p-3.5 capitalize">{{ c.periodicite }}</td>
                                 <td class="p-3.5">{{ c.membres_count }} participants</td>
-                                <td class="p-3.5 text-gray-500">{{ c.date_debut }} → {{ c.date_fin }}</td>
+                                <td class="p-3.5 text-gray-500">{{ formatDateFr(c.date_debut) }} → {{ formatDateFr(c.date_fin) }}</td>
                                 <td class="p-3.5">
                                     <span :class="[
                                         'px-2 py-0.5 rounded-full text-[10px] font-bold capitalize',
@@ -47,17 +47,39 @@
                 <div v-if="cycles.data.length === 0" class="p-12 text-center text-gray-400 text-sm">
                     Aucun cycle trouvé.
                 </div>
+
+                <div class="px-4 pb-4">
+                    <Pagination
+                        :links="cycles.links"
+                        :from="cycles.from"
+                        :to="cycles.to"
+                        :total="cycles.total"
+                        :per-page="cycles.per_page"
+                        @update:per-page="changePerPage"
+                    />
+                </div>
             </div>
         </div>
     </SuperAdminLayout>
 </template>
 
 <script setup>
+import { router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
+import { formatDateFr } from '@/utils/date'
 
 defineProps({
     cycles: Object,
 })
+
+function changePerPage(value) {
+    router.get('/super-admin/cycles', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
+}
 
 function formatMontant(v) {
     if (!v) return '0'

@@ -11,6 +11,7 @@ class SouscriptionAbonnement extends Model
 
     protected $fillable = [
         'abonnement_id',
+        'association_id',
         'nom',
         'prenom',
         'email',
@@ -35,5 +36,10 @@ class SouscriptionAbonnement extends Model
     public function cleAcces()
     {
         return $this->belongsTo(CleAcces::class, 'cle_acces_id');
+    }
+
+    public function association()
+    {
+        return $this->belongsTo(\Modules\Association\Models\Association::class, 'association_id');
     }
 }

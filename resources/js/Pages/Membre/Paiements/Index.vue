@@ -22,8 +22,8 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
-                            <tr v-for="p in paiements" :key="p.id" class="hover:bg-gray-50">
-                                <td class="p-3.5">{{ p.date_paiement }}</td>
+                            <tr v-for="p in paiementsList" :key="p.id" class="hover:bg-gray-50">
+                                <td class="p-3.5">{{ formatDateFr(p.date_paiement, '—') }}</td>
                                 <td class="p-3.5 font-bold text-gray-900">{{ p.cycle ? p.cycle.libelle : '-' }}</td>
                                 <td class="p-3.5">Tour n° {{ p.tour ? p.tour.numero : '-' }}</td>
                                 <td class="p-3.5 font-black text-emerald-700">{{ formatMontant(p.montant) }} FCFA</td>
@@ -50,8 +50,19 @@
                     </table>
                 </div>
 
-                <div v-if="paiements.length === 0" class="p-12 text-center text-gray-400 text-sm">
+                <div v-if="paiementsList.length === 0" class="p-12 text-center text-gray-400 text-sm">
                     Aucun paiement enregistré pour l'instant.
+                </div>
+
+                <div class="px-4 pb-4">
+                    <Pagination
+                        :links="paiements.links"
+                        :from="paiements.from"
+                        :to="paiements.to"
+                        :total="paiements.total"
+                        :per-page="paiements.per_page"
+                        @update:per-page="changePerPage"
+                    />
                 </div>
             </div>
         </div>
@@ -59,11 +70,19 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import { router } from '@inertiajs/vue3'
 import MemberLayout from '@/Layouts/MemberLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
+import { formatDateFr } from '@/utils/date'
 
-defineProps({
-    paiements: Array,
+const props = defineProps({
+    paiements: [Array, Object],
 })
+
+const paiementsList = computed(() =>
+    Array.isArray(props.paiements) ? props.paiements : (props.paiements?.data || [])
+)
 
 function formatMontant(v) {
     if (!v) return '0'
@@ -71,6 +90,14 @@ function formatMontant(v) {
 }
 
 function imprimerRecu(p) {
-    window.print()
+    window.open(`/membre/paiements/${p.id}/recu?print=1`, '_blank')
+}
+
+function changePerPage(value) {
+    router.get('/membre/paiements', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
 }
 </script>

@@ -83,15 +83,35 @@
                                 <td class="py-3.5 pr-3 font-bold text-gray-900">{{ u.name }}</td>
                                 <td class="py-3.5 pr-3 text-gray-600 font-mono">{{ u.email }}</td>
                                 <td class="py-3.5 pr-3">
-                                    <span :class="['inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold capitalize', roleBadgeClass(u.role)]">
+                                    <select
+                                        v-if="isAdmin"
+                                        :value="u.role_id"
+                                        @change="updateRole(u, $event)"
+                                        class="px-2.5 py-1.5 border border-gray-200 rounded-lg text-[11px] font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize cursor-pointer"
+                                        title="Modifier le rôle directement"
+                                    >
+                                        <option v-for="r in rolesList" :key="r.id" :value="r.id">{{ r.nom }}</option>
+                                        <option v-if="u.role_id && !rolesList.some(r => r.id === u.role_id)" :value="u.role_id">{{ u.role }}</option>
+                                    </select>
+                                    <span v-else :class="['inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold capitalize', roleBadgeClass(u.role)]">
                                         <Shield class="w-3 h-3" />
                                         <span>{{ u.role }}</span>
                                     </span>
+                                    <span
+                                        v-if="u.role_actif === false"
+                                        class="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-800 align-middle"
+                                        title="Le rôle de cet utilisateur est suspendu"
+                                    >
+                                        Rôle suspendu
+                                    </span>
                                 </td>
                                 <td class="py-3.5 pr-3">
-                                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">
-                                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                        {{ u.statut_nom || 'Actif' }}
+                                    <span :class="[
+                                        'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border',
+                                        statutStyle(u.statut_code).badge
+                                    ]">
+                                        <span :class="['w-1.5 h-1.5 rounded-full', statutStyle(u.statut_code).dot]"></span>
+                                        {{ u.statut_nom || statutLabel(u.statut_code) }}
                                     </span>
                                 </td>
                                 <td class="py-3.5 pr-3 text-gray-500">
@@ -107,24 +127,39 @@
                                     </span>
                                 </td>
                                 <td class="py-3.5 text-right">
-                                    <div v-if="isAdmin" class="inline-flex items-center gap-1.5">
-                                        <button
-                                            type="button"
-                                            @click="openRoleModal(u)"
-                                            class="inline-flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 hover:bg-amber-100 font-bold px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                                    <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                        <template v-if="isAdmin">
+                                            <button
+                                                type="button"
+                                                @click="openRoleModal(u)"
+                                                class="inline-flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 hover:bg-amber-100 font-bold px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                                            >
+                                                <ShieldCheck class="w-3.5 h-3.5" />
+                                                <span>Rôle</span>
+                                            </button>
+                                            <Link
+                                                :href="`/administration/utilisateurs/${u.id}/permissions`"
+                                                class="inline-flex items-center gap-1 text-[11px] text-[#1B6B4A] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 transition-colors"
+                                            >
+                                                <SlidersHorizontal class="w-3.5 h-3.5" />
+                                                <span>Droits</span>
+                                            </Link>
+                                        </template>
+                                        <!-- Select de statut rapide (permission de modification des utilisateurs) -->
+                                        <select
+                                            v-if="canManageUsers"
+                                            :value="u.statut_id ?? ''"
+                                            @change="updateStatut(u, $event)"
+                                            class="px-2 py-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] cursor-pointer"
+                                            title="Changer le statut de cet utilisateur"
                                         >
-                                            <ShieldCheck class="w-3.5 h-3.5" />
-                                            <span>Rôle</span>
-                                        </button>
-                                        <Link
-                                            :href="`/administration/utilisateurs/${u.id}/permissions`"
-                                            class="inline-flex items-center gap-1 text-[11px] text-[#1B6B4A] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 transition-colors"
-                                        >
-                                            <SlidersHorizontal class="w-3.5 h-3.5" />
-                                            <span>Droits</span>
-                                        </Link>
+                                            <option v-if="!u.statut_id" value="" disabled>—</option>
+                                            <option v-for="s in statutsQuickList" :key="s.id" :value="s.id">
+                                                {{ s.description_statut || s.code_statut }}
+                                            </option>
+                                        </select>
+                                        <span v-if="!isAdmin && !canManageUsers" class="text-xs text-gray-400 font-medium">Standard</span>
                                     </div>
-                                    <span v-else class="text-xs text-gray-400 font-medium">Standard</span>
                                 </td>
                             </tr>
                             <tr v-if="filteredUsers.length === 0">
@@ -135,40 +170,35 @@
                         </tbody>
                     </table>
                 </div>
+
+                <Pagination
+                    v-if="usersPagination && usersPagination.total > 0"
+                    :links="usersPagination.links"
+                    :from="usersPagination.from"
+                    :to="usersPagination.to"
+                    :total="usersPagination.total"
+                    :per-page="usersPagination.per_page"
+                    @update:per-page="changePerPage"
+                />
             </div>
 
             <!-- SECTION 2 : Statuts Utilisateurs -->
-            <div v-if="isAdmin" class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
+            <div v-if="can('voir_statuts_utilisateurs')" class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5">
                     <h2 class="text-sm font-bold text-gray-800 flex items-center gap-2">
                         <CheckCircle2 class="w-4 h-4 text-[#1B6B4A]" />
                         <span>Statuts Utilisateurs</span>
                     </h2>
 
-                    <form @submit.prevent="submitStatut" class="flex items-center gap-2 flex-wrap">
-                        <input
-                            v-model="statutForm.code_statut"
-                            type="text"
-                            required
-                            placeholder="Code (ex: en_conge)"
-                            class="px-3 py-2 border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                        />
-                        <input
-                            v-model="statutForm.description_statut"
-                            type="text"
-                            required
-                            placeholder="Description (ex: En congé temporaire)"
-                            class="px-3 py-2 border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                        />
-                        <button
-                            type="submit"
-                            :disabled="statutForm.processing"
-                            class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-xl shadow-xs transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                        >
-                            <Plus class="w-3.5 h-3.5" />
-                            <span>Ajouter statut</span>
-                        </button>
-                    </form>
+                    <button
+                        v-if="can('creer_statut_user')"
+                        type="button"
+                        @click="openAjouterStatut"
+                        class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                        <Plus class="w-3.5 h-3.5" />
+                        <span>Ajouter un statut</span>
+                    </button>
                 </div>
 
                 <div class="overflow-x-auto">
@@ -178,6 +208,8 @@
                                 <th class="p-3.5">Code Statut</th>
                                 <th class="p-3.5">Description</th>
                                 <th class="p-3.5">Origine</th>
+                                <th class="p-3.5 text-center">Statut</th>
+                                <th class="p-3.5 text-right">Actions</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
@@ -192,10 +224,39 @@
                                         {{ s.association_id ? 'Personnalisé' : 'Standard' }}
                                     </span>
                                 </td>
+                                <td class="p-3.5 text-center">
+                                    <span :class="[
+                                        'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                                        s.actif ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                                    ]">
+                                        {{ s.actif ? 'Actif' : 'Désactivé' }}
+                                    </span>
+                                </td>
+                                <td class="p-3.5 text-right">
+                                    <div v-if="s.peut_modifier && can('modifier_statut_user')" class="inline-flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            @click="openModifierStatut(s)"
+                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
+                                        >
+                                            Modifier
+                                        </button>
+                                        <button
+                                            type="button"
+                                            @click="toggleStatutUser(s)"
+                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
+                                        >
+                                            {{ s.actif ? 'Désactiver' : 'Activer' }}
+                                        </button>
+                                    </div>
+                                    <span v-else class="text-[10px] text-gray-400">
+                                        {{ s.peut_modifier ? 'Action non autorisée' : 'Géré par la plateforme' }}
+                                    </span>
+                                </td>
                             </tr>
                             <tr v-if="!statutsUsers || statutsUsers.length === 0">
-                                <td colspan="3" class="p-6 text-center text-gray-400">
-                                    Aucun statut utilisateur créé. Utilisez le formulaire ci-dessus.
+                                <td colspan="5" class="p-6 text-center text-gray-400">
+                                    Aucun statut utilisateur créé. Utilisez le bouton « Ajouter un statut ».
                                 </td>
                             </tr>
                         </tbody>
@@ -252,7 +313,7 @@
                                 class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize"
                             >
                                 <option :value="null">Actif (par défaut)</option>
-                                <option v-for="s in statutsUsers" :key="s.id" :value="s.id">
+                                <option v-for="s in statutsUsersActifs" :key="s.id" :value="s.id">
                                     {{ s.code_statut }} - {{ s.description_statut || s.code_statut }}
                                 </option>
                             </select>
@@ -362,7 +423,7 @@
                                 class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize"
                             >
                                 <option :value="null">Actif (par défaut)</option>
-                                <option v-for="s in statutsUsers" :key="s.id" :value="s.id">
+                                <option v-for="s in statutsUsersActifs" :key="s.id" :value="s.id">
                                     {{ s.code_statut }} - {{ s.description_statut || s.code_statut }}
                                 </option>
                             </select>
@@ -390,31 +451,110 @@
                 </div>
             </div>
         </div>
+
+        <!-- MODAL STATUT UTILISATEUR (Ajouter / Modifier) -->
+        <div
+            v-if="showStatutModal"
+            class="fixed inset-0 z-[60] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+            @click.self="fermerStatutModal"
+        >
+            <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5">
+                <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                    <h2 class="text-base font-bold text-gray-900">
+                        {{ statutEnEdition ? 'Modifier le statut' : 'Ajouter un statut' }}
+                    </h2>
+                    <button type="button" @click="fermerStatutModal" class="text-gray-400 hover:text-gray-600 cursor-pointer">
+                        <X class="w-5 h-5" />
+                    </button>
+                </div>
+
+                <form @submit.prevent="submitStatut" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Code du statut *</label>
+                        <input
+                            v-model="statutForm.code_statut"
+                            type="text"
+                            required
+                            placeholder="Ex : en_conge"
+                            class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                        <p v-if="statutForm.errors.code_statut" class="mt-1 text-xs text-red-600">{{ statutForm.errors.code_statut }}</p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Description *</label>
+                        <input
+                            v-model="statutForm.description_statut"
+                            type="text"
+                            required
+                            placeholder="Ex : En congé temporaire"
+                            class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                        <p v-if="statutForm.errors.description_statut" class="mt-1 text-xs text-red-600">{{ statutForm.errors.description_statut }}</p>
+                    </div>
+
+                    <div class="flex items-center gap-3 pt-3 border-t border-gray-100">
+                        <button
+                            type="submit"
+                            :disabled="statutForm.processing"
+                            class="flex-1 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                            {{ statutEnEdition ? 'Enregistrer' : 'Ajouter' }}
+                        </button>
+                        <button
+                            type="button"
+                            @click="fermerStatutModal"
+                            class="px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+                        >
+                            Annuler
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
     </AppLayout>
 </template>
 
 <script setup>
 import { ref, computed } from 'vue'
-import { Link, useForm, usePage } from '@inertiajs/vue3'
+import { Link, router, useForm, usePage } from '@inertiajs/vue3'
 import {
     Users, UserPlus, Search, Shield, ShieldCheck, SlidersHorizontal,
     Calendar, Clock, CheckCircle2, Plus, Save, X, Eye, EyeOff
 } from 'lucide-vue-next'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
+import { statutStyle, statutLabel } from '@/utils/statut'
 
 const page = usePage()
 
 const props = defineProps({
-    users: Array,
+    users: [Array, Object],
     roles: Array,
     statutsUsers: Array,
+    statutsUsersActifs: {
+        type: Array,
+        default: () => [],
+    },
     membres: Array,
 })
+
+const usersPagination = computed(() => Array.isArray(props.users) ? null : props.users)
+const usersList = computed(() => Array.isArray(props.users) ? props.users : (props.users?.data || []))
 
 const showPassword = ref(false)
 const showCreateModal = ref(false)
 const showRoleModal = ref(false)
 const selectedUser = ref(null)
+const showStatutModal = ref(false)
+const statutEnEdition = ref(null)
+
+const can = (permission) => {
+    const user = page.props.auth?.user
+    if (!user) return false
+    if (user.is_association_admin || user.is_super_admin) return true
+    return !!user.permissions?.[permission]
+}
 
 const searchQuery = ref('')
 const roleFilter = ref('')
@@ -432,6 +572,20 @@ const isAdmin = computed(() => {
     return page.props.auth?.user?.role === 'administrateur' || page.props.auth?.user?.is_association_admin || page.props.auth?.user?.is_super_admin
 })
 
+const canManageUsers = computed(() => {
+    const perms = page.props.auth?.user?.permissions
+    if (perms) {
+        return !!(perms.modifier_utilisateur || perms.gerer_roles)
+    }
+    return isAdmin.value
+})
+
+const statutsQuickList = computed(() => {
+    return props.statutsUsersActifs && props.statutsUsersActifs.length > 0
+        ? props.statutsUsersActifs
+        : (props.statutsUsers || []).filter(s => s.actif)
+})
+
 const rolesList = computed(() => {
     if (props.roles && props.roles.length > 0) return props.roles
     return [
@@ -441,16 +595,16 @@ const rolesList = computed(() => {
 })
 
 const distinctRoleNames = computed(() => {
-    return [...new Set((props.users || []).map(u => u.role).filter(Boolean))]
+    return [...new Set(usersList.value.map(u => u.role).filter(Boolean))]
 })
 
 const distinctStatutNames = computed(() => {
-    return [...new Set((props.users || []).map(u => u.statut_nom || 'Actif'))]
+    return [...new Set(usersList.value.map(u => u.statut_nom || 'Actif'))]
 })
 
 const filteredUsers = computed(() => {
     const q = searchQuery.value.trim().toLowerCase()
-    return (props.users || []).filter(u => {
+    return usersList.value.filter(u => {
         const matchesSearch = !q ||
             (u.name || '').toLowerCase().includes(q) ||
             (u.email || '').toLowerCase().includes(q)
@@ -459,6 +613,14 @@ const filteredUsers = computed(() => {
         return matchesSearch && matchesRole && matchesStatut
     })
 })
+
+function changePerPage(value) {
+    router.get('/utilisateurs', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
+}
 
 function roleBadgeClass(role) {
     const r = (role || '').toLowerCase()
@@ -487,6 +649,40 @@ const statutForm = useForm({
     description_statut: '',
 })
 
+/**
+ * Changement de rôle directement depuis la liste déroulante.
+ */
+function updateRole(u, event) {
+    const roleId = Number(event.target.value)
+    if (!roleId || roleId === u.role_id) return
+
+    router.post(`/utilisateurs/${u.id}/role`, {
+        role_id: roleId,
+        statut_id: u.statut_id ?? null,
+    }, {
+        preserveScroll: true,
+        onError: () => {
+            // On remet l'ancienne valeur en cas d'erreur de validation.
+            event.target.value = u.role_id
+        },
+    })
+}
+
+/**
+ * Changement rapide de statut depuis la liste déroulante.
+ */
+function updateStatut(u, event) {
+    const statutId = Number(event.target.value)
+    if (!statutId || statutId === u.statut_id) return
+
+    router.post(`/utilisateurs/${u.id}/statut`, { statut_id: statutId }, {
+        preserveScroll: true,
+        onError: () => {
+            event.target.value = u.statut_id ?? ''
+        },
+    })
+}
+
 function openRoleModal(u) {
     selectedUser.value = u
     roleAssignForm.role_id = u.role_id || (rolesList.value.find(r => r.nom === u.role)?.id ?? rolesList.value[0]?.id ?? null)
@@ -514,10 +710,42 @@ function submit() {
     })
 }
 
+function openAjouterStatut() {
+    statutEnEdition.value = null
+    statutForm.reset()
+    statutForm.clearErrors()
+    showStatutModal.value = true
+}
+
+function openModifierStatut(statut) {
+    statutEnEdition.value = statut
+    statutForm.clearErrors()
+    statutForm.code_statut = statut.code_statut
+    statutForm.description_statut = statut.description_statut
+    showStatutModal.value = true
+}
+
+function fermerStatutModal() {
+    showStatutModal.value = false
+    statutEnEdition.value = null
+    statutForm.reset()
+    statutForm.clearErrors()
+}
+
 function submitStatut() {
-    statutForm.post('/administration/statuts-utilisateurs', {
-        onSuccess: () => statutForm.reset(),
+    const options = {
         preserveScroll: true,
-    })
+        onSuccess: () => fermerStatutModal(),
+    }
+
+    if (statutEnEdition.value) {
+        statutForm.post(`/administration/statuts-utilisateurs/${statutEnEdition.value.id}`, options)
+    } else {
+        statutForm.post('/administration/statuts-utilisateurs', options)
+    }
+}
+
+function toggleStatutUser(s) {
+    router.post(`/administration/statuts-utilisateurs/${s.id}/toggle`, {}, { preserveScroll: true })
 }
 </script>

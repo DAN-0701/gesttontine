@@ -7,64 +7,234 @@
                     <p class="text-xs text-gray-500 mt-1">Configurez les cadences de cotisations utilisables dans vos cycles.</p>
                 </div>
 
-                <form @submit.prevent="submit" class="flex flex-wrap items-center gap-2">
-                    <input v-model="form.code_periodicite" type="text" required placeholder="Code (ex: bimensuel)" class="px-3 py-2 border rounded-xl text-xs" />
-                    <input v-model="form.description" type="text" required placeholder="Description" class="px-3 py-2 border rounded-xl text-xs" />
-                    <input v-model="form.duree_jours" type="number" min="1" required placeholder="Jours (ex: 15)" class="px-3 py-2 border rounded-xl text-xs w-24" />
-                    <button type="submit" :disabled="form.processing" class="px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-xl shadow-xs">
-                        + Ajouter
-                    </button>
-                </form>
+                <button
+                    v-if="can('creer_periodicite')"
+                    type="button"
+                    @click="openAjouter"
+                    class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                >
+                    + Ajouter une périodicité
+                </button>
             </div>
 
             <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
-                <table class="w-full text-left text-xs text-gray-700">
-                    <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
-                        <tr>
-                            <th class="p-3.5">Code</th>
-                            <th class="p-3.5">Description</th>
-                            <th class="p-3.5">Durée en jours</th>
-                            <th class="p-3.5">Origine</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-100 font-medium">
-                        <tr v-for="p in periodicites" :key="p.id" class="hover:bg-gray-50">
-                            <td class="p-3.5 font-bold text-gray-900 capitalize">{{ p.code_periodicite }}</td>
-                            <td class="p-3.5">{{ p.description }}</td>
-                            <td class="p-3.5 font-mono">{{ p.duree_jours }} jours</td>
-                            <td class="p-3.5">
-                                <span :class="[
-                                    'px-2 py-0.5 rounded-full text-[10px] font-bold',
-                                    p.association_id ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-700'
-                                ]">
-                                    {{ p.association_id ? 'Personnalisée' : 'Standard' }}
-                                </span>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs text-gray-700">
+                        <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
+                            <tr>
+                                <th class="p-3.5">Code</th>
+                                <th class="p-3.5">Description</th>
+                                <th class="p-3.5">Durée en jours</th>
+                                <th class="p-3.5">Origine</th>
+                                <th class="p-3.5 text-center">Statut</th>
+                                <th class="p-3.5 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100 font-medium">
+                            <tr v-for="p in periodicites" :key="p.id" class="hover:bg-gray-50">
+                                <td class="p-3.5 font-bold text-gray-900 capitalize">{{ p.code_periodicite }}</td>
+                                <td class="p-3.5">{{ p.description }}</td>
+                                <td class="p-3.5 font-mono">{{ p.duree_jours }} jours</td>
+                                <td class="p-3.5">
+                                    <span :class="[
+                                        'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                                        p.association_id ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-700'
+                                    ]">
+                                        {{ p.association_id ? 'Personnalisée' : 'Standard' }}
+                                    </span>
+                                </td>
+                                <td class="p-3.5 text-center">
+                                    <span :class="[
+                                        'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                                        p.actif ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                                    ]">
+                                        {{ p.actif ? 'Active' : 'Désactivée' }}
+                                    </span>
+                                </td>
+                                <td class="p-3.5 text-right">
+                                    <div v-if="p.peut_modifier && can('modifier_periodicite')" class="inline-flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            @click="openModifier(p)"
+                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
+                                        >
+                                            Modifier
+                                        </button>
+                                        <button
+                                            type="button"
+                                            @click="toggleStatut(p)"
+                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
+                                        >
+                                            {{ p.actif ? 'Désactiver' : 'Activer' }}
+                                        </button>
+                                    </div>
+                                    <span v-else class="text-[10px] text-gray-400">
+                                        {{ p.peut_modifier ? 'Action non autorisée' : 'Gérée par la plateforme' }}
+                                    </span>
+                                </td>
+                            </tr>
+                            <tr v-if="!periodicites || periodicites.length === 0">
+                                <td colspan="6" class="p-8 text-center text-gray-400">Aucune périodicité disponible.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Formulaire modal : Ajouter / Modifier -->
+        <div
+            v-if="showModal"
+            class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+            @click.self="fermerModal"
+        >
+            <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5">
+                <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                    <h2 class="text-base font-bold text-gray-900">
+                        {{ periodiciteEnEdition ? 'Modifier la périodicité' : 'Ajouter une périodicité' }}
+                    </h2>
+                    <button type="button" @click="fermerModal" class="text-gray-400 hover:text-gray-600 text-xl leading-none cursor-pointer">
+                        &times;
+                    </button>
+                </div>
+
+                <form @submit.prevent="soumettre" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Code *</label>
+                        <input
+                            v-model="form.code_periodicite"
+                            type="text"
+                            required
+                            placeholder="Ex : bimensuel"
+                            class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                        <p v-if="form.errors.code_periodicite" class="text-xs text-red-600 mt-1">{{ form.errors.code_periodicite }}</p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Description *</label>
+                        <input
+                            v-model="form.description"
+                            type="text"
+                            required
+                            placeholder="Ex : Tous les quinze jours"
+                            class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                        <p v-if="form.errors.description" class="text-xs text-red-600 mt-1">{{ form.errors.description }}</p>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-800 mb-1.5">Durée (jours) *</label>
+                            <input
+                                v-model.number="form.duree_jours"
+                                type="number"
+                                min="1"
+                                required
+                                class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            />
+                            <p v-if="form.errors.duree_jours" class="text-xs text-red-600 mt-1">{{ form.errors.duree_jours }}</p>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-800 mb-1.5">Durée (mois)</label>
+                            <input
+                                v-model.number="form.duree_mois"
+                                type="number"
+                                min="0"
+                                class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            />
+                            <p v-if="form.errors.duree_mois" class="text-xs text-red-600 mt-1">{{ form.errors.duree_mois }}</p>
+                        </div>
+                    </div>
+
+                    <div class="flex gap-3 pt-2">
+                        <button
+                            type="button"
+                            @click="fermerModal"
+                            class="flex-1 py-2.5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-600 hover:bg-gray-50 cursor-pointer"
+                        >
+                            Annuler
+                        </button>
+                        <button
+                            type="submit"
+                            :disabled="form.processing"
+                            class="flex-1 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                        >
+                            {{ periodiciteEnEdition ? 'Enregistrer' : 'Ajouter' }}
+                        </button>
+                    </div>
+                </form>
             </div>
         </div>
     </AppLayout>
 </template>
 
 <script setup>
-import { useForm } from '@inertiajs/vue3'
+import { ref } from 'vue'
+import { useForm, router, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
 defineProps({
     periodicites: Array,
 })
 
+const page = usePage()
+
+const showModal = ref(false)
+const periodiciteEnEdition = ref(null)
+
 const form = useForm({
     code_periodicite: '',
     description: '',
     duree_jours: 15,
+    duree_mois: 0,
 })
 
-function submit() {
-    form.post('/administration/periodicites', {
-        onSuccess: () => form.reset()
-    })
+function can(permission) {
+    const user = page.props.auth?.user
+    if (!user) return false
+    if (user.is_association_admin || user.is_super_admin) return true
+    return !!user.permissions?.[permission]
+}
+
+function openAjouter() {
+    periodiciteEnEdition.value = null
+    form.reset()
+    form.clearErrors()
+    showModal.value = true
+}
+
+function openModifier(periodicite) {
+    periodiciteEnEdition.value = periodicite
+    form.clearErrors()
+    form.code_periodicite = periodicite.code_periodicite
+    form.description = periodicite.description
+    form.duree_jours = periodicite.duree_jours
+    form.duree_mois = periodicite.duree_mois ?? 0
+    showModal.value = true
+}
+
+function fermerModal() {
+    showModal.value = false
+    periodiciteEnEdition.value = null
+    form.reset()
+    form.clearErrors()
+}
+
+function soumettre() {
+    const options = {
+        preserveScroll: true,
+        onSuccess: () => fermerModal(),
+    }
+
+    if (periodiciteEnEdition.value) {
+        form.post(`/administration/periodicites/${periodiciteEnEdition.value.id}`, options)
+    } else {
+        form.post('/administration/periodicites', options)
+    }
+}
+
+function toggleStatut(p) {
+    router.post(`/administration/periodicites/${p.id}/toggle`, {}, { preserveScroll: true })
 }
 </script>

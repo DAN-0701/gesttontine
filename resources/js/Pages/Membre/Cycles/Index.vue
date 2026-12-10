@@ -55,7 +55,7 @@
             <!-- Cartes des cycles -->
             <div class="grid md:grid-cols-2 gap-6">
                 <div
-                    v-for="cycle in cycles"
+                    v-for="cycle in cyclesList"
                     :key="cycle.id"
                     class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs hover:border-[#1B6B4A]/50 transition-all flex flex-col justify-between space-y-4"
                 >
@@ -91,11 +91,11 @@
                         <div class="grid grid-cols-2 gap-2 text-xs text-gray-600 pt-2 border-t border-gray-100">
                             <div>
                                 <span class="text-gray-400">Début :</span>
-                                <span class="font-semibold text-gray-800 ml-1">{{ cycle.date_debut }}</span>
+                                <span class="font-semibold text-gray-800 ml-1">{{ formatDateFr(cycle.date_debut) }}</span>
                             </div>
                             <div>
                                 <span class="text-gray-400">Fin calculée :</span>
-                                <span class="font-semibold text-gray-800 ml-1">{{ cycle.date_fin }}</span>
+                                <span class="font-semibold text-gray-800 ml-1">{{ formatDateFr(cycle.date_fin) }}</span>
                             </div>
                             <div>
                                 <span class="text-gray-400">Prochain tour :</span>
@@ -123,22 +123,39 @@
                 </div>
             </div>
 
-            <div v-if="!cycles || cycles.length === 0" class="bg-white rounded-2xl border border-gray-200 p-12 text-center text-gray-400 text-sm">
+            <div v-if="cyclesList.length === 0" class="bg-white rounded-2xl border border-gray-200 p-12 text-center text-gray-400 text-sm">
                 Aucun cycle trouvé pour ces critères.
+            </div>
+
+            <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs px-4 pb-4">
+                <Pagination
+                    :links="cycles.links"
+                    :from="cycles.from"
+                    :to="cycles.to"
+                    :total="cycles.total"
+                    :per-page="cycles.per_page"
+                    @update:per-page="changePerPage"
+                />
             </div>
         </div>
     </MemberLayout>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
 import MemberLayout from '@/Layouts/MemberLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
+import { formatDateFr } from '@/utils/date'
 
 const props = defineProps({
-    cycles: Array,
+    cycles: [Array, Object],
     filters: Object,
 })
+
+const cyclesList = computed(() =>
+    Array.isArray(props.cycles) ? props.cycles : (props.cycles?.data || [])
+)
 
 const search = ref(props.filters?.search || '')
 const statut = ref(props.filters?.statut || 'tous')
@@ -154,6 +171,15 @@ function applyFilters() {
             sort: sort.value,
         }, { preserveState: true, replace: true })
     }, 200)
+}
+
+function changePerPage(value) {
+    router.get('/membre/cycles', {
+        search: search.value,
+        statut: statut.value,
+        sort: sort.value,
+        per_page: Number(value) || 10,
+    }, { preserveState: true, preserveScroll: true, replace: true })
 }
 
 function formatMontant(v) {

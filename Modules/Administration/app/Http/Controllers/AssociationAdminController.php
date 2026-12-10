@@ -4,6 +4,7 @@ namespace Modules\Administration\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Modules\Association\Models\Role;
@@ -18,6 +19,7 @@ use Modules\Association\Models\AssociationMoyenPaiement;
 use Modules\Association\Models\AssociationDevise;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Devise;
+use Modules\Association\Models\ModeleCaution;
 use Modules\Association\Models\ReglePenalite;
 use Modules\Association\Models\ParametrePenalite;
 use Modules\Association\Models\Charte;
@@ -28,7 +30,7 @@ class AssociationAdminController extends Controller
 {
     private function checkAssociationAdmin()
     {
-        $user = auth()->user();
+        $user = Auth::user();
         if (!$user) {
             abort(401);
         }
@@ -39,21 +41,43 @@ class AssociationAdminController extends Controller
 
     /**
      * Autorise un administrateur d'association ou un utilisateur disposant
-     * explicitement de la permission demandée.
+     * explicitement de l'une des permissions demandées (logique OU).
      */
-    private function checkPermissionOrAdmin(string $permission)
+    private function checkPermissionOrAdmin(string ...$permissions)
     {
-        $user = auth()->user();
+        $user = Auth::user();
         if (!$user) {
             abort(401);
         }
         if ($user->isAssociationAdmin()) {
             return;
         }
-        if (method_exists($user, 'hasPermission') && $user->hasPermission($permission)) {
-            return;
+        if (method_exists($user, 'hasPermission')) {
+            foreach ($permissions as $permission) {
+                if ($user->hasPermission($permission)) {
+                    return;
+                }
+            }
         }
-        abort(403, "Action non autorisée : permission '{$permission}' requise.");
+        abort(403, "Action non autorisée : permission '".implode(' ou ', $permissions)."' requise.");
+    }
+
+    /**
+     * Journalise une modification effectuée depuis l'administration de
+     * l'association, afin qu'elle apparaisse dans « Modifications du système ».
+     */
+    private function logAudit(string $action, ?string $modelType = null, $modelId = null, ?array $anciennes = null, ?array $nouvelles = null): void
+    {
+        AuditLog::create([
+            'association_id'    => Auth::user()?->association_id,
+            'user_id'           => Auth::id(),
+            'action'            => $action,
+            'model_type'        => $modelType,
+            'model_id'          => $modelId,
+            'anciennes_valeurs' => $anciennes,
+            'nouvelles_valeurs' => $nouvelles,
+            'ip_address'        => request()->ip(),
+        ]);
     }
 
     /**
@@ -61,14 +85,18 @@ class AssociationAdminController extends Controller
      */
     public function roles()
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('voir_roles');
+        $assocId = Auth::user()->association_id;
 
-        $roles = Role::where('association_id', $assocId)
-            ->with('permissions')
+        // withoutGlobalScopes() est indispensable : le scope d'association
+        // masque les rôles et permissions globaux nécessaires à l'affichage.
+        $roles = Role::withoutGlobalScopes()
+            ->where('association_id', $assocId)
+            ->whereNull('deleted_at')
+            ->with(['permissions' => fn ($q) => $q->withoutGlobalScopes()])
             ->get();
 
-        $permissions = Permission::where(function($q) use ($assocId) {
+        $permissions = Permission::withoutGlobalScopes()->where(function($q) use ($assocId) {
             $q->where('association_id', $assocId)->orWhereNull('association_id');
         })->orderByDesc('association_id')->get()->unique('nom')->values();
 
@@ -81,7 +109,7 @@ class AssociationAdminController extends Controller
     public function storeRole(Request $request)
     {
         $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         $validated = $request->validate([
             'nom'            => 'required|string|max:100',
@@ -107,13 +135,18 @@ class AssociationAdminController extends Controller
             }
         }
 
+        $this->logAudit('creation_role', 'Role', $role->id, null, [
+            'nom'              => $role->nom,
+            'permission_ids'   => $validated['permission_ids'] ?? [],
+        ]);
+
         return back()->with('success', 'Rôle créé avec succès.');
     }
 
     public function updateRolePermissions(Request $request, Role $role)
     {
         $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         if ($role->association_id !== $assocId) {
             abort(403);
@@ -124,6 +157,8 @@ class AssociationAdminController extends Controller
             'permission_ids.*' => 'exists:permissions,id',
         ]);
 
+        $anciensIds = RolePermission::where('role_id', $role->id)->pluck('permission_id')->all();
+
         // Synchroniser
         RolePermission::where('role_id', $role->id)->delete();
         foreach ($validated['permission_ids'] as $permId) {
@@ -133,13 +168,19 @@ class AssociationAdminController extends Controller
             ]);
         }
 
+        $this->logAudit('modification_permissions_role', 'Role', $role->id, [
+            'permission_ids' => $anciensIds,
+        ], [
+            'permission_ids' => $validated['permission_ids'],
+        ]);
+
         return back()->with('success', 'Permissions du rôle mises à jour.');
     }
 
     public function updateRole(Request $request, Role $role)
     {
         $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         if ($role->association_id !== $assocId) {
             abort(403);
@@ -151,6 +192,11 @@ class AssociationAdminController extends Controller
             'permission_ids'   => 'present|array',
             'permission_ids.*' => 'exists:permissions,id',
         ]);
+
+        $anciennes = [
+            'nom'         => $role->nom,
+            'description' => $role->description,
+        ];
 
         $role->update([
             'nom'         => strtolower(trim($validated['nom'])),
@@ -165,13 +211,19 @@ class AssociationAdminController extends Controller
             ]);
         }
 
+        $this->logAudit('modification_role', 'Role', $role->id, $anciennes, [
+            'nom'            => $role->nom,
+            'description'    => $role->description,
+            'permission_ids' => $validated['permission_ids'],
+        ]);
+
         return back()->with('success', 'Rôle modifié avec succès.');
     }
 
     public function toggleRole(Role $role)
     {
         $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         if ($role->association_id !== $assocId) {
             abort(403);
@@ -179,6 +231,11 @@ class AssociationAdminController extends Controller
 
         $role->update(['statut' => !$role->statut]);
         $etat = $role->statut ? 'activé' : 'suspendu';
+
+        $this->logAudit($role->statut ? 'activation_role' : 'suspension_role', 'Role', $role->id, null, [
+            'nom'    => $role->nom,
+            'statut' => (bool) $role->statut,
+        ]);
 
         return back()->with('success', "Le rôle « {$role->nom} » a été {$etat}.");
     }
@@ -188,12 +245,23 @@ class AssociationAdminController extends Controller
      */
     public function statutsMembres()
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('voir_statuts_membres');
+        $assocId = Auth::user()->association_id;
 
-        $statuts = StatutMembre::where(function($q) use ($assocId) {
-            $q->where('association_id', $assocId)->orWhereNull('association_id');
-        })->get();
+        $statuts = StatutMembre::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->where('association_id', $assocId)->orWhereNull('association_id');
+            })
+            ->orderByRaw('association_id IS NULL')
+            ->orderBy('id')
+            ->get()
+            ->unique('code_statut')
+            ->values()
+            ->map(function ($statut) use ($assocId) {
+                $statut->peut_modifier = (int) $statut->association_id === (int) $assocId;
+
+                return $statut;
+            });
 
         return Inertia::render('Administration/StatutsMembres/Index', [
             'statuts' => $statuts,
@@ -202,22 +270,91 @@ class AssociationAdminController extends Controller
 
     public function storeStatutMembre(Request $request)
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('creer_statut_membre');
+        $assocId = Auth::user()->association_id;
 
         $validated = $request->validate([
             'code_statut'        => 'required|string|max:50',
             'description_statut' => 'required|string|max:255',
         ]);
 
-        StatutMembre::create([
+        $modele = StatutMembre::create([
             'association_id'     => $assocId,
             'code_statut'        => strtolower(trim($validated['code_statut'])),
             'description_statut' => $validated['description_statut'],
             'est_defaut'         => false,
+            'actif'              => true,
+        ]);
+
+        $this->logAudit('creation_statut_membre', 'StatutMembre', $modele->id, null, [
+            'code_statut'        => $modele->code_statut,
+            'description_statut' => $modele->description_statut,
         ]);
 
         return back()->with('success', 'Nouveau statut membre ajouté.');
+    }
+
+    public function updateStatutMembre(Request $request, $statut)
+    {
+        $this->checkPermissionOrAdmin('modifier_statut_membre');
+        $assocId = Auth::user()->association_id;
+
+        $modele = StatutMembre::withoutGlobalScopes()->findOrFail($statut);
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Seuls les statuts personnalisés de votre association peuvent être modifiés.');
+        }
+
+        $validated = $request->validate([
+            'code_statut'        => 'required|string|max:50',
+            'description_statut' => 'required|string|max:255',
+        ]);
+
+        $anciennes = [
+            'code_statut'        => $modele->code_statut,
+            'description_statut' => $modele->description_statut,
+        ];
+
+        $modele->update([
+            'code_statut'        => strtolower(trim($validated['code_statut'])),
+            'description_statut' => $validated['description_statut'],
+        ]);
+
+        $this->logAudit(
+            'modification_statut_membre',
+            'StatutMembre',
+            $modele->id,
+            $anciennes,
+            ['code_statut' => $modele->code_statut, 'description_statut' => $modele->description_statut]
+        );
+
+        return back()->with('success', 'Statut membre mis à jour.');
+    }
+
+    public function toggleStatutMembre($statut)
+    {
+        $this->checkPermissionOrAdmin('modifier_statut_membre');
+        $assocId = Auth::user()->association_id;
+
+        $modele = StatutMembre::withoutGlobalScopes()->findOrFail($statut);
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Seuls les statuts personnalisés de votre association peuvent être modifiés.');
+        }
+
+        $modele->update(['actif' => ! $modele->actif]);
+
+        $this->logAudit(
+            $modele->actif ? 'activation_statut_membre' : 'desactivation_statut_membre',
+            'StatutMembre',
+            $modele->id,
+            null,
+            ['code_statut' => $modele->code_statut, 'actif' => (bool) $modele->actif]
+        );
+
+        return back()->with('success', $modele->actif
+            ? 'Statut membre activé.'
+            : 'Statut membre désactivé. Il reste conservé mais n\'apparaît plus dans les formulaires.');
     }
 
     /**
@@ -225,34 +362,108 @@ class AssociationAdminController extends Controller
      */
     public function statutsUsers()
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('voir_statuts_utilisateurs');
+        $assocId = Auth::user()->association_id;
 
-        $statuts = StatutUser::where(function($q) use ($assocId) {
+        $statuts = StatutUser::withoutGlobalScopes()->where(function($q) use ($assocId) {
             $q->where('association_id', $assocId)->orWhereNull('association_id');
-        })->get();
+        })
+            ->orderByRaw('association_id IS NULL')
+            ->orderBy('id')
+            ->get()
+            ->unique('code_statut')
+            ->values();
 
         return response()->json(['statuts' => $statuts]);
     }
 
     public function storeStatutUser(Request $request)
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('creer_statut_user');
+        $assocId = Auth::user()->association_id;
 
         $validated = $request->validate([
             'code_statut'        => 'required|string|max:50',
             'description_statut' => 'required|string|max:255',
         ]);
 
-        StatutUser::create([
+        $modele = StatutUser::create([
             'association_id'     => $assocId,
             'code_statut'        => strtolower(trim($validated['code_statut'])),
             'description_statut' => $validated['description_statut'],
             'est_defaut'         => false,
+            'actif'              => true,
+        ]);
+
+        $this->logAudit('creation_statut_utilisateur', 'StatutUser', $modele->id, null, [
+            'code_statut'        => $modele->code_statut,
+            'description_statut' => $modele->description_statut,
         ]);
 
         return back()->with('success', 'Nouveau statut utilisateur ajouté.');
+    }
+
+    public function updateStatutUser(Request $request, $statut)
+    {
+        $this->checkPermissionOrAdmin('modifier_statut_user');
+        $assocId = Auth::user()->association_id;
+
+        $modele = StatutUser::withoutGlobalScopes()->findOrFail($statut);
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Seuls les statuts personnalisés de votre association peuvent être modifiés.');
+        }
+
+        $validated = $request->validate([
+            'code_statut'        => 'required|string|max:50',
+            'description_statut' => 'required|string|max:255',
+        ]);
+
+        $anciennes = [
+            'code_statut'        => $modele->code_statut,
+            'description_statut' => $modele->description_statut,
+        ];
+
+        $modele->update([
+            'code_statut'        => strtolower(trim($validated['code_statut'])),
+            'description_statut' => $validated['description_statut'],
+        ]);
+
+        $this->logAudit(
+            'modification_statut_utilisateur',
+            'StatutUser',
+            $modele->id,
+            $anciennes,
+            ['code_statut' => $modele->code_statut, 'description_statut' => $modele->description_statut]
+        );
+
+        return back()->with('success', 'Statut utilisateur mis à jour.');
+    }
+
+    public function toggleStatutUser($statut)
+    {
+        $this->checkPermissionOrAdmin('modifier_statut_user');
+        $assocId = Auth::user()->association_id;
+
+        $modele = StatutUser::withoutGlobalScopes()->findOrFail($statut);
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Seuls les statuts personnalisés de votre association peuvent être modifiés.');
+        }
+
+        $modele->update(['actif' => ! $modele->actif]);
+
+        $this->logAudit(
+            $modele->actif ? 'activation_statut_utilisateur' : 'desactivation_statut_utilisateur',
+            'StatutUser',
+            $modele->id,
+            null,
+            ['code_statut' => $modele->code_statut, 'actif' => (bool) $modele->actif]
+        );
+
+        return back()->with('success', $modele->actif
+            ? 'Statut utilisateur activé.'
+            : 'Statut utilisateur désactivé. Il reste conservé mais n\'apparaît plus dans les formulaires.');
     }
 
     /**
@@ -260,15 +471,23 @@ class AssociationAdminController extends Controller
      */
     public function typesPieces()
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('voir_types_pieces');
+        $assocId = Auth::user()->association_id;
 
         $pieces = TypePieceIdentite::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
                 $q->where('association_id', $assocId)->orWhereNull('association_id');
             })
+            ->orderByRaw('association_id IS NULL')
             ->orderBy('id', 'asc')
-            ->get();
+            ->get()
+            ->unique('code_piece')
+            ->values()
+            ->map(function ($piece) use ($assocId) {
+                $piece->peut_modifier = (int) $piece->association_id === (int) $assocId;
+
+                return $piece;
+            });
 
         return Inertia::render('Administration/TypesPieces/Index', [
             'pieces' => $pieces,
@@ -277,8 +496,8 @@ class AssociationAdminController extends Controller
 
     public function storeTypePiece(Request $request)
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('creer_type_piece');
+        $assocId = Auth::user()->association_id;
 
         $validated = $request->validate([
             'code_piece'  => 'required|string|max:50',
@@ -286,7 +505,7 @@ class AssociationAdminController extends Controller
             'description' => 'nullable|string|max:255',
         ]);
 
-        TypePieceIdentite::create([
+        $piece = TypePieceIdentite::create([
             'association_id' => $assocId,
             'code_piece'     => strtoupper(trim($validated['code_piece'])),
             'nom_piece'      => $validated['nom_piece'],
@@ -294,19 +513,23 @@ class AssociationAdminController extends Controller
             'statut'         => true,
         ]);
 
+        $this->logAudit('creation_type_piece', 'TypePieceIdentite', $piece->id, null, [
+            'code_piece' => $piece->code_piece,
+            'nom_piece'  => $piece->nom_piece,
+        ]);
+
         return back()->with('success', 'Nouveau type de pièce d\'identité ajouté.');
     }
 
     public function updateTypePiece(Request $request, $id)
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('modifier_type_piece');
+        $assocId = Auth::user()->association_id;
 
         $piece = TypePieceIdentite::withoutGlobalScopes()->findOrFail($id);
 
-        // Si la pièce appartient à l'association ou modification du statut
-        if ($piece->association_id !== null && $piece->association_id !== $assocId) {
-            abort(403);
+        if ((int) $piece->association_id !== (int) $assocId) {
+            abort(403, 'Seuls les types de pièces personnalisés de votre association peuvent être modifiés.');
         }
 
         $validated = $request->validate([
@@ -315,7 +538,19 @@ class AssociationAdminController extends Controller
             'statut'      => 'sometimes|required|boolean',
         ]);
 
+        $anciennes = [
+            'nom_piece'   => $piece->nom_piece,
+            'description' => $piece->description,
+            'statut'      => (bool) $piece->statut,
+        ];
+
         $piece->update($validated);
+
+        $this->logAudit('modification_type_piece', 'TypePieceIdentite', $piece->id, $anciennes, [
+            'nom_piece'   => $piece->nom_piece,
+            'description' => $piece->description,
+            'statut'      => (bool) $piece->statut,
+        ]);
 
         return back()->with('success', 'Type de pièce mis à jour.');
     }
@@ -325,12 +560,23 @@ class AssociationAdminController extends Controller
      */
     public function periodicites()
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('voir_periodicites');
+        $assocId = Auth::user()->association_id;
 
-        $periodicites = Periodicite::where(function($q) use ($assocId) {
-            $q->where('association_id', $assocId)->orWhereNull('association_id');
-        })->get();
+        $periodicites = Periodicite::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->where('association_id', $assocId)->orWhereNull('association_id');
+            })
+            ->orderByRaw('association_id IS NULL')
+            ->orderBy('id')
+            ->get()
+            ->unique('code_periodicite')
+            ->values()
+            ->map(function ($periodicite) use ($assocId) {
+                $periodicite->peut_modifier = (int) $periodicite->association_id === (int) $assocId;
+
+                return $periodicite;
+            });
 
         return Inertia::render('Administration/Periodicites/Index', [
             'periodicites' => $periodicites,
@@ -339,8 +585,8 @@ class AssociationAdminController extends Controller
 
     public function storePeriodicite(Request $request)
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('creer_periodicite');
+        $assocId = Auth::user()->association_id;
 
         $validated = $request->validate([
             'code_periodicite' => 'required|string|max:50',
@@ -349,16 +595,92 @@ class AssociationAdminController extends Controller
             'duree_mois'       => 'nullable|integer|min:0',
         ]);
 
-        Periodicite::create([
+        $modele = Periodicite::create([
             'association_id'   => $assocId,
             'code_periodicite' => strtolower(trim($validated['code_periodicite'])),
             'description'      => $validated['description'],
             'duree_jours'      => $validated['duree_jours'],
             'duree_mois'       => $validated['duree_mois'] ?? 0,
             'est_defaut'       => false,
+            'actif'            => true,
+        ]);
+
+        $this->logAudit('creation_periodicite', 'Periodicite', $modele->id, null, [
+            'code_periodicite' => $modele->code_periodicite,
+            'description'      => $modele->description,
+            'duree_jours'      => $modele->duree_jours,
+            'duree_mois'       => $modele->duree_mois,
         ]);
 
         return back()->with('success', 'Périodicité créée avec succès.');
+    }
+
+    public function updatePeriodicite(Request $request, $periodicite)
+    {
+        $this->checkPermissionOrAdmin('modifier_periodicite');
+        $assocId = Auth::user()->association_id;
+
+        $modele = Periodicite::withoutGlobalScopes()->findOrFail($periodicite);
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Seules les périodicités personnalisées de votre association peuvent être modifiées.');
+        }
+
+        $validated = $request->validate([
+            'code_periodicite' => 'required|string|max:50',
+            'description'      => 'required|string|max:255',
+            'duree_jours'      => 'required|integer|min:1',
+            'duree_mois'       => 'nullable|integer|min:0',
+        ]);
+
+        $anciennes = [
+            'code_periodicite' => $modele->code_periodicite,
+            'description'      => $modele->description,
+            'duree_jours'      => $modele->duree_jours,
+            'duree_mois'       => $modele->duree_mois,
+        ];
+
+        $modele->update([
+            'code_periodicite' => strtolower(trim($validated['code_periodicite'])),
+            'description'      => $validated['description'],
+            'duree_jours'      => $validated['duree_jours'],
+            'duree_mois'       => $validated['duree_mois'] ?? 0,
+        ]);
+
+        $this->logAudit('modification_periodicite', 'Periodicite', $modele->id, $anciennes, [
+            'code_periodicite' => $modele->code_periodicite,
+            'description'      => $modele->description,
+            'duree_jours'      => $modele->duree_jours,
+            'duree_mois'       => $modele->duree_mois,
+        ]);
+
+        return back()->with('success', 'Périodicité mise à jour.');
+    }
+
+    public function togglePeriodicite($periodicite)
+    {
+        $this->checkPermissionOrAdmin('modifier_periodicite');
+        $assocId = Auth::user()->association_id;
+
+        $modele = Periodicite::withoutGlobalScopes()->findOrFail($periodicite);
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Seules les périodicités personnalisées de votre association peuvent être modifiées.');
+        }
+
+        $modele->update(['actif' => ! $modele->actif]);
+
+        $this->logAudit(
+            $modele->actif ? 'activation_periodicite' : 'desactivation_periodicite',
+            'Periodicite',
+            $modele->id,
+            null,
+            ['code_periodicite' => $modele->code_periodicite, 'actif' => (bool) $modele->actif]
+        );
+
+        return back()->with('success', $modele->actif
+            ? 'Périodicité activée.'
+            : 'Périodicité désactivée. Elle reste conservée mais n\'apparaît plus dans les formulaires.');
     }
 
     /**
@@ -366,24 +688,16 @@ class AssociationAdminController extends Controller
      */
     public function devises()
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('voir_devises');
+        $assocId = Auth::user()->association_id;
 
-        $overrides = AssociationDevise::where('association_id', $assocId)
-            ->get()
-            ->keyBy('devise_id');
-
-        $hasExplicitDefault = $overrides->contains(fn ($o) => $o->est_defaut && $o->est_actif);
+        $deviseActive = Devise::activePourAssociation($assocId);
 
         $devises = Devise::whereNull('association_id')
             ->orderBy('code_devise')
             ->get()
-            ->map(function ($d) use ($overrides, $hasExplicitDefault) {
-                $pivot = $overrides->get($d->id);
-                $estActif = $d->statut === 'actif' && ($pivot ? (bool) $pivot->est_actif : true);
-                $estDefaut = $pivot
-                    ? ($pivot->est_defaut && $estActif)
-                    : (!$hasExplicitDefault && $d->code_devise === 'XOF' && $estActif);
+            ->map(function ($d) use ($deviseActive) {
+                $estActive = $deviseActive && (int) $deviseActive->id === (int) $d->id && $d->statut === 'actif';
 
                 return [
                     'id'                => $d->id,
@@ -392,13 +706,14 @@ class AssociationAdminController extends Controller
                     'symbole'           => $d->symbole ?: $d->code_devise,
                     'supporte_cinetpay' => (bool) $d->supporte_cinetpay,
                     'statut_global'     => $d->statut,
-                    'est_actif'         => $estActif,
-                    'est_defaut'        => $estDefaut,
+                    'est_actif'         => $estActive,
+                    'est_defaut'        => $estActive,
                 ];
             });
 
         return Inertia::render('Administration/Devises/Index', [
-            'devises' => $devises,
+            'devises'        => $devises,
+            'deviseActiveId' => $deviseActive?->id,
         ]);
     }
 
@@ -407,10 +722,10 @@ class AssociationAdminController extends Controller
         abort(403, 'La création de devises est réservée au Super Administrateur.');
     }
 
-    public function toggleDevise(Devise $devise)
+    public function toggleDevise(Request $request, Devise $devise)
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('modifier_devise');
+        $assocId = Auth::user()->association_id;
 
         if ($devise->association_id !== null) {
             abort(403);
@@ -420,40 +735,187 @@ class AssociationAdminController extends Controller
             return back()->with('error', 'Cette devise est désactivée au niveau de la plateforme.');
         }
 
-        $pivot = AssociationDevise::where('association_id', $assocId)
-            ->where('devise_id', $devise->id)
-            ->first();
+        $active = Devise::activePourAssociation($assocId);
+        if ($active && (int) $active->id === (int) $devise->id) {
+            return back()->with('error', "{$devise->code_devise} est déjà la devise active de votre association.");
+        }
 
-        $nouvelEtat = $pivot ? !$pivot->est_actif : false;
-
-        AssociationDevise::updateOrCreate(
-            ['association_id' => $assocId, 'devise_id' => $devise->id],
-            [
-                'est_actif'  => $nouvelEtat,
-                'est_defaut' => $nouvelEtat ? ($pivot?->est_defaut ?? false) : false,
-            ]
-        );
-
-        return back()->with('success', "Statut de la devise {$devise->code_devise} mis à jour pour votre association.");
+        return $this->activerDeviseAssociation($request, $devise, $assocId);
     }
 
-    public function setDefautDevise(Devise $devise)
+    public function setDefautDevise(Request $request, Devise $devise)
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('modifier_devise');
+        $assocId = Auth::user()->association_id;
 
         if ($devise->association_id !== null || $devise->statut !== 'actif') {
             return back()->with('error', 'Cette devise n\'est pas disponible.');
         }
 
-        AssociationDevise::where('association_id', $assocId)->update(['est_defaut' => false]);
+        return $this->activerDeviseAssociation($request, $devise, $assocId);
+    }
+
+    /**
+     * Active la devise choisie et désactive toutes les autres : une seule
+     * devise active par association (Lot 12a). Les cycles existants conservent
+     * leur devise figée ; seuls les nouveaux cycles utiliseront celle-ci.
+     */
+    private function activerDeviseAssociation(Request $request, Devise $devise, int $assocId)
+    {
+        $ancienne = Devise::activePourAssociation($assocId);
+
+        AssociationDevise::where('association_id', $assocId)->update([
+            'est_actif'  => false,
+            'est_defaut' => false,
+        ]);
 
         AssociationDevise::updateOrCreate(
             ['association_id' => $assocId, 'devise_id' => $devise->id],
             ['est_actif' => true, 'est_defaut' => true]
         );
 
-        return back()->with('success', "{$devise->code_devise} définie comme devise par défaut.");
+        AuditLog::create([
+            'association_id'    => $assocId,
+            'user_id'           => Auth::id(),
+            'action'            => 'changement_devise',
+            'model_type'        => 'Devise',
+            'model_id'          => $devise->id,
+            'anciennes_valeurs' => $ancienne ? ['devise_id' => $ancienne->id, 'code_devise' => $ancienne->code_devise] : null,
+            'nouvelles_valeurs' => ['devise_id' => $devise->id, 'code_devise' => $devise->code_devise],
+            'ip_address'        => $request->ip(),
+        ]);
+
+        return back()->with('success', "Devise active de l'association : {$devise->code_devise}. Les nouveaux cycles seront créés dans cette devise.");
+    }
+
+    /**
+     * Modèles de cautions réutilisables (Lot 12b).
+     */
+    public function modelesCautions()
+    {
+        $this->checkPermissionOrAdmin('voir_cautions');
+        $assocId = Auth::user()->association_id;
+
+        $deviseActive = Devise::activePourAssociation($assocId);
+
+        $modeles = ModeleCaution::withoutGlobalScopes()
+            ->where('association_id', $assocId)
+            ->with('devise')
+            ->orderByDesc('est_actif')
+            ->orderBy('nom')
+            ->get()
+            ->map(fn (ModeleCaution $m) => [
+                'id'          => $m->id,
+                'nom'         => $m->nom,
+                'montant'     => (float) $m->montant,
+                'description' => $m->description,
+                'est_actif'   => (bool) $m->est_actif,
+                'devise_id'   => $m->devise_id,
+                'devise_code' => $m->devise?->code_devise,
+                'devise_symbole' => $m->devise?->symbole ?: $m->devise?->code_devise,
+            ]);
+
+        return Inertia::render('Administration/ModelesCautions/Index', [
+            'modeles'      => $modeles,
+            'deviseActive' => $deviseActive ? [
+                'id'      => $deviseActive->id,
+                'code'    => $deviseActive->code_devise,
+                'symbole' => $deviseActive->symbole ?: $deviseActive->code_devise,
+            ] : null,
+        ]);
+    }
+
+    public function storeModeleCaution(Request $request)
+    {
+        $this->checkPermissionOrAdmin('creer_caution');
+        $assocId = Auth::user()->association_id;
+
+        $validated = $request->validate([
+            'nom'         => 'required|string|max:120',
+            'montant'     => 'required|numeric|min:0',
+            'description' => 'nullable|string|max:500',
+        ]);
+
+        $deviseActive = Devise::activePourAssociation($assocId);
+
+        $modele = ModeleCaution::create([
+            'association_id' => $assocId,
+            'devise_id'      => $deviseActive?->id,
+            'nom'            => $validated['nom'],
+            'montant'        => $validated['montant'],
+            'description'    => $validated['description'] ?? null,
+            'est_actif'      => true,
+        ]);
+
+        AuditLog::create([
+            'association_id'    => $assocId,
+            'user_id'           => Auth::id(),
+            'action'            => 'creation_caution',
+            'model_type'        => 'ModeleCaution',
+            'model_id'          => $modele->id,
+            'nouvelles_valeurs' => $modele->toArray(),
+            'ip_address'        => $request->ip(),
+        ]);
+
+        return back()->with('success', 'Modèle de caution créé avec succès.');
+    }
+
+    public function updateModeleCaution(Request $request, ModeleCaution $modele)
+    {
+        $this->checkPermissionOrAdmin('modifier_caution');
+        $assocId = Auth::user()->association_id;
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'nom'         => 'required|string|max:120',
+            'montant'     => 'required|numeric|min:0',
+            'description' => 'nullable|string|max:500',
+        ]);
+
+        $anciennes = $modele->toArray();
+        $modele->update([
+            'nom'         => $validated['nom'],
+            'montant'     => $validated['montant'],
+            'description' => $validated['description'] ?? null,
+        ]);
+
+        AuditLog::create([
+            'association_id'    => $assocId,
+            'user_id'           => Auth::id(),
+            'action'            => 'modification_caution',
+            'model_type'        => 'ModeleCaution',
+            'model_id'          => $modele->id,
+            'anciennes_valeurs' => $anciennes,
+            'nouvelles_valeurs' => $modele->toArray(),
+            'ip_address'        => $request->ip(),
+        ]);
+
+        return back()->with('success', 'Modèle de caution mis à jour.');
+    }
+
+    public function toggleModeleCaution(ModeleCaution $modele)
+    {
+        $this->checkPermissionOrAdmin('modifier_caution');
+        $assocId = Auth::user()->association_id;
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403);
+        }
+
+        $modele->update(['est_actif' => ! $modele->est_actif]);
+
+        $this->logAudit(
+            $modele->est_actif ? 'activation_caution' : 'desactivation_caution',
+            'ModeleCaution',
+            $modele->id,
+            null,
+            ['nom' => $modele->nom, 'est_actif' => (bool) $modele->est_actif]
+        );
+
+        return back()->with('success', 'Statut du modèle de caution mis à jour.');
     }
 
     /**
@@ -461,8 +923,8 @@ class AssociationAdminController extends Controller
      */
     public function penalitesRegles()
     {
-        $this->checkPermissionOrAdmin('regle_penalite.gerer');
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('voir_regles_penalites', 'regle_penalite.gerer');
+        $assocId = Auth::user()->association_id;
 
         $regles = ReglePenalite::withoutGlobalScopes()
             ->where('association_id', $assocId)
@@ -487,11 +949,11 @@ class AssociationAdminController extends Controller
     public function storePenaliteRegle(Request $request)
     {
         $this->checkPermissionOrAdmin('regle_penalite.gerer');
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         $validated = $this->validatePenaliteRegle($request, $assocId);
 
-        ReglePenalite::create([
+        $regle = ReglePenalite::create([
             'association_id' => $assocId,
             'nom' => $validated['nom'],
             'description' => $validated['description'] ?? null,
@@ -503,19 +965,32 @@ class AssociationAdminController extends Controller
             'actif' => $validated['actif'] ?? true,
         ]);
 
+        $this->logAudit('creation_regle_penalite', 'ReglePenalite', $regle->id, null, [
+            'nom'   => $regle->nom,
+            'seuil' => $regle->seuil,
+            'valeur' => $regle->valeur,
+        ]);
+
         return back()->with('success', 'Règle de pénalité configurée.');
     }
 
     public function updatePenaliteRegle(Request $request, ReglePenalite $regle)
     {
         $this->checkPermissionOrAdmin('regle_penalite.gerer');
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         if ((int) $regle->association_id !== (int) $assocId) {
             abort(403);
         }
 
         $validated = $this->validatePenaliteRegle($request, $assocId);
+
+        $anciennes = [
+            'nom'    => $regle->nom,
+            'seuil'  => $regle->seuil,
+            'valeur' => $regle->valeur,
+            'actif'  => (bool) $regle->actif,
+        ];
 
         $regle->update([
             'nom' => $validated['nom'],
@@ -528,19 +1003,34 @@ class AssociationAdminController extends Controller
             'actif' => $validated['actif'] ?? $regle->actif,
         ]);
 
+        $this->logAudit('modification_regle_penalite', 'ReglePenalite', $regle->id, $anciennes, [
+            'nom'    => $regle->nom,
+            'seuil'  => $regle->seuil,
+            'valeur' => $regle->valeur,
+            'actif'  => (bool) $regle->actif,
+        ]);
+
         return back()->with('success', 'Règle de pénalité mise à jour.');
     }
 
     public function togglePenaliteRegle(ReglePenalite $regle)
     {
         $this->checkPermissionOrAdmin('regle_penalite.gerer');
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         if ((int) $regle->association_id !== (int) $assocId) {
             abort(403);
         }
 
         $regle->update(['actif' => !$regle->actif]);
+
+        $this->logAudit(
+            $regle->actif ? 'activation_regle_penalite' : 'desactivation_regle_penalite',
+            'ReglePenalite',
+            $regle->id,
+            null,
+            ['nom' => $regle->nom, 'actif' => (bool) $regle->actif]
+        );
 
         return back()->with('success', $regle->actif
             ? 'Règle activée.'
@@ -550,7 +1040,7 @@ class AssociationAdminController extends Controller
     public function destroyPenaliteRegle(ReglePenalite $regle)
     {
         $this->checkPermissionOrAdmin('regle_penalite.gerer');
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         if ((int) $regle->association_id !== (int) $assocId) {
             abort(403);
@@ -560,7 +1050,11 @@ class AssociationAdminController extends Controller
             return back()->with('error', 'Cette règle est déjà utilisée par des pénalités et ne peut pas être supprimée. Désactivez-la plutôt.');
         }
 
+        $donnees = ['nom' => $regle->nom, 'seuil' => $regle->seuil, 'valeur' => $regle->valeur];
+        $regleId = $regle->id;
         $regle->delete();
+
+        $this->logAudit('suppression_regle_penalite', 'ReglePenalite', $regleId, $donnees, null);
 
         return back()->with('success', 'Règle de pénalité supprimée.');
     }
@@ -603,51 +1097,442 @@ class AssociationAdminController extends Controller
     }
 
     /**
-     * Charte et Organigramme
+     * Charte et Organigramme : page de consultation + formulaires séparés.
      */
     public function charte()
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $this->checkPermissionOrAdmin('voir_charte');
+        $user = Auth::user();
+        $assocId = (int) $user->association_id;
 
         $charte = Charte::where('association_id', $assocId)->first();
+        $association = \Modules\Association\Models\Association::find($assocId);
+
+        $canEdit = $user->isAssociationAdmin()
+            || (method_exists($user, 'hasPermission') && $user->hasPermission('gerer_charte'));
 
         return Inertia::render('Administration/Charte/Index', [
             'charte' => $charte,
+            'association' => $association,
+            'canEdit' => $canEdit,
         ]);
     }
 
-    public function updateCharte(Request $request)
+    private function associationCourante(): \Modules\Association\Models\Association
     {
-        $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        return \Modules\Association\Models\Association::findOrFail((int) Auth::user()->association_id);
+    }
+
+    private function charteCourante(int $assocId): Charte
+    {
+        return Charte::firstOrNew(['association_id' => $assocId]);
+    }
+
+    /**
+     * Bloc 1 : identité et coordonnées de l'association.
+     */
+    public function updateCharteIdentite(Request $request)
+    {
+        $this->checkPermissionOrAdmin('gerer_charte');
+        $assocId = (int) Auth::user()->association_id;
 
         $validated = $request->validate([
-            'contenu'              => 'nullable|string',
-            'contenu_organigramme' => 'nullable|string',
-            'doc_charte'           => 'nullable|file|mimes:pdf|max:10240',
-            'doc_organigramme'     => 'nullable|file|mimes:pdf|max:10240',
+            'nom'          => 'required|string|max:255',
+            'numero_depot' => 'nullable|string|max:100',
+            'adresse'      => 'nullable|string|max:255',
+            'telephone'    => 'nullable|string|max:30',
+            'email'        => 'nullable|email|max:255',
         ]);
 
-        $charte = Charte::firstOrNew(['association_id' => $assocId]);
+        $association = $this->associationCourante();
+        $association->update($validated);
+
+        $this->logAudit('modification_charte_identite', 'Association', $assocId, null, $validated);
+
+        return back()->with('success', "Identité et coordonnées de l'association enregistrées.");
+    }
+
+    /**
+     * Bloc 2 : logo de l'association.
+     */
+    public function updateCharteLogo(Request $request)
+    {
+        $this->checkPermissionOrAdmin('gerer_charte');
+        $assocId = (int) Auth::user()->association_id;
+
+        $request->validate([
+            'logo' => 'required|image|mimes:jpg,jpeg,png,webp|max:2048',
+        ], [
+            'logo.required' => 'Choisissez une image pour le logo.',
+        ]);
+
+        $association = $this->associationCourante();
+        $ancienLogo = $association->logo;
+        $nouveauLogo = $request->file('logo')->store('logos/' . $assocId, 'public');
+
+        $association->update(['logo' => $nouveauLogo]);
+
+        if ($ancienLogo && $ancienLogo !== $nouveauLogo) {
+            \Illuminate\Support\Facades\Storage::disk('public')->delete($ancienLogo);
+        }
+
+        $this->logAudit(
+            'modification_charte_logo',
+            'Association',
+            $assocId,
+            ['logo' => $ancienLogo],
+            ['logo' => $nouveauLogo]
+        );
+
+        return back()->with('success', "Logo de l'association enregistré.");
+    }
+
+    /**
+     * Suppression du logo de l'association.
+     */
+    public function deleteCharteLogo()
+    {
+        $this->checkPermissionOrAdmin('gerer_charte');
+        $assocId = (int) Auth::user()->association_id;
+
+        $association = $this->associationCourante();
+        $ancienLogo = $association->logo;
+
+        if ($ancienLogo) {
+            \Illuminate\Support\Facades\Storage::disk('public')->delete($ancienLogo);
+            $association->update(['logo' => null]);
+
+            $this->logAudit(
+                'suppression_charte_logo',
+                'Association',
+                $assocId,
+                ['logo' => $ancienLogo],
+                ['logo' => null]
+            );
+        }
+
+        return back()->with('success', "Logo de l'association supprimé.");
+    }
+
+    /**
+     * Bloc 3 : charte (fichier PDF + texte).
+     */
+    public function updateCharteDocument(Request $request)
+    {
+        $this->checkPermissionOrAdmin('gerer_charte');
+        $assocId = (int) Auth::user()->association_id;
+
+        $validated = $request->validate([
+            'doc_charte' => 'nullable|file|mimes:pdf|max:10240',
+            'contenu'    => 'nullable|string',
+        ]);
+
+        $charte = $this->charteCourante($assocId);
+        $ancienDoc = $charte->doc_charte;
 
         if ($request->hasFile('doc_charte')) {
             $charte->doc_charte = $request->file('doc_charte')->store('chartes/' . $assocId, 'public');
-        }
-        if ($request->hasFile('doc_organigramme')) {
-            $charte->doc_organigramme = $request->file('doc_organigramme')->store('organigrammes/' . $assocId, 'public');
+
+            if ($ancienDoc && $ancienDoc !== $charte->doc_charte) {
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($ancienDoc);
+            }
         }
 
-        if (isset($validated['contenu'])) {
+        if (array_key_exists('contenu', $validated)) {
             $charte->contenu = $validated['contenu'];
         }
-        if (isset($validated['contenu_organigramme'])) {
+
+        $charte->save();
+
+        $this->logAudit(
+            'modification_charte_document',
+            'Charte',
+            $charte->id,
+            ['doc_charte' => $ancienDoc],
+            ['doc_charte' => $charte->doc_charte, 'contenu' => $charte->contenu]
+        );
+
+        return back()->with('success', 'Charte enregistrée avec succès.');
+    }
+
+    /**
+     * Bloc 4 : organigramme (fichier PDF + texte).
+     */
+    public function updateCharteOrganigramme(Request $request)
+    {
+        $this->checkPermissionOrAdmin('gerer_charte');
+        $assocId = (int) Auth::user()->association_id;
+
+        $validated = $request->validate([
+            'doc_organigramme'     => 'nullable|file|mimes:pdf|max:10240',
+            'contenu_organigramme' => 'nullable|string',
+        ]);
+
+        $charte = $this->charteCourante($assocId);
+        $ancienDoc = $charte->doc_organigramme;
+
+        if ($request->hasFile('doc_organigramme')) {
+            $charte->doc_organigramme = $request->file('doc_organigramme')->store('organigrammes/' . $assocId, 'public');
+
+            if ($ancienDoc && $ancienDoc !== $charte->doc_organigramme) {
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($ancienDoc);
+            }
+        }
+
+        if (array_key_exists('contenu_organigramme', $validated)) {
             $charte->contenu_organigramme = $validated['contenu_organigramme'];
         }
 
         $charte->save();
 
-        return back()->with('success', 'Documents et charte mis à jour avec succès.');
+        $this->logAudit(
+            'modification_charte_organigramme',
+            'Charte',
+            $charte->id,
+            ['doc_organigramme' => $ancienDoc],
+            ['doc_organigramme' => $charte->doc_organigramme, 'contenu_organigramme' => $charte->contenu_organigramme]
+        );
+
+        return back()->with('success', "Organigramme enregistré avec succès.");
+    }
+
+    /**
+     * Bloc 5 : informations administratives complémentaires.
+     */
+    public function updateCharteInformations(Request $request)
+    {
+        $this->checkPermissionOrAdmin('gerer_charte');
+        $assocId = (int) Auth::user()->association_id;
+
+        $validated = $request->validate([
+            'informations_admin' => 'nullable|string',
+        ]);
+
+        $association = $this->associationCourante();
+        $association->update([
+            'informations_admin' => $validated['informations_admin'] ?? null,
+        ]);
+
+        $this->logAudit(
+            'modification_charte_informations',
+            'Association',
+            $assocId,
+            null,
+            ['informations_admin' => $association->informations_admin]
+        );
+
+        return back()->with('success', 'Informations administratives enregistrées.');
+    }
+
+    /**
+     * Journal des modifications de l'association connectée.
+     *
+     * L'association est toujours imposée côté serveur : aucun paramètre de
+     * requête ne permet de consulter les journaux d'une autre association.
+     */
+    public function auditLogs(Request $request)
+    {
+        $this->checkPermissionOrAdmin('voir_journal_audit');
+
+        $assocId = (int) (Auth::user()?->association_id ?? 0);
+        if ($assocId <= 0) {
+            abort(403, "Aucune association n'est associée à votre compte.");
+        }
+
+        $perPage = (int) $request->input('per_page', 10);
+        if (! in_array($perPage, [10, 25, 50, 100], true)) {
+            $perPage = 10;
+        }
+
+        $search    = trim((string) $request->input('search', ''));
+        $userId    = $request->input('user_id');
+        $action    = $request->input('action');
+        $module    = $request->input('model_type');
+        $dateDebut = $request->input('date_debut');
+        $dateFin   = $request->input('date_fin');
+
+        $sort = (string) $request->input('sort', 'created_at');
+        if (! in_array($sort, ['created_at', 'action', 'model_type', 'ip_address', 'id'], true)) {
+            $sort = 'created_at';
+        }
+        $direction = strtolower((string) $request->input('direction', 'desc')) === 'asc' ? 'asc' : 'desc';
+
+        // Cloisonnement strict : uniquement les journaux de l'association connectée.
+        $query = AuditLog::with(['user'])
+            ->where('association_id', $assocId);
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('action', 'like', "%{$search}%")
+                    ->orWhere('model_type', 'like', "%{$search}%")
+                    ->orWhere('ip_address', 'like', "%{$search}%")
+                    ->orWhereHas('user', function ($u) use ($search) {
+                        $u->where('name', 'like', "%{$search}%")
+                            ->orWhere('email', 'like', "%{$search}%");
+                    });
+            });
+        }
+
+        if (! empty($userId)) {
+            $query->where('user_id', $userId);
+        }
+
+        if (! empty($action)) {
+            $query->where('action', $action);
+        }
+
+        if (! empty($module)) {
+            $query->where('model_type', $module);
+        }
+
+        if (! empty($dateDebut)) {
+            $query->whereDate('created_at', '>=', $dateDebut);
+        }
+
+        if (! empty($dateFin)) {
+            $query->whereDate('created_at', '<=', $dateFin);
+        }
+
+        $logs = $query
+            ->orderBy($sort, $direction)
+            ->orderBy('id', 'desc')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        // Ajoute un libellé lisible de la cible (membre, utilisateur, rôle...).
+        $logs->getCollection()->transform(function (AuditLog $log) use ($assocId) {
+            $log->setAttribute('cible_libelle', $this->resolveAuditTarget($log, $assocId));
+
+            return $log;
+        });
+
+        return Inertia::render('Administration/AuditLogs/Index', [
+            'logs'    => $logs,
+            'users'   => Users::where('association_id', $assocId)
+                ->orderBy('name')
+                ->get(['id', 'name', 'email']),
+            'actions' => AuditLog::where('association_id', $assocId)
+                ->select('action')->distinct()->orderBy('action')->pluck('action')->filter()->values(),
+            'modules' => AuditLog::where('association_id', $assocId)
+                ->select('model_type')->whereNotNull('model_type')->distinct()->orderBy('model_type')->pluck('model_type')->filter()->values(),
+            'filters' => [
+                'search'     => $search,
+                'user_id'    => $userId,
+                'action'     => $action,
+                'model_type' => $module,
+                'date_debut' => $dateDebut,
+                'date_fin'   => $dateFin,
+                'sort'       => $sort,
+                'direction'  => $direction,
+                'per_page'   => $perPage,
+            ],
+        ]);
+    }
+
+    /**
+     * Retrouve le libellé lisible de la cible d'un journal, sans jamais
+     * sortir du périmètre de l'association concernée.
+     */
+    private function resolveAuditTarget(AuditLog $log, int $assocId): ?string
+    {
+        $id = (int) ($log->model_id ?? 0);
+        if ($id <= 0) {
+            return null;
+        }
+
+        $modelType = strtolower((string) $log->model_type);
+
+        try {
+            switch ($modelType) {
+                case 'member':
+                case 'members':
+                    $row = DB::table('members')
+                        ->where('id', $id)
+                        ->where('association_id', $assocId)
+                        ->first();
+                    return $row ? trim(($row->prenom ?? '') . ' ' . ($row->nom ?? '')) : null;
+
+                case 'user':
+                case 'users':
+                    return DB::table('users')
+                        ->where('id', $id)
+                        ->where('association_id', $assocId)
+                        ->value('name');
+
+                case 'role':
+                case 'roles':
+                    return DB::table('roles')
+                        ->where('id', $id)
+                        ->where(function ($q) use ($assocId) {
+                            $q->where('association_id', $assocId)->orWhereNull('association_id');
+                        })
+                        ->value('nom');
+
+                case 'statutmembre':
+                case 'statut_membre':
+                    $row = DB::table('statuts_membres')
+                        ->where('id', $id)
+                        ->where(function ($q) use ($assocId) {
+                            $q->where('association_id', $assocId)->orWhereNull('association_id');
+                        })
+                        ->first();
+                    return $row ? ($row->description_statut ?: $row->code_statut) : null;
+
+                case 'statutuser':
+                case 'statut_user':
+                    $row = DB::table('statuts_users')
+                        ->where('id', $id)
+                        ->where(function ($q) use ($assocId) {
+                            $q->where('association_id', $assocId)->orWhereNull('association_id');
+                        })
+                        ->first();
+                    return $row ? ($row->description_statut ?: $row->code_statut) : null;
+
+                case 'typepieceidentite':
+                    $row = DB::table('types_pieces_identite')
+                        ->where('id', $id)
+                        ->where(function ($q) use ($assocId) {
+                            $q->where('association_id', $assocId)->orWhereNull('association_id');
+                        })
+                        ->first();
+                    return $row ? ($row->nom_piece ?: $row->code_piece) : null;
+
+                case 'periodicite':
+                    return DB::table('periodicites')
+                        ->where('id', $id)
+                        ->where(function ($q) use ($assocId) {
+                            $q->where('association_id', $assocId)->orWhereNull('association_id');
+                        })
+                        ->value('description');
+
+                case 'moyenpaiement':
+                    return DB::table('moyens_paiement')
+                        ->where('id', $id)
+                        ->where(function ($q) use ($assocId) {
+                            $q->where('association_id', $assocId)->orWhereNull('association_id');
+                        })
+                        ->value('nom_paiement');
+
+                case 'modelecaution':
+                    return DB::table('modeles_cautions')
+                        ->where('id', $id)
+                        ->where('association_id', $assocId)
+                        ->value('nom');
+
+                case 'devise':
+                    return DB::table('devises')->where('id', $id)->value('nom_devise');
+
+                case 'association':
+                    // Uniquement sa propre association : jamais le nom d'une autre.
+                    return $id === $assocId
+                        ? DB::table('associations')->where('id', $id)->value('nom')
+                        : null;
+            }
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        return null;
     }
 
     /**
@@ -656,7 +1541,7 @@ class AssociationAdminController extends Controller
     public function userPermissions(Users $user)
     {
         $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         if ($user->association_id !== $assocId) {
             abort(403);
@@ -678,7 +1563,7 @@ class AssociationAdminController extends Controller
     public function updateUserPermission(Request $request, Users $user)
     {
         $this->checkAssociationAdmin();
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         if ($user->association_id !== $assocId) {
             abort(403);
@@ -694,30 +1579,49 @@ class AssociationAdminController extends Controller
             ['association_id' => $assocId, 'autorise' => $validated['autorise']]
         );
 
+        $permission = Permission::find($validated['permission_id']);
+
+        $this->logAudit(
+            'modification_permission_utilisateur',
+            'Users',
+            $user->id,
+            null,
+            [
+                'utilisateur' => $user->name,
+                'permission'  => $permission?->nom,
+                'autorise'    => (bool) $validated['autorise'],
+            ]
+        );
+
         return back()->with('success', 'Droit mis à jour pour l\'utilisateur.');
     }
 
     /**
      * Moyens de paiement de l'association (Voir globaux + gérer les siens)
      */
-    private function checkPermOrAdmin(string $permission)
+    private function checkPermOrAdmin(string ...$permissions)
     {
-        $user = auth()->user();
+        $user = Auth::user();
         if (!$user) {
             abort(401);
         }
         if ($user->isAssociationAdmin()) {
             return;
         }
-        if (!method_exists($user, 'hasPermission') || !$user->hasPermission($permission)) {
-            abort(403, "Action non autorisée : permission '{$permission}' requise.");
+        if (method_exists($user, 'hasPermission')) {
+            foreach ($permissions as $permission) {
+                if ($user->hasPermission($permission)) {
+                    return;
+                }
+            }
         }
+        abort(403, "Action non autorisée : permission '".implode(' ou ', $permissions)."' requise.");
     }
 
     public function moyensPaiement()
     {
-        $this->checkPermOrAdmin('consulter_moyens_paiement');
-        $assocId = auth()->user()->association_id;
+        $this->checkPermOrAdmin('voir_moyens_paiement', 'consulter_moyens_paiement');
+        $assocId = Auth::user()->association_id;
 
         $overrides = AssociationMoyenPaiement::where('association_id', $assocId)
             ->pluck('statut', 'moyen_paiement_id')
@@ -765,7 +1669,7 @@ class AssociationAdminController extends Controller
 
     public function toggleMoyenPaiement(Request $request, MoyenPaiement $moyen)
     {
-        $assocId = auth()->user()->association_id;
+        $assocId = Auth::user()->association_id;
 
         if (!$moyen->est_global && $moyen->association_id !== null) {
             abort(403);
@@ -785,6 +1689,14 @@ class AssociationAdminController extends Controller
         AssociationMoyenPaiement::updateOrCreate(
             ['association_id' => $assocId, 'moyen_paiement_id' => $moyen->id],
             ['statut' => $nouveauStatut]
+        );
+
+        $this->logAudit(
+            $nouveauStatut === 'actif' ? 'activation_moyen_paiement' : 'desactivation_moyen_paiement',
+            'MoyenPaiement',
+            $moyen->id,
+            null,
+            ['nom_paiement' => $moyen->nom_paiement, 'statut' => $nouveauStatut]
         );
 
         return back()->with('success', 'Statut du moyen de paiement mis à jour.');

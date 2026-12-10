@@ -20,7 +20,7 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
-                            <tr v-for="p in penalites" :key="p.id" class="hover:bg-gray-50">
+                            <tr v-for="p in penalitesList" :key="p.id" class="hover:bg-gray-50">
                                 <td class="p-3.5 font-bold text-gray-900">{{ p.cycle ? p.cycle.libelle : '—' }}</td>
                                 <td class="p-3.5">Tour n° {{ p.tour ? p.tour.numero : '—' }}</td>
                                 <td class="p-3.5">
@@ -55,8 +55,19 @@
                     </table>
                 </div>
 
-                <div v-if="penalites.length === 0" class="p-12 text-center text-gray-400 text-sm">
+                <div v-if="penalitesList.length === 0" class="p-12 text-center text-gray-400 text-sm">
                     Aucune pénalité enregistrée. Vous êtes parfaitement à jour !
+                </div>
+
+                <div class="px-4 pb-4">
+                    <Pagination
+                        :links="penalites.links"
+                        :from="penalites.from"
+                        :to="penalites.to"
+                        :total="penalites.total"
+                        :per-page="penalites.per_page"
+                        @update:per-page="changePerPage"
+                    />
                 </div>
             </div>
         </div>
@@ -64,11 +75,26 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import { router } from '@inertiajs/vue3'
 import MemberLayout from '@/Layouts/MemberLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
 
-defineProps({
-    penalites: Array,
+const props = defineProps({
+    penalites: [Array, Object],
 })
+
+const penalitesList = computed(() =>
+    Array.isArray(props.penalites) ? props.penalites : (props.penalites?.data || [])
+)
+
+function changePerPage(value) {
+    router.get('/membre/penalites', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
+}
 
 function formatMontant(v) {
     if (v === null || v === undefined || v === '') return '0'

@@ -20,6 +20,11 @@ class Association extends Model
     protected $fillable = [
         'nom',
         'adresse',
+        'numero_depot',
+        'telephone',
+        'email',
+        'logo',
+        'informations_admin',
         'moyen_paiement',
         'statut',
     ];
@@ -27,6 +32,20 @@ class Association extends Model
     protected $casts = [
         'statut' => 'string',
     ];
+
+    protected $appends = ['logo_url'];
+
+    /**
+     * URL publique du logo de l'association (null si aucun logo).
+     */
+    public function getLogoUrlAttribute(): ?string
+    {
+        if (! $this->logo) {
+            return null;
+        }
+
+        return asset('storage/' . ltrim($this->logo, '/'));
+    }
 
     public function users()
     {
@@ -101,6 +120,11 @@ class Association extends Model
     public function notifications()
     {
         return $this->hasMany(Notification::class, 'association_id');
+    }
+
+    public function abonnements()
+    {
+        return $this->hasMany(\Modules\Abonnement\Models\AssociationAbonnement::class, 'association_id');
     }
 
     public function auditLogs()

@@ -7,7 +7,7 @@
         <header class="h-16 bg-white border-b border-gray-200 px-6 flex items-center justify-between sticky top-0 z-40">
             <!-- Logo / Brand & Titre -->
             <div class="flex items-center gap-6">
-                <Link href="/dashboard" class="flex items-center gap-2 text-xl font-bold text-[#1B6B4A]">
+                <Link :href="currentUser.home_path || '/dashboard'" class="flex items-center gap-2 text-xl font-bold text-[#1B6B4A]">
                     <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
@@ -100,6 +100,9 @@
                                     >
                                         Tout effacer
                                     </button>
+                                    <a href="/notifications/liste" class="text-xs text-gray-500 hover:text-gray-800 hover:underline font-semibold">
+                                        Tout voir
+                                    </a>
                                 </div>
                             </div>
 
@@ -188,35 +191,26 @@
                         </p>
                         <nav class="space-y-1">
                             <Link
-                                v-for="item in menuItems"
-                                :key="item.href"
-                                :href="item.href"
+                                v-if="showDashboard"
+                                :href="dashboardItem.href"
                                 :class="[
                                     'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all',
-                                    isActive(item.href)
+                                    isActive(dashboardItem.href)
                                         ? 'bg-[#1B6B4A] text-white shadow-xs'
                                         : 'text-gray-700 hover:bg-[#DFE1DC] hover:text-[#1B6B4A]'
                                 ]"
                             >
-                                <!-- Icônes SVG par menu (Demande 11: icônes conservées en plus des boutons) -->
-                                <svg v-if="item.icon === 'dashboard'" class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
-                                </svg>
-                                <svg v-else-if="item.icon === 'members'" class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
-                                </svg>
-                                <svg v-else-if="item.icon === 'cycles'" class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                                </svg>
-                                <svg v-else-if="item.icon === 'users'" class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-                                </svg>
-                                <svg v-else-if="item.icon === 'admin'" class="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                                </svg>
-
-                                <span>{{ item.label }}</span>
+                                <component :is="dashboardItem.icon" class="w-5 h-5 shrink-0" />
+                                <span>{{ dashboardItem.label }}</span>
                             </Link>
+
+                            <SidebarMenuGroup
+                                v-for="group in menuGroups"
+                                :key="group.key"
+                                :group="group"
+                                :open="!!openGroups[group.key]"
+                                @toggle="toggleGroup(group.key)"
+                            />
                         </nav>
                     </div>
                 </div>
@@ -259,10 +253,29 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { Link, router, usePage, useForm } from '@inertiajs/vue3'
+import {
+    LayoutDashboard,
+    Users,
+    RefreshCw,
+    Gavel,
+    UserCog,
+    Wallet,
+    ShieldCheck,
+    Tags,
+    IdCard,
+    CalendarClock,
+    Coins,
+    Building2,
+    Settings,
+    Scale,
+    CreditCard,
+    History,
+} from 'lucide-vue-next'
 import ProgressBar from '@/Components/ProgressBar.vue'
 import ProfileDropdown from '@/Components/ProfileDropdown.vue'
+import SidebarMenuGroup from '@/Components/SidebarMenuGroup.vue'
 
 const page = usePage()
 
@@ -287,58 +300,127 @@ const userInitials = computed(() => {
     return name.slice(0, 2).toUpperCase()
 })
 
-const menuItems = computed(() => {
-    const items = [
-        { href: '/dashboard', label: 'Tableau de bord', icon: 'dashboard', category: 'Navigation' },
-    ]
+const dashboardItem = {
+    href: '/dashboard',
+    label: 'Tableau de bord',
+    icon: LayoutDashboard,
+}
+
+const isAdmin = computed(() =>
+    currentUser.value.role === 'administrateur'
+    || currentUser.value.is_association_admin
+    || currentUser.value.is_super_admin
+)
+
+const showDashboard = computed(() =>
+    isAdmin.value || !!page.props.auth?.user?.permissions?.voir_cycles
+)
+
+const menuGroups = computed(() => {
     const userPerms = page.props.auth?.user?.permissions || {}
-    const isAdmin = currentUser.value.role === 'administrateur' || currentUser.value.is_association_admin || currentUser.value.is_super_admin
+    const admin = isAdmin.value
+    const groups = []
 
-    // Membres
-    if (isAdmin || userPerms.creer_membre || userPerms.consulter) {
-        items.push({ href: '/membres', label: 'Membres', icon: 'members', category: 'Gestion' })
+    // Gestion : opérations quotidiennes de l'association
+    const gestion = []
+    if (admin || userPerms.voir_membres || userPerms.creer_membre || userPerms.consulter) {
+        gestion.push({ href: '/membres', label: 'Membres', icon: Users })
+    }
+    if (admin || userPerms.voir_cycles || userPerms.creer_cycle || userPerms.demarrer_cycle || userPerms.consulter) {
+        gestion.push({ href: '/cycles', label: 'Cycles', icon: RefreshCw })
+    }
+    if (admin || userPerms['penalite.consulter']) {
+        gestion.push({ href: '/penalites', label: 'Pénalités', icon: Gavel })
+    }
+    if (gestion.length > 0) {
+        groups.push({ key: 'gestion', label: 'Gestion', icon: Users, items: gestion })
     }
 
-    // Cycles
-    if (isAdmin || userPerms.creer_cycle || userPerms.demarrer_cycle || userPerms.consulter) {
-        items.push({ href: '/cycles', label: 'Cycles', icon: 'cycles', category: 'Gestion' })
+    // Administration : utilisateurs et paramètres de l'association
+    const administration = []
+    if (admin || userPerms.voir_utilisateurs || userPerms.creer_utilisateur) {
+        administration.push({ href: '/utilisateurs', label: 'Utilisateurs', icon: UserCog })
+    }
+    if (admin || userPerms.voir_moyens_paiement || userPerms.consulter_moyens_paiement) {
+        administration.push({ href: '/administration/moyens-paiement', label: 'Moyens de paiement', icon: Wallet })
+    }
+    if (admin || userPerms.voir_roles) {
+        administration.push({ href: '/administration/roles', label: 'Rôles & Droits', icon: ShieldCheck })
+    }
+    if (admin || userPerms.voir_statuts_membres) {
+        administration.push({ href: '/administration/statuts-membres', label: 'Statuts Membres', icon: Tags })
+    }
+    if (admin || userPerms.voir_types_pieces) {
+        administration.push({ href: '/administration/types-pieces', label: 'Types de Pièces', icon: IdCard })
+    }
+    if (admin || userPerms.voir_periodicites) {
+        administration.push({ href: '/administration/periodicites', label: 'Périodicités', icon: CalendarClock })
+    }
+    if (admin || userPerms.voir_devises) {
+        administration.push({ href: '/administration/devises', label: 'Devises', icon: Coins })
+    }
+    if (admin || userPerms.voir_cautions) {
+        administration.push({ href: '/administration/modeles-cautions', label: 'Modèles de cautions', icon: ShieldCheck })
+    }
+    if (admin || userPerms.voir_charte) {
+        administration.push({ href: '/administration/charte', label: 'Charte & Organisation', icon: Building2 })
+    }
+    if (admin || userPerms.voir_abonnement) {
+        administration.push({ href: '/mon-abonnement', label: 'Mon abonnement', icon: CreditCard })
+    }
+    if (admin || userPerms.voir_journal_audit) {
+        administration.push({ href: '/administration/audit-logs', label: 'Modifications du système', icon: History })
+    }
+    if (administration.length > 0) {
+        groups.push({ key: 'administration', label: 'Administration', icon: ShieldCheck, items: administration })
     }
 
-    // Pénalités & sanctions
-    if (isAdmin || userPerms['penalite.consulter']) {
-        items.push({ href: '/penalites', label: 'Pénalités', icon: 'admin', category: 'Gestion' })
+    // Paramétrage des pénalités : catalogue et règles
+    const penalites = []
+    if (admin || userPerms['parametre_penalite.gerer'] || userPerms.voir_parametres_penalites) {
+        penalites.push({ href: '/administration/parametres-penalites', label: 'Paramètres Pénalités', icon: Settings })
+    }
+    if (admin || userPerms['regle_penalite.gerer'] || userPerms.voir_regles_penalites) {
+        penalites.push({ href: '/administration/penalites-regles', label: 'Règles Pénalités', icon: Scale })
+    }
+    if (penalites.length > 0) {
+        groups.push({ key: 'penalites-config', label: 'Paramètres des pénalités', icon: Gavel, items: penalites })
     }
 
-    // Utilisateurs
-    if (isAdmin || userPerms.creer_utilisateur) {
-        items.push({ href: '/utilisateurs', label: 'Utilisateurs', icon: 'users', category: 'Administration' })
-    }
-
-    // Moyens de paiement (accessible aux utilisateurs ayant consulter_moyens_paiement)
-    if (isAdmin || userPerms.consulter_moyens_paiement) {
-        items.push({ href: '/administration/moyens-paiement', label: 'Moyens de paiement', icon: 'admin', category: 'Administration' })
-    }
-
-    // Administration Association (visible uniquement pour administrateur de l'association)
-    if (isAdmin) {
-        items.push({ href: '/administration/roles', label: 'Rôles & Droits', icon: 'admin', category: 'Administration' })
-        items.push({ href: '/administration/statuts-membres', label: 'Statuts Membres', icon: 'admin', category: 'Administration' })
-        items.push({ href: '/administration/types-pieces', label: 'Types de Pièces', icon: 'admin', category: 'Administration' })
-        items.push({ href: '/administration/periodicites', label: 'Périodicités', icon: 'admin', category: 'Administration' })
-        items.push({ href: '/administration/devises', label: 'Devises', icon: 'admin', category: 'Administration' })
-        items.push({ href: '/administration/charte', label: 'Charte & Organigramme', icon: 'admin', category: 'Administration' })
-    }
-
-    // Catalogue et règles de pénalités (accessibles aux porteurs de la permission dédiée)
-    if (isAdmin || userPerms['parametre_penalite.gerer']) {
-        items.push({ href: '/administration/parametres-penalites', label: 'Paramètres Pénalités', icon: 'admin', category: 'Administration' })
-    }
-    if (isAdmin || userPerms['regle_penalite.gerer']) {
-        items.push({ href: '/administration/penalites-regles', label: 'Règles Pénalités', icon: 'admin', category: 'Administration' })
-    }
-
-    return items
+    return groups
 })
+
+const allMenuItems = computed(() => [
+    { ...dashboardItem, category: 'Navigation' },
+    ...menuGroups.value.flatMap((group) =>
+        group.items.map((item) => ({ ...item, category: group.label }))
+    ),
+])
+
+const openGroups = ref({})
+
+const activeGroupKey = computed(() =>
+    menuGroups.value.find((group) => group.items.some((item) => isActive(item.href)))?.key ?? null
+)
+
+function isGroupOpen(key) {
+    return !!openGroups.value[key]
+}
+
+function toggleGroup(key) {
+    openGroups.value = { ...openGroups.value, [key]: !isGroupOpen(key) }
+}
+
+watch(
+    () => [page.url, activeGroupKey.value],
+    () => {
+        const key = activeGroupKey.value
+        if (key && !openGroups.value[key]) {
+            openGroups.value = { ...openGroups.value, [key]: true }
+        }
+    },
+    { immediate: true }
+)
 
 function isActive(href) {
     const url = page.url
@@ -353,7 +435,7 @@ const showSearchDropdown = ref(false)
 const filteredMenuItems = computed(() => {
     if (!navSearch.value.trim()) return []
     const q = navSearch.value.toLowerCase().trim()
-    return menuItems.value.filter(item =>
+    return allMenuItems.value.filter(item =>
         item.label.toLowerCase().includes(q) || (item.category && item.category.toLowerCase().includes(q))
     )
 })

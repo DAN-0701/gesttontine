@@ -17,7 +17,7 @@
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
                 <div
-                    v-for="pack in abonnements"
+                    v-for="pack in abonnementsList"
                     :key="pack.id"
                     class="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 flex flex-col justify-between"
                 >
@@ -97,6 +97,17 @@
                     </div>
                 </div>
             </div>
+
+            <div class="bg-white rounded-2xl border border-gray-200 shadow-sm px-4 pb-4">
+                <Pagination
+                    :links="abonnements.links"
+                    :from="abonnements.from"
+                    :to="abonnements.to"
+                    :total="abonnements.total"
+                    :per-page="abonnements.per_page"
+                    @update:per-page="changePerPage"
+                />
+            </div>
         </div>
 
         <!-- Modal Création / Modification -->
@@ -149,16 +160,29 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
 
-defineProps({
+const props = defineProps({
     abonnements: {
-        type: Array,
+        type: [Array, Object],
         default: () => [],
     },
 })
+
+const abonnementsList = computed(() =>
+    Array.isArray(props.abonnements) ? props.abonnements : (props.abonnements?.data || [])
+)
+
+function changePerPage(value) {
+    router.get('/super-admin/abonnements', { per_page: Number(value) || 10 }, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+    })
+}
 
 const showModal = ref(false)
 const editingPack = ref(null)

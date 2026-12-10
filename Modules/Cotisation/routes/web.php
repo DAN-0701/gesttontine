@@ -6,7 +6,10 @@ use Modules\Cotisation\Http\Controllers\PaiementController;
 use Modules\Cotisation\Http\Controllers\PenaliteController;
 
 Route::middleware(['web', 'auth:web'])->group(function () {
-    Route::resource('cotisations', CotisationController::class)->only(['index', 'show'])->names('cotisation');
+    Route::resource('cotisations', CotisationController::class)
+        ->only(['index', 'show'])
+        ->names('cotisation')
+        ->middleware('permission:voir_cotisations');
 
     Route::get('/cotisations/{cotisation}/paiement', [PaiementController::class, 'create'])->name('paiements.create');
     Route::post('/cotisations/{cotisation}/paiement', [PaiementController::class, 'store'])->name('paiements.store');

@@ -21,7 +21,7 @@
             </div>
 
             <!-- Cartes compactes et repliables -->
-            <div class="grid md:grid-cols-2 gap-4">
+            <div class="grid md:grid-cols-2 gap-4 items-start">
                 <div
                     v-for="role in roles"
                     :key="role.id"
@@ -240,12 +240,14 @@ const roleForm = useForm({
 })
 
 const GROUP_DEFINITIONS = [
-    { key: 'membres', label: 'Membres', names: ['creer_membre', 'modifier_membre', 'supprimer_membre'] },
-    { key: 'cycles', label: 'Cycles & Tours', names: ['creer_cycle', 'demarrer_cycle', 'cloturer_cycle', 'cloturer_tour', 'changer_beneficiaire', 'relancer_cycle', 'retirer_membre'] },
-    { key: 'paiements', label: 'Paiements, Cotisations & Cautions', names: ['enregistrer_paiement', 'enregistrer_paiement_manuel', 'corriger_paiement', 'annuler_paiement', 'utiliser_caution'] },
-    { key: 'penalites', label: 'Pénalités', names: ['penalite.consulter', 'penalite.appliquer', 'penalite.annuler', 'parametre_penalite.gerer', 'regle_penalite.gerer', 'payer_penalite', 'annuler_penalite'] },
-    { key: 'moyens_paiement', label: 'Moyens de paiement', names: ['consulter_moyens_paiement', 'creer_moyen_paiement', 'modifier_moyen_paiement', 'activer_moyen_paiement', 'desactiver_moyen_paiement'] },
-    { key: 'administration', label: 'Administration & Consultation', names: ['creer_utilisateur', 'gerer_roles', 'gerer_charte', 'consulter'] },
+    { key: 'membres', label: 'Membres', names: ['voir_membres', 'creer_membre', 'modifier_membre', 'supprimer_membre'] },
+    { key: 'cycles', label: 'Cycles & Tours', names: ['voir_cycles', 'creer_cycle', 'demarrer_cycle', 'cloturer_cycle', 'cloturer_tour', 'changer_beneficiaire', 'relancer_cycle', 'retirer_membre'] },
+    { key: 'paiements', label: 'Paiements, Cotisations & Cautions', names: ['voir_cotisations', 'enregistrer_paiement', 'enregistrer_paiement_manuel', 'corriger_paiement', 'annuler_paiement', 'utiliser_caution'] },
+    { key: 'penalites', label: 'Pénalités', names: ['penalite.consulter', 'penalite.appliquer', 'penalite.annuler', 'parametre_penalite.gerer', 'regle_penalite.gerer', 'payer_penalite', 'annuler_penalite', 'voir_parametres_penalites', 'voir_regles_penalites'] },
+    { key: 'moyens_paiement', label: 'Moyens de paiement', names: ['voir_moyens_paiement', 'consulter_moyens_paiement', 'creer_moyen_paiement', 'modifier_moyen_paiement', 'activer_moyen_paiement', 'desactiver_moyen_paiement'] },
+    { key: 'administration', label: 'Administration & Consultation', names: ['voir_utilisateurs', 'creer_utilisateur', 'modifier_utilisateur', 'voir_roles', 'gerer_roles', 'voir_statuts_utilisateurs', 'creer_statut_user', 'modifier_statut_user', 'voir_charte', 'gerer_charte', 'voir_abonnement', 'consulter', 'voir_journal_audit'] },
+    { key: 'parametrage', label: 'Paramétrage (statuts, pièces, périodicités, devises)', names: ['voir_statuts_membres', 'creer_statut_membre', 'modifier_statut_membre', 'voir_types_pieces', 'creer_type_piece', 'modifier_type_piece', 'voir_periodicites', 'creer_periodicite', 'modifier_periodicite', 'voir_devises', 'modifier_devise'] },
+    { key: 'cautions', label: 'Modèles de cautions', names: ['voir_cautions', 'creer_caution', 'modifier_caution'] },
 ]
 
 function groupPermissionsList(perms) {

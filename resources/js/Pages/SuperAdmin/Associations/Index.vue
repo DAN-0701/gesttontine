@@ -86,6 +86,17 @@
                 <div v-if="associations.data.length === 0" class="p-12 text-center text-gray-400 text-sm">
                     Aucune association trouvée.
                 </div>
+
+                <div class="px-4 pb-4">
+                    <Pagination
+                        :links="associations.links"
+                        :from="associations.from"
+                        :to="associations.to"
+                        :total="associations.total"
+                        :per-page="associations.per_page"
+                        @update:per-page="changePerPage"
+                    />
+                </div>
             </div>
         </div>
     </SuperAdminLayout>
@@ -95,6 +106,7 @@
 import { ref } from 'vue'
 import { router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import Pagination from '@/Components/Pagination.vue'
 
 const props = defineProps({
     associations: Object,
@@ -108,6 +120,14 @@ function applyFilters() {
     router.get('/super-admin/associations', {
         search: search.value,
         statut: statut.value,
+    }, { preserveState: true, replace: true })
+}
+
+function changePerPage(value) {
+    router.get('/super-admin/associations', {
+        search: search.value,
+        statut: statut.value,
+        per_page: Number(value) || 10,
     }, { preserveState: true, replace: true })
 }
 

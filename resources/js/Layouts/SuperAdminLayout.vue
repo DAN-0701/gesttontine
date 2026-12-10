@@ -42,7 +42,7 @@
                             class="w-full text-left px-4 py-2.5 text-xs text-gray-700 hover:bg-[#E8F0EC] hover:text-[#1B6B4A] flex items-center justify-between transition-colors cursor-pointer"
                         >
                             <span class="font-semibold">{{ item.label }}</span>
-                            <span class="text-[10px] text-gray-400">Administration SaaS</span>
+                            <span class="text-[10px] text-gray-400">{{ item.category || 'Administration SaaS' }}</span>
                         </button>
                     </div>
                 </div>
@@ -94,6 +94,9 @@
                                     >
                                         Tout effacer
                                     </button>
+                                    <a href="/notifications/liste" class="text-xs text-gray-500 hover:text-gray-800 hover:underline font-semibold">
+                                        Tout voir
+                                    </a>
                                 </div>
                             </div>
                             <div class="max-h-96 overflow-y-auto divide-y divide-gray-50">
@@ -147,19 +150,25 @@
                     <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wider px-3 mb-2">Supervision SaaS</p>
 
                     <Link
-                        v-for="item in navItems"
-                        :key="item.href"
-                        :href="item.href"
+                        :href="dashboardItem.href"
                         :class="[
                             'flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all',
-                            isActive(item.href)
+                            isActive(dashboardItem.href)
                                 ? 'bg-[#1B6B4A] text-white shadow-xs'
                                 : 'text-gray-700 hover:bg-[#DFE1DC] hover:text-[#1B6B4A]'
                         ]"
                     >
-                        <component :is="item.icon" class="w-4 h-4 shrink-0" />
-                        <span>{{ item.label }}</span>
+                        <component :is="dashboardItem.icon" class="w-4 h-4 shrink-0" />
+                        <span>{{ dashboardItem.label }}</span>
                     </Link>
+
+                    <SidebarMenuGroup
+                        v-for="group in menuGroups"
+                        :key="group.key"
+                        :group="group"
+                        :open="!!openGroups[group.key]"
+                        @toggle="toggleGroup(group.key)"
+                    />
                 </nav>
 
                 <div class="pt-4 border-t border-gray-300 text-center">
@@ -182,36 +191,105 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
 import {
     LayoutDashboard, Building2, Package, CreditCard, KeyRound,
-    Users, UserCheck, RefreshCw, Receipt, Wallet, Coins, IdCard, Settings, ScrollText
+    Users, UserCheck, RefreshCw, Receipt, Wallet, Coins, IdCard, Settings, ScrollText,
+    ShieldCheck, UserCog
 } from 'lucide-vue-next'
 import ProfileDropdown from '@/Components/ProfileDropdown.vue'
+import SidebarMenuGroup from '@/Components/SidebarMenuGroup.vue'
 
 const page = usePage()
 
-const navItems = [
-    { href: '/super-admin/dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
-    { href: '/super-admin/associations', label: 'Associations', icon: Building2 },
-    { href: '/super-admin/abonnements', label: 'Abonnements', icon: Package },
-    { href: '/super-admin/souscriptions', label: 'Souscriptions', icon: CreditCard },
-    { href: '/super-admin/cles-acces', label: 'Clés d\'accès', icon: KeyRound },
-    { href: '/super-admin/utilisateurs', label: 'Tous les Utilisateurs', icon: Users },
-    { href: '/super-admin/membres', label: 'Tous les Membres', icon: UserCheck },
-    { href: '/super-admin/cycles', label: 'Tous les Cycles', icon: RefreshCw },
-    { href: '/super-admin/paiements', label: 'Tous les Paiements', icon: Receipt },
-    { href: '/super-admin/moyens-paiement', label: 'Moyens de paiement', icon: Wallet },
-    { href: '/super-admin/devises', label: 'Devises', icon: Coins },
-    { href: '/super-admin/types-pieces', label: 'Types de Pièces', icon: IdCard },
-    { href: '/super-admin/parametres', label: 'Paramètres Plateforme', icon: Settings },
-    { href: '/super-admin/audit-logs', label: 'Journal d\'audit', icon: ScrollText },
+const dashboardItem = {
+    href: '/super-admin/dashboard',
+    label: 'Tableau de bord',
+    icon: LayoutDashboard,
+}
+
+const menuGroups = [
+    {
+        key: 'pilotage',
+        label: 'Pilotage',
+        icon: Building2,
+        items: [
+            { href: '/super-admin/associations', label: 'Associations', icon: Building2 },
+            { href: '/super-admin/abonnements', label: 'Abonnements', icon: Package },
+            { href: '/super-admin/souscriptions', label: 'Souscriptions', icon: CreditCard },
+        ],
+    },
+    {
+        key: 'acces',
+        label: 'Accès & utilisateurs',
+        icon: Users,
+        items: [
+            { href: '/super-admin/cles-acces', label: "Clés d'accès", icon: KeyRound },
+            { href: '/super-admin/utilisateurs', label: 'Tous les Utilisateurs', icon: Users },
+            { href: '/super-admin/membres', label: 'Tous les Membres', icon: UserCheck },
+            { href: '/super-admin/super-admins', label: 'Super Administrateurs', icon: UserCog },
+        ],
+    },
+    {
+        key: 'activite',
+        label: 'Activité',
+        icon: RefreshCw,
+        items: [
+            { href: '/super-admin/cycles', label: 'Tous les Cycles', icon: RefreshCw },
+            { href: '/super-admin/paiements', label: 'Tous les Paiements', icon: Receipt },
+            { href: '/super-admin/audit-logs', label: "Modifications du système", icon: ScrollText },
+        ],
+    },
+    {
+        key: 'configuration',
+        label: 'Configuration',
+        icon: Settings,
+        items: [
+            { href: '/super-admin/moyens-paiement', label: 'Moyens de paiement', icon: Wallet },
+            { href: '/super-admin/devises', label: 'Devises', icon: Coins },
+            { href: '/super-admin/types-pieces', label: 'Types de Pièces', icon: IdCard },
+            { href: '/super-admin/roles', label: 'Rôles Utilisateurs', icon: ShieldCheck },
+            { href: '/super-admin/parametres', label: 'Paramètres Plateforme', icon: Settings },
+        ],
+    },
+]
+
+const allNavItems = [
+    { ...dashboardItem, category: 'Navigation' },
+    ...menuGroups.flatMap((group) =>
+        group.items.map((item) => ({ ...item, category: group.label }))
+    ),
 ]
 
 function isActive(href) {
     return page.url === href || page.url.startsWith(href)
 }
+
+const openGroups = ref({})
+
+const activeGroupKey = computed(() =>
+    menuGroups.find((group) => group.items.some((item) => isActive(item.href)))?.key ?? null
+)
+
+function isGroupOpen(key) {
+    return !!openGroups.value[key]
+}
+
+function toggleGroup(key) {
+    openGroups.value = { ...openGroups.value, [key]: !isGroupOpen(key) }
+}
+
+watch(
+    () => [page.url, activeGroupKey.value],
+    () => {
+        const key = activeGroupKey.value
+        if (key && !openGroups.value[key]) {
+            openGroups.value = { ...openGroups.value, [key]: true }
+        }
+    },
+    { immediate: true }
+)
 
 // Recherche menus
 const navSearch = ref('')
@@ -220,7 +298,9 @@ const showSearchDropdown = ref(false)
 const filteredNavItems = computed(() => {
     if (!navSearch.value.trim()) return []
     const q = navSearch.value.toLowerCase().trim()
-    return navItems.filter(item => item.label.toLowerCase().includes(q))
+    return allNavItems.filter(item =>
+        item.label.toLowerCase().includes(q) || item.category.toLowerCase().includes(q)
+    )
 })
 
 function selectMenuItem(item) {
