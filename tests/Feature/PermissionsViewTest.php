@@ -3,9 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Users;
+use App\Support\AccountStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Inertia\Testing\AssertableInertia as Assert;
 use Modules\Cycle\Models\Cycle;
+use Modules\Members\Models\members;
 use Tests\TestCase;
 
 class PermissionsViewTest extends TestCase
@@ -97,6 +100,39 @@ class PermissionsViewTest extends TestCase
         $this->actingAs($admin, 'web')->get('/administration/roles')->assertSuccessful();
     }
 
+    public function test_la_page_de_permissions_individuelles_expose_les_droits_du_role(): void
+    {
+        $admin = $this->createUserWithRole('administrateur', []);
+        $gestionnaire = $this->createUserWithRole('gestionnaire', ['voir_membres']);
+
+        $permissionId = (int) DB::table('permissions')
+            ->whereNull('association_id')
+            ->where('nom', 'voir_membres')
+            ->value('id');
+
+        $this->actingAs($admin, 'web')
+            ->get("/administration/utilisateurs/{$gestionnaire->id}/permissions")
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Administration/UserPermissions/Show')
+                ->where('roleHasAllPermissions', false)
+                ->where('rolePermissionIds', [$permissionId])
+            );
+    }
+
+    public function test_la_page_de_profil_des_comptes_plateforme_utilise_toujours_le_modele_commun(): void
+    {
+        $admin = $this->createUserWithRole('administrateur', []);
+
+        $this->actingAs($admin, 'web')
+            ->get('/profil')
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Profil/Index')
+                ->where('profil.email', $admin->email)
+            );
+    }
+
     public function test_la_page_roles_est_refusee_sans_la_permission_voir_roles(): void
     {
         $auditeur = $this->createUserWithRole('auditeur', ['voir_membres']);
@@ -112,7 +148,7 @@ class PermissionsViewTest extends TestCase
         DB::table('roles')->where('id', $gestionnaire->role_id)->update(['statut' => false]);
         $gestionnaire->refresh();
 
-        $this->assertFalse(\App\Support\AccountStatus::isRoleAllowed($gestionnaire));
+        $this->assertFalse(AccountStatus::isRoleAllowed($gestionnaire));
         $this->actingAs($gestionnaire, 'web')->get('/membres')->assertRedirect('/login');
     }
 
@@ -130,7 +166,7 @@ class PermissionsViewTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        $member = \Modules\Members\Models\members::create([
+        $member = members::create([
             'association_id' => $this->associationId,
             'nom' => 'Dupont',
             'prenom' => 'Alice',
@@ -161,7 +197,7 @@ class PermissionsViewTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        $member = \Modules\Members\Models\members::create([
+        $member = members::create([
             'association_id' => $this->associationId,
             'nom' => 'Martin',
             'prenom' => 'Bob',

@@ -4,7 +4,7 @@ use Illuminate\Support\Facades\Route;
 use Modules\Cycle\Http\Controllers\CycleController;
 use Modules\Cycle\Http\Controllers\ToursController;
 
-Route::middleware(['web', 'auth:web'])->group(function () {
+Route::middleware(['web', 'auth:web', 'association.context', 'assistance.audit'])->group(function () {
     // Le tableau de bord montre les cycles : accessible uniquement aux
     // utilisateurs autorisés à consulter les cycles.
     Route::get('/dashboard', [CycleController::class, 'dashboard'])

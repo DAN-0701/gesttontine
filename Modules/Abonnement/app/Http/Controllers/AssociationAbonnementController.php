@@ -27,10 +27,10 @@ class AssociationAbonnementController extends Controller
     public function index(Request $request)
     {
         $user = Auth::user();
-        abort_if(! $user || ! $user->association_id, 403);
+        abort_if(! $user || ! $user->effectiveAssociationId(), 403);
         $this->autoriserGestionAbonnement($user);
 
-        $association = Association::findOrFail($user->association_id);
+        $association = Association::findOrFail($user->effectiveAssociationId());
 
         $historique = AssociationAbonnement::with(['abonnement', 'ancienAbonnement'])
             ->where('association_id', $association->id)
@@ -50,11 +50,11 @@ class AssociationAbonnementController extends Controller
             : null;
 
         return Inertia::render('Abonnement/Index', [
-            'association'   => $association->only(['id', 'nom', 'statut']),
-            'courant'       => $courant,
+            'association' => $association->only(['id', 'nom', 'statut']),
+            'courant' => $courant,
             'joursRestants' => $joursRestants,
-            'historique'    => $historique,
-            'abonnements'   => Abonnement::where('statut', 'actif')->orderBy('montant')->get(),
+            'historique' => $historique,
+            'abonnements' => Abonnement::where('statut', 'actif')->orderBy('montant')->get(),
         ]);
     }
 
@@ -68,46 +68,46 @@ class AssociationAbonnementController extends Controller
         ]);
 
         $user = Auth::user();
-        abort_if(! $user || ! $user->association_id, 403);
+        abort_if(! $user || ! $user->effectiveAssociationId(), 403);
         $this->autoriserGestionAbonnement($user);
 
-        $association = Association::findOrFail($user->association_id);
+        $association = Association::findOrFail($user->effectiveAssociationId());
 
         $abonnement = Abonnement::where('id', $validated['abonnement_id'])
             ->where('statut', 'actif')
             ->firstOrFail();
 
-        $reference = 'ASA_' . date('YmdHis') . '_' . strtoupper(Str::random(6));
+        $reference = 'ASA_'.date('YmdHis').'_'.strtoupper(Str::random(6));
 
         $souscription = SouscriptionAbonnement::create([
-            'abonnement_id'      => $abonnement->id,
-            'association_id'     => $association->id,
-            'nom'                => $user->name,
-            'prenom'             => '',
-            'email'              => $user->email,
-            'telephone'          => $association->telephone,
-            'montant_paye'       => 0,
+            'abonnement_id' => $abonnement->id,
+            'association_id' => $association->id,
+            'nom' => $user->name,
+            'prenom' => '',
+            'email' => $user->email,
+            'telephone' => $association->telephone,
+            'montant_paye' => 0,
             'reference_paiement' => $reference,
-            'statut'             => 'en_attente',
-            'date_souscription'  => now(),
+            'statut' => 'en_attente',
+            'date_souscription' => now(),
         ]);
 
         $gateway = PaymentGatewayManager::driver('cinetpay');
         $result = $gateway->initiatePayment([
-            'transaction_id'        => $reference,
-            'amount'                => (float) $abonnement->montant,
-            'currency'              => config('services.cinetpay.currency', 'XOF'),
-            'description'           => "Abonnement {$abonnement->nom} - {$association->nom}",
-            'notify_url'            => url('/api/abonnements/webhook'),
-            'return_url'            => url("/abonnements/retour?reference={$reference}"),
-            'channels'              => 'ALL',
-            'customer_id'           => $souscription->id,
-            'customer_name'         => $user->name,
-            'customer_email'        => $user->email,
+            'transaction_id' => $reference,
+            'amount' => (float) $abonnement->montant,
+            'currency' => config('services.cinetpay.currency', 'XOF'),
+            'description' => "Abonnement {$abonnement->nom} - {$association->nom}",
+            'notify_url' => url('/api/abonnements/webhook'),
+            'return_url' => url("/abonnements/retour?reference={$reference}"),
+            'channels' => 'ALL',
+            'customer_id' => $souscription->id,
+            'customer_name' => $user->name,
+            'customer_email' => $user->email,
             'customer_phone_number' => $association->telephone,
-            'metadata'              => [
-                'reference'      => $reference,
-                'abonnement_id'  => $abonnement->id,
+            'metadata' => [
+                'reference' => $reference,
+                'abonnement_id' => $abonnement->id,
                 'association_id' => $association->id,
             ],
         ]);
@@ -115,8 +115,8 @@ class AssociationAbonnementController extends Controller
         if (! $result['success']) {
             Log::warning('Échec initiation paiement abonnement association', [
                 'association_id' => $association->id,
-                'reference'      => $reference,
-                'message'        => $result['message'] ?? null,
+                'reference' => $reference,
+                'message' => $result['message'] ?? null,
             ]);
 
             return response()->json([
@@ -130,10 +130,10 @@ class AssociationAbonnementController extends Controller
             : $result['payment_url'];
 
         return response()->json([
-            'success'     => true,
-            'reference'   => $reference,
+            'success' => true,
+            'reference' => $reference,
             'payment_url' => $paymentUrl,
-            'simulated'   => $result['simulated'] ?? false,
+            'simulated' => $result['simulated'] ?? false,
         ]);
     }
 

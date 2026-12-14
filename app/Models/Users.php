@@ -2,23 +2,25 @@
 
 namespace App\Models;
 
+use App\Traits\BelongsToAssociation;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Modules\Association\Models\Association;
+use Modules\Association\Models\AutorisationAssistance;
+use Modules\Association\Models\DemandeAssistance;
+use Modules\Association\Models\Permission;
+use Modules\Association\Models\Role;
+use Modules\Association\Models\StatutUser;
+use Modules\Association\Models\UserPermission;
 use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Models\Penalites;
 use Modules\Cycle\Models\Cycle;
-use Modules\Association\Models\Permission;
-use Modules\Association\Models\UserPermission;
-use Modules\Association\Models\Role;
-use Modules\Association\Models\StatutUser;
-use Modules\Association\Models\Association;
-use App\Traits\BelongsToAssociation;
 
 class Users extends Authenticatable
 {
-    use HasFactory, Notifiable, SoftDeletes, BelongsToAssociation;
+    use BelongsToAssociation, HasFactory, Notifiable, SoftDeletes;
 
     protected $table = 'users';
 
@@ -91,13 +93,123 @@ class Users extends Authenticatable
     public function permissions()
     {
         return $this->belongsToMany(Permission::class, 'user_permissions', 'user_id', 'permission_id')
-                    ->withPivot('autorise')
-                    ->withTimestamps();
+            ->withPivot('autorise')
+            ->withTimestamps();
     }
 
     public function isSuperAdmin(): bool
     {
         return $this->association_id === null;
+    }
+
+    /**
+     * Identifiant d'association réellement utilisé pour les opérations.
+     *
+     * Lot 3 : un Super Administrateur (association_id = null) peut activer un
+     * mode assistance. L'association assistée est alors stockée en session et
+     * sert de contexte à toutes les requêtes (scopes, créations, contrôleurs)
+     * sans jamais modifier son association_id d'origine.
+     */
+    public function effectiveAssociationId(): ?int
+    {
+        if ($this->association_id !== null) {
+            return (int) $this->association_id;
+        }
+
+        if (! $this->isSuperAdmin()) {
+            return null;
+        }
+
+        if (! app()->bound('session')) {
+            return null;
+        }
+
+        $request = request();
+
+        if (! $request || ! $request->hasSession()) {
+            return null;
+        }
+
+        $assocId = $request->session()->get('assistance_association_id');
+
+        return $assocId ? (int) $assocId : null;
+    }
+
+    /**
+     * Indique si un Super Administrateur agit en mode assistance.
+     */
+    public function isInAssistanceMode(): bool
+    {
+        return $this->isSuperAdmin() && $this->effectiveAssociationId() !== null;
+    }
+
+    /**
+     * Identifiant de l'autorisation d'assistance liée à la session courante.
+     */
+    public function assistanceAuthorizationId(): ?int
+    {
+        if (! $this->isSuperAdmin() || ! app()->bound('session')) {
+            return null;
+        }
+
+        $request = request();
+
+        if (! $request || ! $request->hasSession()) {
+            return null;
+        }
+
+        $id = $request->session()->get('assistance_autorisation_id');
+
+        return $id ? (int) $id : null;
+    }
+
+    /**
+     * Type d'assistance actif dans la session (lecture_seule / complete).
+     */
+    public function assistanceType(): ?string
+    {
+        if (! $this->isSuperAdmin() || ! app()->bound('session')) {
+            return null;
+        }
+
+        $request = request();
+
+        if (! $request || ! $request->hasSession()) {
+            return null;
+        }
+
+        return $request->session()->get('assistance_type');
+    }
+
+    /**
+     * Indique si l'assistance courante est en lecture seule.
+     */
+    public function isAssistanceReadOnly(): bool
+    {
+        return $this->isInAssistanceMode()
+            && $this->assistanceType() === DemandeAssistance::TYPE_LECTURE_SEULE;
+    }
+
+    /**
+     * Autorisation d'assistance active liée à la session (ou null).
+     */
+    public function assistanceAuthorization(): ?AutorisationAssistance
+    {
+        $id = $this->assistanceAuthorizationId();
+
+        return $id
+            ? AutorisationAssistance::withoutGlobalScopes()->find($id)
+            : null;
+    }
+
+    /**
+     * Association actuellement assistée (ou null hors assistance).
+     */
+    public function assistanceAssociation(): ?Association
+    {
+        $assocId = $this->effectiveAssociationId();
+
+        return $assocId ? Association::find($assocId) : null;
     }
 
     /**
@@ -181,12 +293,12 @@ class Users extends Authenticatable
             ->where('nom', $permissionNom)
             ->where(function ($q) {
                 $q->where('association_id', $this->association_id)
-                  ->orWhereNull('association_id');
+                    ->orWhereNull('association_id');
             })
             ->pluck('id')
             ->toArray();
 
-        if (!empty($permissionIds)) {
+        if (! empty($permissionIds)) {
             $customPermission = UserPermission::withoutGlobalScopes()
                 ->where('user_id', $this->id)
                 ->whereIn('permission_id', $permissionIds)
@@ -202,7 +314,7 @@ class Users extends Authenticatable
         if ($effectiveRole) {
             $hasRolePerm = Role::withoutGlobalScopes()
                 ->where('id', $effectiveRole->id)
-                ->whereHas('permissions', fn($q) => $q->withoutGlobalScopes()->where('nom', $permissionNom))
+                ->whereHas('permissions', fn ($q) => $q->withoutGlobalScopes()->where('nom', $permissionNom))
                 ->exists();
             if ($hasRolePerm) {
                 return true;
@@ -253,12 +365,12 @@ class Users extends Authenticatable
         }
 
         $candidates = [
-            'voir_cycles'           => '/dashboard',
-            'voir_membres'          => '/membres',
-            'voir_cotisations'      => '/cotisations',
-            'penalite.consulter'    => '/penalites',
-            'voir_utilisateurs'     => '/utilisateurs',
-            'voir_moyens_paiement'  => '/administration/moyens-paiement',
+            'voir_cycles' => '/dashboard',
+            'voir_membres' => '/membres',
+            'voir_cotisations' => '/cotisations',
+            'penalite.consulter' => '/penalites',
+            'voir_utilisateurs' => '/utilisateurs',
+            'voir_moyens_paiement' => '/administration/moyens-paiement',
         ];
 
         foreach ($candidates as $permission => $path) {
@@ -298,7 +410,7 @@ class Users extends Authenticatable
         $dbPerms = Permission::withoutGlobalScopes()
             ->where(function ($q) {
                 $q->where('association_id', $this->association_id)
-                  ->orWhereNull('association_id');
+                    ->orWhereNull('association_id');
             })
             ->pluck('nom')->toArray();
         $allPerms = array_unique(array_merge($perms, $dbPerms));
@@ -307,6 +419,7 @@ class Users extends Authenticatable
         foreach ($allPerms as $p) {
             $result[$p] = $this->hasPermission($p);
         }
+
         return $result;
     }
 }

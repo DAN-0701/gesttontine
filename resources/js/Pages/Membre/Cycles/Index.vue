@@ -80,11 +80,11 @@
                         <div class="grid grid-cols-2 gap-3 text-xs">
                             <div class="p-3 rounded-xl bg-[#F5F5F0]">
                                 <span class="text-gray-500">Cotisation / Tour</span>
-                                <p class="font-bold text-gray-900 text-sm mt-0.5">{{ formatMontant(cycle.montant_cotisation) }} FCFA</p>
+                                <p class="font-bold text-gray-900 text-sm mt-0.5">{{ formatMontant(cycle.montant_cotisation) }} {{ cycle.devise_symbole || 'FCFA' }}</p>
                             </div>
                             <div class="p-3 rounded-xl bg-[#F5F5F0]">
                                 <span class="text-gray-500">Caution obligatoire</span>
-                                <p class="font-bold text-amber-700 text-sm mt-0.5">{{ formatMontant(cycle.montant_caution) }} FCFA</p>
+                                <p class="font-bold text-amber-700 text-sm mt-0.5">{{ formatMontant(cycle.montant_caution) }} {{ cycle.devise_symbole || 'FCFA' }}</p>
                             </div>
                         </div>
 

@@ -234,8 +234,8 @@
                                 <p class="text-[11px] text-gray-500">{{ um.telephone }}</p>
                             </div>
                             <div class="text-right">
-                                <p class="font-bold text-red-600">Manquant : {{ formatMoney(um.montant_manquant) }} FCFA</p>
-                                <p class="text-[10px] text-gray-400">Payé : {{ formatMoney(um.montant_paye) }} / {{ formatMoney(um.montant_caution) }} FCFA</p>
+                                <p class="font-bold text-red-600">Manquant : {{ formatMoney(um.montant_manquant) }} {{ cautionModal.deviseSymbole }}</p>
+                                <p class="text-[10px] text-gray-400">Payé : {{ formatMoney(um.montant_paye) }} / {{ formatMoney(um.montant_caution) }} {{ cautionModal.deviseSymbole }}</p>
                             </div>
                         </div>
                     </div>
@@ -358,6 +358,7 @@ const cautionModal = ref({
     cycleId: null,
     message: '',
     unpaidMembers: [],
+    deviseSymbole: 'FCFA',
 })
 
 async function askDemarrerCycle(cycle) {
@@ -379,6 +380,7 @@ async function askDemarrerCycle(cycle) {
                 cycleId: cycle.id,
                 message: data.message,
                 unpaidMembers: data.unpaid_members || [],
+                deviseSymbole: data.devise_symbole || cycle.devise_symbole || 'FCFA',
             }
         } else if (data.redirect) {
             router.visit(data.redirect)

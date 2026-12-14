@@ -19,3 +19,6 @@ Schedule::command('cycles:update')->everyMinute();
 
 // Vérification quotidienne des abonnements (rappels 30/15/7/1 jours + suspension)
 Schedule::command('abonnements:verifier')->dailyAt('08:00');
+
+// Expiration automatique des autorisations d'assistance Super Administrateur
+Schedule::command('assistance:expire')->everyMinute();

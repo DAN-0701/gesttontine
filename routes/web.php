@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AssistanceConsentController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PublicController;
 use App\Http\Controllers\user;
@@ -29,7 +30,13 @@ Route::get('/login', function () {
 Route::post('/login', [user::class, 'login'])->middleware('throttle:10,1');
 Route::post('/logout', [user::class, 'logout'])->name('logout');
 
-Route::middleware('auth:web')->group(function () {
+Route::middleware(['auth:web', 'assistance.audit'])->group(function () {
+    Route::get('/profil', [user::class, 'profil'])->name('profil.index');
+    Route::post('/profil', [user::class, 'updateProfil'])->name('profil.update');
+    Route::post('/profil/password', [user::class, 'updatePassword'])->name('profil.password');
+});
+
+Route::middleware(['auth:web', 'association.context', 'assistance.audit'])->group(function () {
     Route::post('/update', [user::class, 'update'])->name('password.update');
     Route::post('/users/{user}/updateall', [user::class, 'updateall'])->name('users.updateall');
 
@@ -48,9 +55,10 @@ Route::post('/mot-de-passe-obligatoire', [PasswordResetController::class, 'updat
 
 /*
 |--------------------------------------------------------------------------
-| 2. Workflow de Création d'Association (3 étapes)
+| 2. Workflow de Création d'Association (4 étapes)
 |--------------------------------------------------------------------------
 */
+Route::get('/demarrer', [AssociationRegistrationController::class, 'showAbonnement'])->name('association.abonnement');
 Route::get('/creer-association', [AssociationRegistrationController::class, 'showStep1'])->name('association.step1');
 Route::post('/creer-association', [AssociationRegistrationController::class, 'postStep1']);
 
@@ -87,7 +95,9 @@ Route::prefix('membre')->middleware(['web', 'auth:member'])->group(function () {
     Route::get('/documents/{type}', [MembrePortalController::class, 'document'])->name('membre.documents.show');
     Route::post('/payer', [MembrePortalController::class, 'payer'])->name('membre.payer');
     Route::post('/paiement-en-ligne/initier', [OnlinePaymentController::class, 'initier'])->name('membre.paiement-en-ligne.initier');
+    Route::get('/profil', [MembrePortalController::class, 'profil'])->name('membre.profil');
     Route::post('/profil', [MembrePortalController::class, 'updateProfil'])->name('membre.profil.update');
+    Route::post('/profil/password', [MembrePortalController::class, 'updatePassword'])->name('membre.profil.password');
 });
 
 // Retour & simulation passerelle en ligne (CinetPay)
@@ -108,6 +118,11 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::get('/dashboard', [PlatformAdminController::class, 'dashboard'])->name('superadmin.dashboard');
     Route::get('/associations', [PlatformAdminController::class, 'associations'])->name('superadmin.associations');
     Route::post('/associations/{association}/statut', [PlatformAdminController::class, 'updateAssociationStatut'])->name('superadmin.associations.statut');
+    Route::get('/assistance', [PlatformAdminController::class, 'assistance'])->name('superadmin.assistance');
+    Route::post('/assistance/{association}/demander', [PlatformAdminController::class, 'demanderAssistance'])->name('superadmin.assistance.demander');
+    Route::post('/assistance/autorisations/{autorisation}/entrer', [PlatformAdminController::class, 'entrerAssistance'])->name('superadmin.assistance.entrer');
+    Route::post('/assistance/demandes/{demande}/annuler', [PlatformAdminController::class, 'annulerDemandeAssistance'])->name('superadmin.assistance.annuler');
+    Route::post('/assistance/quitter', [PlatformAdminController::class, 'quitterAssistance'])->name('superadmin.assistance.quitter');
     Route::get('/cles-acces', [PlatformAdminController::class, 'clesAcces'])->name('superadmin.cles-acces');
     Route::post('/cles-acces', [PlatformAdminController::class, 'storeCleAcces'])->name('superadmin.cles-acces.store');
     Route::post('/cles-acces/{cle}/revoquer', [PlatformAdminController::class, 'revokeCleAcces'])->name('superadmin.cles-acces.revoke');
@@ -116,6 +131,7 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::get('/cycles', [PlatformAdminController::class, 'cycles'])->name('superadmin.cycles');
     Route::get('/paiements', [PlatformAdminController::class, 'paiements'])->name('superadmin.paiements');
     Route::get('/parametres', [PlatformAdminController::class, 'parametres'])->name('superadmin.parametres');
+    Route::post('/parametres/assistance', [PlatformAdminController::class, 'updateParametresAssistance'])->name('superadmin.parametres.assistance');
     Route::post('/parametres/statuts-membres/{statut}/toggle', [PlatformAdminController::class, 'toggleStatutMembreGlobal'])->name('superadmin.parametres.statuts-membres.toggle');
     Route::post('/parametres/statuts-utilisateurs/{statut}/toggle', [PlatformAdminController::class, 'toggleStatutUserGlobal'])->name('superadmin.parametres.statuts-utilisateurs.toggle');
     Route::post('/parametres/periodicites/{periodicite}/toggle', [PlatformAdminController::class, 'togglePeriodiciteGlobal'])->name('superadmin.parametres.periodicites.toggle');
@@ -156,10 +172,26 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
 
 /*
 |--------------------------------------------------------------------------
+| 4bis. Consentement d'assistance (liens email signés)
+|--------------------------------------------------------------------------
+*/
+Route::middleware(['web', 'auth:web', 'signed'])->group(function () {
+    Route::get('/assistance/demandes/{demande}/consentement', [AssistanceConsentController::class, 'show'])
+        ->name('assistance.consentement');
+});
+
+// Soumission de la réponse depuis la page de consentement (utilisateur authentifié et autorisé).
+Route::middleware(['web', 'auth:web'])->group(function () {
+    Route::post('/assistance/demandes/{demande}/repondre', [AssistanceConsentController::class, 'repondre'])
+        ->name('assistance.repondre');
+});
+
+/*
+|--------------------------------------------------------------------------
 | 5. Administration Association (Rôles, Statuts, Périodicités, Devises, etc.)
 |--------------------------------------------------------------------------
 */
-Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function () {
+Route::prefix('administration')->middleware(['web', 'auth:web', 'association.context', 'assistance.audit'])->group(function () {
     Route::get('/roles', [AssociationAdminController::class, 'roles'])->name('admin.roles');
     Route::post('/roles', [AssociationAdminController::class, 'storeRole'])->name('admin.roles.store');
     Route::post('/roles/{role}', [AssociationAdminController::class, 'updateRole'])->name('admin.roles.update');
@@ -223,6 +255,9 @@ Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function
     Route::post('/utilisateurs/{user}/permissions', [AssociationAdminController::class, 'updateUserPermission'])->name('admin.user-permissions.update');
 
     Route::get('/audit-logs', [AssociationAdminController::class, 'auditLogs'])->name('admin.audit-logs');
+
+    Route::get('/assistance', [AssociationAdminController::class, 'assistance'])->name('admin.assistance');
+    Route::post('/assistance/{demande}/repondre', [AssociationAdminController::class, 'repondreAssistance'])->name('admin.assistance.repondre');
 });
 
 /*
@@ -230,7 +265,7 @@ Route::prefix('administration')->middleware(['web', 'auth:web'])->group(function
 | 6. Évolution Cycles & Cotisations (Relance, Retrait, Paiement Anticipé)
 |--------------------------------------------------------------------------
 */
-Route::middleware(['web', 'auth:web'])->group(function () {
+Route::middleware(['web', 'auth:web', 'association.context', 'assistance.audit'])->group(function () {
     Route::get('/cycles/{cycle}/relancer-form', [CycleController::class, 'relancerForm'])->name('cycles.relancer-form');
     Route::post('/cycles/{cycle}/relancer', [CycleController::class, 'relancerCycle'])->name('cycles.relancer');
     Route::post('/cycles/{cycle}/membres/{membre}/retirer', [CycleController::class, 'retirerMembre'])->name('cycles.membres.retirer');

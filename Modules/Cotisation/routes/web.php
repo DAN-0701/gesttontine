@@ -5,7 +5,7 @@ use Modules\Cotisation\Http\Controllers\CotisationController;
 use Modules\Cotisation\Http\Controllers\PaiementController;
 use Modules\Cotisation\Http\Controllers\PenaliteController;
 
-Route::middleware(['web', 'auth:web'])->group(function () {
+Route::middleware(['web', 'auth:web', 'association.context', 'assistance.audit'])->group(function () {
     Route::resource('cotisations', CotisationController::class)
         ->only(['index', 'show'])
         ->names('cotisation')

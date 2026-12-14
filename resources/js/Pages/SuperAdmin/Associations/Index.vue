@@ -60,23 +60,65 @@
                                         {{ a.statut }}
                                     </span>
                                 </td>
-                                <td class="p-3.5 text-right space-x-2">
-                                    <button
-                                        v-if="a.statut !== 'en_activite'"
-                                        type="button"
-                                        @click="changerStatut(a, 'en_activite')"
-                                        class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px]"
-                                    >
-                                        {{ a.statut === 'suspendue' ? 'Réactiver' : 'Approuver' }}
-                                    </button>
-                                    <button
-                                        v-if="a.statut === 'en_activite'"
-                                        type="button"
-                                        @click="changerStatut(a, 'suspendue')"
-                                        class="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-[10px]"
-                                    >
-                                        Suspendre
-                                    </button>
+                                <td class="p-3.5 text-right space-y-2">
+                                    <div class="flex flex-wrap items-center justify-end gap-2">
+                                        <template v-if="Number(a.id) === Number(assistanceAssociationId)">
+                                            <span class="px-2.5 py-1 rounded-lg font-bold text-[10px] bg-amber-100 text-amber-800 border border-amber-300">
+                                                Assistance en cours
+                                            </span>
+                                        </template>
+                                        <template v-else-if="assistanceInfo(a).autorisation_id">
+                                            <button
+                                                type="button"
+                                                @click="entrerAssistance(a)"
+                                                class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px]"
+                                            >
+                                                Entrer en mode assistance
+                                            </button>
+                                            <span class="text-[10px] text-gray-500 font-semibold">
+                                                {{ assistanceInfo(a).type_libelle }}
+                                                <span v-if="assistanceInfo(a).expires_at">· jusqu'au {{ formatDate(assistanceInfo(a).expires_at) }}</span>
+                                            </span>
+                                        </template>
+                                        <template v-else-if="assistanceInfo(a).demande_en_attente_id">
+                                            <span class="px-2.5 py-1 rounded-lg font-bold text-[10px] bg-amber-50 text-amber-800 border border-amber-200">
+                                                Demande en attente
+                                            </span>
+                                            <button
+                                                type="button"
+                                                @click="annulerDemande(a)"
+                                                class="px-2.5 py-1 rounded-lg bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 font-bold text-[10px]"
+                                            >
+                                                Annuler
+                                            </button>
+                                        </template>
+                                        <button
+                                            v-else
+                                            type="button"
+                                            @click="ouvrirDemande(a)"
+                                            class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[10px]"
+                                        >
+                                            Assistance
+                                        </button>
+                                    </div>
+                                    <div class="flex flex-wrap items-center justify-end gap-2">
+                                        <button
+                                            v-if="a.statut !== 'en_activite'"
+                                            type="button"
+                                            @click="changerStatut(a, 'en_activite')"
+                                            class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px]"
+                                        >
+                                            {{ a.statut === 'suspendue' ? 'Réactiver' : 'Approuver' }}
+                                        </button>
+                                        <button
+                                            v-if="a.statut === 'en_activite'"
+                                            type="button"
+                                            @click="changerStatut(a, 'suspendue')"
+                                            class="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-[10px]"
+                                        >
+                                            Suspendre
+                                        </button>
+                                    </div>
                                 </td>
                             </tr>
                         </tbody>
@@ -98,6 +140,66 @@
                     />
                 </div>
             </div>
+
+            <!-- Modale de demande d'assistance -->
+            <div
+                v-if="demandeModal"
+                class="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 px-4"
+                @click.self="fermerDemande"
+            >
+                <div class="w-full max-w-lg bg-white rounded-2xl border border-gray-200 shadow-2xl p-6 space-y-4">
+                    <div class="flex items-start justify-between gap-4">
+                        <div>
+                            <h3 class="text-lg font-black text-gray-900">Demander une assistance</h3>
+                            <p class="text-xs text-gray-500 mt-1">
+                                Association : <strong>{{ demandeModal.nom }}</strong>
+                            </p>
+                        </div>
+                        <button type="button" @click="fermerDemande" class="text-gray-400 hover:text-gray-700 text-xl leading-none">×</button>
+                    </div>
+
+                    <div class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-[11px] text-amber-800 leading-relaxed">
+                        Aucun accès ne sera ouvert immédiatement. L'administrateur principal recevra un email
+                        et devra accepter la demande. Une autorisation temporaire sera ensuite créée.
+                    </div>
+
+                    <div>
+                        <label class="block text-[11px] font-bold text-gray-600 uppercase mb-1">Motif de la demande *</label>
+                        <textarea
+                            v-model="motifDemande"
+                            rows="4"
+                            maxlength="1000"
+                            placeholder="Expliquez pourquoi vous avez besoin d'accéder à cette association..."
+                            class="w-full px-3 py-2 rounded-xl border border-gray-300 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        ></textarea>
+                    </div>
+
+                    <div>
+                        <label class="block text-[11px] font-bold text-gray-600 uppercase mb-1">Type d'assistance *</label>
+                        <select
+                            v-model="typeDemande"
+                            class="w-full px-3 py-2 rounded-xl border border-gray-300 text-xs text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        >
+                            <option value="lecture_seule">Lecture seule (consultation uniquement)</option>
+                            <option value="complete">Assistance complète (mêmes droits qu'un admin)</option>
+                        </select>
+                    </div>
+
+                    <div class="flex items-center justify-end gap-2 pt-2">
+                        <button type="button" @click="fermerDemande" class="px-4 py-2 rounded-xl border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50">
+                            Annuler
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="!motifDemande.trim() || envoiDemande"
+                            @click="envoyerDemande"
+                            class="px-5 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {{ envoiDemande ? 'Envoi...' : 'Envoyer la demande' }}
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
     </SuperAdminLayout>
 </template>
@@ -111,6 +213,14 @@ import Pagination from '@/Components/Pagination.vue'
 const props = defineProps({
     associations: Object,
     filters: Object,
+    assistanceAssociationId: {
+        type: Number,
+        default: null,
+    },
+    assistanceParAssociation: {
+        type: Object,
+        default: () => ({}),
+    },
 })
 
 const search = ref(props.filters?.search || '')
@@ -129,6 +239,71 @@ function changePerPage(value) {
         statut: statut.value,
         per_page: Number(value) || 10,
     }, { preserveState: true, replace: true })
+}
+
+const demandeModal = ref(null)
+const motifDemande = ref('')
+const typeDemande = ref('lecture_seule')
+const envoiDemande = ref(false)
+
+function assistanceInfo(association) {
+    return props.assistanceParAssociation?.[association.id] || {}
+}
+
+function formatDate(value) {
+    if (!value) return ''
+    try {
+        return new Date(value).toLocaleString('fr-FR', {
+            day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+        })
+    } catch {
+        return value
+    }
+}
+
+function ouvrirDemande(association) {
+    demandeModal.value = association
+    motifDemande.value = ''
+    typeDemande.value = 'lecture_seule'
+}
+
+function fermerDemande() {
+    if (envoiDemande.value) return
+    demandeModal.value = null
+}
+
+function envoyerDemande() {
+    if (!demandeModal.value || !motifDemande.value.trim()) return
+
+    envoiDemande.value = true
+    router.post(`/super-admin/assistance/${demandeModal.value.id}/demander`, {
+        motif: motifDemande.value.trim(),
+        type_assistance: typeDemande.value,
+    }, {
+        preserveScroll: true,
+        onSuccess: () => {
+            demandeModal.value = null
+        },
+        onFinish: () => {
+            envoiDemande.value = false
+        },
+    })
+}
+
+function entrerAssistance(association) {
+    const info = assistanceInfo(association)
+    if (!info.autorisation_id) return
+
+    router.post(`/super-admin/assistance/autorisations/${info.autorisation_id}/entrer`)
+}
+
+function annulerDemande(association) {
+    const info = assistanceInfo(association)
+    if (!info.demande_en_attente_id) return
+
+    if (confirm(`Annuler la demande d'assistance en attente pour ${association.nom} ?`)) {
+        router.post(`/super-admin/assistance/demandes/${info.demande_en_attente_id}/annuler`)
+    }
 }
 
 function changerStatut(association, nouveauStatut) {

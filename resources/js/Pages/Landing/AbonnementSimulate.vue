@@ -26,7 +26,7 @@
                     </div>
                     <div class="flex justify-between pt-2 border-t border-gray-200">
                         <span class="text-gray-700 font-bold">Montant à payer</span>
-                        <span class="text-lg font-extrabold text-[#1B6B4A]">{{ formatMontant(souscription.montant_paye) }} FCFA</span>
+                        <span class="text-lg font-extrabold text-[#1B6B4A]">{{ formatMontant(montantAPayer) }} FCFA</span>
                     </div>
                 </div>
 
@@ -62,7 +62,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
 
 const props = defineProps({
@@ -70,6 +70,12 @@ const props = defineProps({
 })
 
 const processing = ref(false)
+
+// Le montant réellement dû est celui de la formule choisie. `montant_paye`
+// reste à 0 tant que le paiement n'est pas validé.
+const montantAPayer = computed(() =>
+    Number(props.souscription.abonnement?.montant ?? props.souscription.montant_paye ?? 0)
+)
 
 function formatMontant(val) {
     return Number(val || 0).toLocaleString('fr-FR')

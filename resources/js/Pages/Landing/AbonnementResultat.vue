@@ -10,7 +10,8 @@
                 <h1 class="text-2xl font-extrabold text-gray-900 mb-2">Souscription confirmée !</h1>
                 <p class="text-sm text-gray-600 mb-6">
                     Votre paiement pour le pack <strong>{{ souscription.abonnement?.nom }}</strong> a été validé avec succès.
-                    Un email contenant votre clé d'accès a été envoyé à <strong>{{ souscription.email }}</strong>.
+                    Votre clé d'accès vous a été envoyée par email à <strong>{{ souscription.email }}</strong>.
+                    Pour votre sécurité, elle n'est plus affichée ici : conservez précieusement cet email.
                 </p>
 
                 <div class="bg-[#F5F5F0] rounded-xl p-5 mb-6 text-left space-y-2.5 text-sm">
@@ -22,20 +23,22 @@
                         <span class="text-gray-500">Montant payé</span>
                         <span class="font-bold text-[#1B6B4A]">{{ formatMontant(souscription.montant_paye) }} FCFA</span>
                     </div>
-                    <div v-if="souscription.cle_acces" class="flex justify-between items-center pt-2 border-t border-gray-200">
-                        <span class="text-gray-600 font-semibold">Votre clé d'accès</span>
-                        <span class="font-mono text-base font-extrabold text-[#1B6B4A] bg-white px-3 py-1 rounded-lg border border-[#1B6B4A]/30">
-                            {{ souscription.cle_acces.cle }}
-                        </span>
-                    </div>
+                </div>
+
+                <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-6 text-left">
+                    <p class="text-xs text-amber-800">
+                        <strong>Prochaine étape :</strong> ouvrez l'email reçu à l'adresse
+                        <strong>{{ souscription.email }}</strong> (pensez à vérifier vos spams), puis utilisez la clé
+                        d'accès qu'il contient pour créer votre association.
+                    </p>
                 </div>
 
                 <div class="flex flex-col sm:flex-row gap-3 justify-center">
                     <Link
-                        href="/creer-association"
+                        href="/creer-association?mode=cle"
                         class="px-6 py-3 rounded-xl bg-[#1B6B4A] hover:bg-[#145238] text-white font-bold text-sm transition-colors"
                     >
-                        Créer mon association maintenant
+                        Créer mon association avec ma clé
                     </Link>
                     <Link
                         href="/"

@@ -4,7 +4,7 @@ use Illuminate\Support\Facades\Route;
 use Modules\Administration\Http\Controllers\AdministrationController;
 use Modules\Administration\Http\Controllers\NotificationController;
 
-Route::middleware(['web', 'auth:web'])->group(function () {
+Route::middleware(['web', 'auth:web', 'association.context', 'assistance.audit'])->group(function () {
     Route::get('/administration', [AdministrationController::class, 'index'])->name('administration.index');
     Route::post('/administration/permissions', [AdministrationController::class, 'setPermission'])->name('administration.permissions.set');
     Route::post('/administration/permissions/reset', [AdministrationController::class, 'resetPermission'])->name('administration.permissions.reset');

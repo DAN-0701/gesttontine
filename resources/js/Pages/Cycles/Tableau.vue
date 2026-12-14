@@ -318,8 +318,8 @@
                 class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in duration-150"
                 @click.self="showPaymentModal = false"
             >
-                <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg p-6 space-y-5">
-                    <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+                    <div class="px-6 pt-5 pb-3 flex items-center justify-between border-b border-gray-100 shrink-0">
                         <div>
                             <h3 class="text-base font-bold text-gray-900">
                                 Cotisation Tour {{ activeModalTour?.numero }} · {{ activeModalMember?.nom }}
@@ -336,24 +336,25 @@
                         </button>
                     </div>
 
-                    <!-- Encarts montants -->
-                    <div class="grid grid-cols-2 gap-3">
-                        <div class="bg-gray-50 p-3 rounded-xl border border-gray-100">
-                            <p class="text-[11px] text-gray-500 font-medium">Déjà payé</p>
-                            <p class="text-base font-bold text-gray-900 mt-1">
-                                {{ formatMoney(activeCotisation?.montant_paye ?? 0) }} {{ deviseLabel }}
-                            </p>
+                    <div class="px-6 py-4 overflow-y-auto flex-1 space-y-4">
+                        <!-- Encarts montants -->
+                        <div class="grid grid-cols-2 gap-3">
+                            <div class="bg-gray-50 p-3 rounded-xl border border-gray-100">
+                                <p class="text-[11px] text-gray-500 font-medium">Déjà payé</p>
+                                <p class="text-base font-bold text-gray-900 mt-1">
+                                    {{ formatMoney(activeCotisation?.montant_paye ?? 0) }} {{ deviseLabel }}
+                                </p>
+                            </div>
+                            <div class="bg-red-50 p-3 rounded-xl border border-red-100">
+                                <p class="text-[11px] text-red-600 font-medium">Reste dû</p>
+                                <p class="text-base font-bold text-red-700 mt-1">
+                                    {{ formatMoney(activeCotisation?.reste_du ?? cycle?.montant_cotisation) }} {{ deviseLabel }}
+                                </p>
+                            </div>
                         </div>
-                        <div class="bg-red-50 p-3 rounded-xl border border-red-100">
-                            <p class="text-[11px] text-red-600 font-medium">Reste dû</p>
-                            <p class="text-base font-bold text-red-700 mt-1">
-                                {{ formatMoney(activeCotisation?.reste_du ?? cycle?.montant_cotisation) }} {{ deviseLabel }}
-                            </p>
-                        </div>
-                    </div>
 
-                    <!-- Formulaire d'enregistrement d'un paiement (Ordre : 1. Moyen de paiement -> 2. Tours à payer -> 3. Montant) -->
-                    <form v-if="canRecordPayment" @submit.prevent="submitPayment" class="space-y-4">
+                        <!-- Formulaire d'enregistrement d'un paiement (Ordre : 1. Moyen de paiement -> 2. Tours à payer -> 3. Montant) -->
+                        <form v-if="canRecordPayment" id="admin-payment-form" @submit.prevent="submitPayment" class="space-y-4">
                         <!-- 1. Moyen de paiement -->
                         <div>
                             <label class="block text-xs font-semibold text-gray-900 mb-1">1. Moyen de paiement *</label>
@@ -416,40 +417,44 @@
                             </div>
                         </div>
 
-                        <div class="flex items-center gap-3 pt-2">
-                            <button
-                                type="submit"
-                                :disabled="paymentLoading || (paymentForm.mode_anticipation === 'un_tour' ? activeCotisation?.reste_du <= 0 : computedAnticipatedTotal <= 0)"
-                                :class="[
-                                    'flex-1 inline-flex items-center justify-center gap-2 py-2.5 text-white text-xs font-semibold rounded-lg transition-colors',
-                                    (paymentForm.mode_anticipation === 'un_tour' ? activeCotisation?.reste_du <= 0 : computedAnticipatedTotal <= 0) ? 'bg-gray-400 cursor-not-allowed' : 'bg-[#1B6B4A] hover:bg-[#155A3E] cursor-pointer'
-                                ]"
-                            >
-                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                                </svg>
-                                <span>{{ paymentLoading ? 'Enregistrement...' : 'Valider le paiement' }}</span>
-                            </button>
-                            <button
-                                type="button"
-                                @click="showPaymentModal = false"
-                                class="px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-semibold rounded-lg cursor-pointer"
-                            >
-                                Fermer
-                            </button>
+                        </form>
+                        <div v-else class="p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs text-amber-800">
+                            <span>Vous ne disposez pas de l'autorisation requise pour enregistrer un paiement.</span>
                         </div>
-                    </form>
-                    <div v-else class="p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs text-amber-800">
-                        <span>Vous ne disposez pas de l'autorisation requise pour enregistrer un paiement.</span>
+                    </div>
+
+                    <div v-if="canRecordPayment" class="px-6 py-4 border-t border-gray-100 bg-white flex items-center gap-3 shrink-0">
+                        <button
+                            type="submit"
+                            form="admin-payment-form"
+                            :disabled="paymentLoading || (paymentForm.mode_anticipation === 'un_tour' ? activeCotisation?.reste_du <= 0 : computedAnticipatedTotal <= 0)"
+                            :class="[
+                                'flex-1 inline-flex items-center justify-center gap-2 py-2.5 text-white text-xs font-semibold rounded-lg transition-colors',
+                                (paymentForm.mode_anticipation === 'un_tour' ? activeCotisation?.reste_du <= 0 : computedAnticipatedTotal <= 0) ? 'bg-gray-400 cursor-not-allowed' : 'bg-[#1B6B4A] hover:bg-[#155A3E] cursor-pointer'
+                            ]"
+                        >
+                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                            </svg>
+                            <span>{{ paymentLoading ? 'Enregistrement...' : 'Valider le paiement' }}</span>
+                        </button>
                         <button
                             type="button"
                             @click="showPaymentModal = false"
-                            class="px-3 py-1.5 border border-amber-300 hover:bg-amber-100 rounded-lg text-xs font-semibold cursor-pointer"
+                            class="px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-semibold rounded-lg cursor-pointer"
                         >
                             Fermer
                         </button>
                     </div>
-
+                    <div v-else class="px-6 py-4 border-t border-gray-100 bg-white flex justify-end shrink-0">
+                        <button
+                            type="button"
+                            @click="showPaymentModal = false"
+                            class="px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-semibold rounded-lg cursor-pointer"
+                        >
+                            Fermer
+                        </button>
+                    </div>
                 </div>
             </div>
 

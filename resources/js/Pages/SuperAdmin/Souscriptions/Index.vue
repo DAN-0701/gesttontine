@@ -41,7 +41,7 @@
                                     <div v-if="sub.abonnement" class="text-xs text-gray-500">{{ sub.abonnement.duree_mois }} mois</div>
                                 </td>
                                 <td class="px-4 py-3 font-bold text-[#1B6B4A]">
-                                    {{ formatMontant(sub.montant_paye) }} FCFA
+                                    {{ formatMontant(montantSouscription(sub)) }} FCFA
                                 </td>
                                 <td class="px-4 py-3 font-mono text-xs text-gray-600">
                                     {{ sub.reference_paiement }}
@@ -262,6 +262,14 @@ function submitSouscription() {
 
 function formatMontant(val) {
     return Number(val || 0).toLocaleString('fr-FR')
+}
+
+// Une souscription en attente n'a pas encore de montant encaissé : on affiche
+// alors le tarif de la formule choisie plutôt qu'un « 0 FCFA » trompeur.
+function montantSouscription(sub) {
+    const paye = Number(sub?.montant_paye || 0)
+    if (paye > 0) return paye
+    return Number(sub?.abonnement?.montant || 0)
 }
 
 function renvoyerCle(sub) {

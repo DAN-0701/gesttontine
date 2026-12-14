@@ -35,7 +35,14 @@
                 </div>
                 <div class="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs">
                     <p class="text-[10px] uppercase font-bold text-gray-400">Montant en attente</p>
-                    <p class="text-lg font-black text-gray-900 mt-1">{{ formatMontant(stats.montant_en_attente) }} FCFA</p>
+                    <p class="text-lg font-black text-gray-900 mt-1">
+                        <template v-if="stats.montants_en_attente && stats.montants_en_attente.length">
+                            <span v-for="(m, i) in stats.montants_en_attente" :key="i">
+                                {{ i ? ' · ' : '' }}{{ formatMontant(m.total) }} {{ m.symbole }}
+                            </span>
+                        </template>
+                        <template v-else>{{ formatMontant(0) }} {{ stats.devise_symbole || 'FCFA' }}</template>
+                    </p>
                 </div>
             </div>
 
@@ -104,7 +111,7 @@
                                 </td>
                                 <td class="p-3.5 whitespace-nowrap">
                                     <span v-if="p.montant !== null" class="font-black text-red-600">
-                                        {{ formatMontant(p.montant) }} FCFA
+                                        {{ formatMontant(p.montant) }} {{ p.cycle?.devise_symbole || p.cycle?.devise?.symbole || 'FCFA' }}
                                     </span>
                                     <span v-else class="font-bold text-indigo-600">Sanction non financière</span>
                                 </td>
@@ -196,7 +203,7 @@
                                 <option :value="null">Aucune</option>
                                 <option v-for="c in cotisations" :key="c.id" :value="c.id">
                                     {{ c.membre ? `${c.membre.prenom} ${c.membre.nom}` : 'Membre' }}
-                                    — Tour {{ c.tour?.numero || c.tour_id }} — {{ formatMontant(c.montant_attendu) }} FCFA
+                                    — Tour {{ c.tour?.numero || c.tour_id }} — {{ formatMontant(c.montant_attendu) }} {{ c.tour?.cycle?.devise_symbole || c.tour?.cycle?.devise?.symbole || 'FCFA' }}
                                 </option>
                             </select>
                             <p v-if="form.errors.cotisation_id" class="text-[11px] text-red-600 mt-1">{{ form.errors.cotisation_id }}</p>
@@ -277,7 +284,7 @@ import Pagination from '@/Components/Pagination.vue'
 
 const props = defineProps({
     penalites: { type: [Array, Object], default: () => [] },
-    stats: { type: Object, default: () => ({ total: 0, due: 0, payee: 0, montant_en_attente: 0 }) },
+    stats: { type: Object, default: () => ({ total: 0, due: 0, payee: 0, montant_en_attente: 0, devise_symbole: 'FCFA' }) },
     filters: { type: Object, default: () => ({}) },
     membres: { type: Array, default: () => [] },
     regles: { type: Array, default: () => [] },

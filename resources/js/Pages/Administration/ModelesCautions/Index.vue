@@ -5,8 +5,8 @@
                 <div>
                     <h1 class="text-2xl font-black text-gray-900">Modèles de Cautions</h1>
                     <p class="text-xs text-gray-500 mt-1">
-                        Créez des montants de caution réutilisables. Chaque modèle est lié à la devise active de l'association ;
-                        le montant est ensuite copié et figé dans le cycle.
+                        Créez des montants de caution réutilisables. Chaque modèle est lié à une devise disponible de l'association ;
+                        le montant est ensuite copié et figé dans le cycle. Seuls les modèles de la devise du cycle sont proposés.
                     </p>
                 </div>
                 <button
@@ -20,10 +20,11 @@
             </div>
 
             <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs text-emerald-900">
-                <span class="font-bold">Devise active :</span>
-                {{ deviseActive ? `${deviseActive.code} (${deviseActive.symbole})` : 'FCFA' }}.
-                <span class="text-emerald-800">
-                    Les modèles sont proposés lors de la création d'un cycle dans la même devise.
+                <span class="font-bold">Devises disponibles :</span>
+                {{ deviseListe }}
+                <span class="block mt-1 text-emerald-800">
+                    Lors de la création d'un cycle, seuls les modèles de la même devise sont proposés.
+                    La devise par défaut est présélectionnée dans le formulaire.
                 </span>
             </div>
 
@@ -116,8 +117,22 @@
                     </div>
 
                     <div>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Devise *</label>
+                        <select
+                            v-model="form.devise_id"
+                            required
+                            class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        >
+                            <option v-for="d in devisesDisponibles" :key="d.id" :value="d.id">
+                                {{ d.code }} — {{ d.nom }} ({{ d.symbole }})
+                            </option>
+                        </select>
+                        <p v-if="form.errors.devise_id" class="text-xs text-red-600 mt-1">{{ form.errors.devise_id }}</p>
+                    </div>
+
+                    <div>
                         <label class="block text-xs font-semibold text-gray-800 mb-1.5">
-                            Montant ({{ deviseSymbole }}) *
+                            Montant ({{ deviseSymboleForm }}) *
                         </label>
                         <input
                             v-model.number="form.montant"
@@ -172,6 +187,10 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    devisesDisponibles: {
+        type: Array,
+        default: () => [],
+    },
     deviseActive: {
         type: Object,
         default: null,
@@ -180,7 +199,20 @@ const props = defineProps({
 
 const page = usePage()
 
-const deviseSymbole = computed(() => props.deviseActive?.symbole || 'FCFA')
+const deviseListe = computed(() => {
+    if (!props.devisesDisponibles || props.devisesDisponibles.length === 0) {
+        return props.deviseActive ? `${props.deviseActive.code} (${props.deviseActive.symbole})` : 'FCFA'
+    }
+    return props.devisesDisponibles
+        .map((d) => `${d.code}${props.deviseActive && Number(d.id) === Number(props.deviseActive.id) ? ' (par défaut)' : ''}`)
+        .join(', ')
+})
+
+const deviseSymboleForm = computed(() => {
+    const devise = props.devisesDisponibles.find((d) => Number(d.id) === Number(form.devise_id))
+    if (devise) return devise.symbole || devise.code
+    return props.deviseActive?.symbole || 'FCFA'
+})
 
 const showModal = ref(false)
 const modeleEnEdition = ref(null)
@@ -189,7 +221,13 @@ const form = useForm({
     nom: '',
     montant: 0,
     description: '',
+    devise_id: null,
 })
+
+function deviseParDefautId() {
+    if (props.deviseActive) return props.deviseActive.id
+    return props.devisesDisponibles[0]?.id ?? null
+}
 
 function can(permission) {
     const user = page.props.auth?.user
@@ -202,6 +240,7 @@ function openAjouter() {
     modeleEnEdition.value = null
     form.reset()
     form.clearErrors()
+    form.devise_id = deviseParDefautId()
     showModal.value = true
 }
 
@@ -211,6 +250,7 @@ function openModifier(modele) {
     form.nom = modele.nom
     form.montant = Number(modele.montant)
     form.description = modele.description || ''
+    form.devise_id = modele.devise_id || deviseParDefautId()
     showModal.value = true
 }
 

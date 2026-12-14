@@ -26,11 +26,11 @@
                     <div class="grid grid-cols-2 gap-4 text-xs">
                         <div class="p-3 bg-[#F5F5F0] rounded-xl">
                             <span class="text-gray-500">Montant initial déposé</span>
-                            <p class="text-base font-black text-gray-900 mt-0.5">{{ formatMontant(c.montant_initial) }} FCFA</p>
+                            <p class="text-base font-black text-gray-900 mt-0.5">{{ formatMontant(c.montant_initial) }} {{ c.cycle?.devise_symbole || c.cycle?.devise?.symbole || 'FCFA' }}</p>
                         </div>
                         <div class="p-3 bg-[#F5F5F0] rounded-xl">
                             <span class="text-gray-500">Montant restant disponible</span>
-                            <p class="text-base font-black text-[#1B6B4A] mt-0.5">{{ formatMontant(c.montant_restant) }} FCFA</p>
+                            <p class="text-base font-black text-[#1B6B4A] mt-0.5">{{ formatMontant(c.montant_restant) }} {{ c.cycle?.devise_symbole || c.cycle?.devise?.symbole || 'FCFA' }}</p>
                         </div>
                     </div>
 

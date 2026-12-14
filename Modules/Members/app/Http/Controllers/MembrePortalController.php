@@ -3,31 +3,35 @@
 namespace Modules\Members\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Support\DateFr;
 use App\Support\PerPage;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
-use Modules\Members\Models\members as Member;
-use Modules\Cycle\Models\cycle as Cycle;
-use Modules\Cycle\Models\tours as Tour;
+use Modules\Association\Models\Caution;
+use Modules\Association\Models\Charte;
+use Modules\Association\Models\Devise;
+use Modules\Association\Models\MoyenPaiement;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Models\Penalites;
-use Modules\Association\Models\Caution;
-use Modules\Association\Models\Charte;
-use Modules\Association\Models\MoyenPaiement;
+use Modules\Cycle\Models\cycle as Cycle;
+use Modules\Cycle\Models\tours as Tour;
+use Modules\Members\Models\members as Member;
 
 class MembrePortalController extends Controller
 {
     private function getAuthMember(): ?Member
     {
         $account = Auth::guard('member')->user();
-        if (!$account) {
+        if (! $account) {
             return null;
         }
+
         return Member::withoutGlobalScopes()->find($account->member_id);
     }
 
@@ -37,15 +41,15 @@ class MembrePortalController extends Controller
     public function dashboard(Request $request)
     {
         $member = $this->getAuthMember();
-        if (!$member) {
+        if (! $member) {
             return redirect()->route('login');
         }
 
         // Tous les cycles auxquels le membre participe
         $allCycles = Cycle::withoutGlobalScopes()
-            ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+            ->whereHas('membres', fn ($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
             ->orderBy('id', 'desc')
-            ->get(['id', 'libelle', 'statut', 'periodicite', 'montant_cotisation', 'association_id']);
+            ->get(['id', 'libelle', 'statut', 'periodicite', 'montant_cotisation', 'devise_code', 'devise_symbole', 'association_id']);
 
         $selectedCycleId = $request->input('cycle_id');
         $activeCycle = null;
@@ -53,24 +57,24 @@ class MembrePortalController extends Controller
         if ($selectedCycleId) {
             $activeCycle = Cycle::withoutGlobalScopes()
                 ->where('id', $selectedCycleId)
-                ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
-                ->with(['tours' => fn($q) => $q->orderBy('numero')])
+                ->whereHas('membres', fn ($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+                ->with(['devise', 'tours' => fn ($q) => $q->orderBy('numero')])
                 ->first();
         }
 
-        if (!$activeCycle) {
+        if (! $activeCycle) {
             $activeCycle = Cycle::withoutGlobalScopes()
                 ->where('statut', 'actif')
-                ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
-                ->with(['tours' => fn($q) => $q->orderBy('numero')])
+                ->whereHas('membres', fn ($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+                ->with(['devise', 'tours' => fn ($q) => $q->orderBy('numero')])
                 ->latest('id')
                 ->first();
         }
 
-        if (!$activeCycle) {
+        if (! $activeCycle) {
             $activeCycle = Cycle::withoutGlobalScopes()
-                ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
-                ->with(['tours' => fn($q) => $q->orderBy('numero')])
+                ->whereHas('membres', fn ($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+                ->with(['devise', 'tours' => fn ($q) => $q->orderBy('numero')])
                 ->latest('id')
                 ->first();
         }
@@ -104,37 +108,51 @@ class MembrePortalController extends Controller
             ->where('association_id', $member->association_id)
             ->first();
 
-        // Statistiques rapides
-        $totalCotise = Paiements::withoutGlobalScopes()
-            ->whereHas('cotisation', fn($q) => $q->where('membre_id', $member->id))
-            ->where('annule', false)
-            ->sum('montant');
+        // Statistiques rapides du cycle observé (les montants sont exprimés
+        // dans la devise propre au cycle).
+        $deviseSymbole = $activeCycle?->devise_symbole_affiche
+            ?: (Devise::defautPourAssociation($member->association_id)?->symbole ?: 'FCFA');
 
-        $cautionTotal = Caution::withoutGlobalScopes()
-            ->where('member_id', $member->id)
-            ->where('statut', 'active')
-            ->sum('montant_restant');
+        $totalCotise = 0;
+        $cautionTotal = 0;
+        $penalitesNonPayees = 0;
 
-        $penalitesNonPayees = Penalites::withoutGlobalScopes()
-            ->where('membre_id', $member->id)
-            ->where('statut', 'due')
-            ->whereNotNull('montant')
-            ->sum('montant');
+        if ($activeCycle) {
+            $totalCotise = Paiements::withoutGlobalScopes()
+                ->whereHas('cotisation.tour', fn ($q) => $q->where('cycle_id', $activeCycle->id))
+                ->whereHas('cotisation', fn ($q) => $q->where('membre_id', $member->id))
+                ->where('annule', false)
+                ->sum('montant');
+
+            $cautionTotal = Caution::withoutGlobalScopes()
+                ->where('member_id', $member->id)
+                ->where('cycle_id', $activeCycle->id)
+                ->where('statut', 'active')
+                ->sum('montant_restant');
+
+            $penalitesNonPayees = Penalites::withoutGlobalScopes()
+                ->where('membre_id', $member->id)
+                ->where('cycle_id', $activeCycle->id)
+                ->where('statut', 'due')
+                ->whereNotNull('montant')
+                ->sum('montant');
+        }
 
         return Inertia::render('Membre/Dashboard', [
-            'member'             => $member,
-            'activeCycle'        => $activeCycle,
-            'availableCycles'    => $allCycles,
-            'selectedCycleId'    => $activeCycle ? $activeCycle->id : null,
-            'position'           => $position,
-            'monTour'            => $monTour,
-            'prochainTour'       => $prochainTour,
-            'charte'             => $charte,
-            'stats'              => [
-                'total_cotise'         => $totalCotise,
-                'caution_disponible'   => $cautionTotal,
+            'member' => $member,
+            'activeCycle' => $activeCycle,
+            'availableCycles' => $allCycles,
+            'selectedCycleId' => $activeCycle ? $activeCycle->id : null,
+            'position' => $position,
+            'monTour' => $monTour,
+            'prochainTour' => $prochainTour,
+            'charte' => $charte,
+            'stats' => [
+                'total_cotise' => $totalCotise,
+                'caution_disponible' => $cautionTotal,
                 'penalites_en_attente' => $penalitesNonPayees,
-            ]
+                'devise_symbole' => $deviseSymbole,
+            ],
         ]);
     }
 
@@ -144,19 +162,24 @@ class MembrePortalController extends Controller
     public function cycles(Request $request)
     {
         $member = $this->getAuthMember();
-        if (!$member) return redirect()->route('login');
+        if (! $member) {
+            return redirect()->route('login');
+        }
 
         $search = trim((string) $request->input('search', ''));
         $statut = $request->input('statut', 'tous');
-        $sort   = $request->input('sort', 'id_desc');
+        $sort = $request->input('sort', 'id_desc');
 
         $query = Cycle::withoutGlobalScopes()
-            ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+            ->whereHas('membres', fn ($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
             ->when($member->association_id !== null, function ($q) use ($member) {
                 $q->where('association_id', $member->association_id);
             })
             ->withCount('membres')
-            ->with(['tours' => fn($q) => $q->orderBy('numero')->with('beneficiaire')]);
+            ->with([
+                'devise',
+                'tours' => fn ($q) => $q->orderBy('numero')->with('beneficiaire'),
+            ]);
 
         if ($statut && $statut !== 'tous') {
             $query->where('statut', $statut);
@@ -165,58 +188,61 @@ class MembrePortalController extends Controller
         if ($search !== '') {
             $query->where(function ($q) use ($search) {
                 $q->where('libelle', 'like', "%{$search}%")
-                  ->orWhere('periodicite', 'like', "%{$search}%")
-                  ->orWhere('statut', 'like', "%{$search}%")
-                  ->orWhereHas('tours', function ($tq) use ($search) {
-                      $tq->whereHas('beneficiaire', function ($bq) use ($search) {
-                          $bq->withoutGlobalScopes()
-                             ->where('nom', 'like', "%{$search}%")
-                             ->orWhere('prenom', 'like', "%{$search}%");
-                      });
-                  });
+                    ->orWhere('periodicite', 'like', "%{$search}%")
+                    ->orWhere('statut', 'like', "%{$search}%")
+                    ->orWhereHas('tours', function ($tq) use ($search) {
+                        $tq->whereHas('beneficiaire', function ($bq) use ($search) {
+                            $bq->withoutGlobalScopes()
+                                ->where('nom', 'like', "%{$search}%")
+                                ->orWhere('prenom', 'like', "%{$search}%");
+                        });
+                    });
             });
         }
 
         match ($sort) {
-            'date_debut_asc'  => $query->orderBy('date_debut', 'asc'),
+            'date_debut_asc' => $query->orderBy('date_debut', 'asc'),
             'date_debut_desc' => $query->orderBy('date_debut', 'desc'),
-            'date_fin_asc'    => $query->orderBy('date_fin', 'asc'),
-            'date_fin_desc'   => $query->orderBy('date_fin', 'desc'),
-            'statut'          => $query->orderBy('statut', 'asc')->orderBy('id', 'desc'),
-            default           => $query->orderBy('id', 'desc'),
+            'date_fin_asc' => $query->orderBy('date_fin', 'asc'),
+            'date_fin_desc' => $query->orderBy('date_fin', 'desc'),
+            'statut' => $query->orderBy('statut', 'asc')->orderBy('id', 'desc'),
+            default => $query->orderBy('id', 'desc'),
         };
 
         $cycles = $query->paginate(PerPage::resolve($request))
             ->withQueryString()
             ->through(function ($c) {
-            $tourOuvert = $c->tours->where('statut', 'ouvert')->first()
-                ?? $c->tours->whereIn('statut', ['brouillon', 'en_attente'])->first();
+                $tourOuvert = $c->tours->where('statut', 'ouvert')->first()
+                    ?? $c->tours->whereIn('statut', ['brouillon', 'en_attente'])->first();
 
-            return [
-                'id'                   => $c->id,
-                'libelle'              => $c->libelle,
-                'statut'               => $c->statut,
-                'membres_count'        => $c->membres_count,
-                'montant_cotisation'   => (float) $c->montant_cotisation,
-                'montant_caution'      => (float) ($c->montant_caution ?? 0),
-                'periodicite'          => $c->periodicite,
-                'date_debut'           => $c->date_debut,
-                'date_fin'             => $c->date_fin,
-                'total_tours'          => $c->tours->count(),
-                'prochain_tour'        => $tourOuvert ? $tourOuvert->numero : null,
-                'beneficiaire_courant' => $tourOuvert && $tourOuvert->beneficiaire
-                    ? ($tourOuvert->beneficiaire->prenom . ' ' . $tourOuvert->beneficiaire->nom)
-                    : null,
-            ];
-        });
+                return [
+                    'id' => $c->id,
+                    'libelle' => $c->libelle,
+                    'statut' => $c->statut,
+                    'membres_count' => $c->membres_count,
+                    'montant_cotisation' => (float) $c->montant_cotisation,
+                    'montant_caution' => (float) ($c->montant_caution ?? 0),
+                    'devise_code' => $c->devise_code ?: $c->devise?->code_devise,
+                    'devise_symbole' => $c->devise_symbole
+                        ?: ($c->devise?->symbole ?: ($c->devise?->code_devise ?: 'FCFA')),
+                    'periodicite' => $c->periodicite,
+                    'date_debut' => $c->date_debut,
+                    'date_fin' => $c->date_fin,
+                    'total_tours' => $c->tours->count(),
+                    'prochain_tour' => $tourOuvert ? $tourOuvert->numero : null,
+                    'beneficiaire_courant' => $tourOuvert && $tourOuvert->beneficiaire
+                        ? ($tourOuvert->beneficiaire->prenom.' '.$tourOuvert->beneficiaire->nom)
+                        : null,
+                ];
+            });
 
         return Inertia::render('Membre/Cycles/Index', [
-            'member'  => $member,
-            'cycles'  => $cycles,
+            'member' => $member,
+            'cycles' => $cycles,
             'filters' => [
-                'search'   => $search,
-                'statut'   => $statut,
-                'sort'     => $sort,
+                'search' => $search,
+                'statut' => $statut,
+                'sort' => $sort,
                 'per_page' => $cycles->perPage(),
             ],
         ]);
@@ -228,23 +254,26 @@ class MembrePortalController extends Controller
     public function showCycle($id)
     {
         $member = $this->getAuthMember();
-        if (!$member) return redirect()->route('login');
+        if (! $member) {
+            return redirect()->route('login');
+        }
 
         $cycle = Cycle::withoutGlobalScopes()
             ->where('id', $id)
-            ->whereHas('membres', fn($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+            ->whereHas('membres', fn ($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
             ->with([
-                'membres' => fn($q) => $q->withoutGlobalScopes()->orderBy('cycle_member.rang'),
-                'tours'   => fn($q) => $q->orderBy('numero'),
+                'devise',
+                'membres' => fn ($q) => $q->withoutGlobalScopes()->orderBy('cycle_member.rang'),
+                'tours' => fn ($q) => $q->orderBy('numero'),
                 'tours.beneficiaire',
                 'tours.cotisations.membre',
                 'tours.cotisations.paiements',
             ])
             ->firstOrFail();
 
-        $membresMatrix = $cycle->membres->map(fn($m) => [
-            'id'   => $m->id,
-            'nom'  => $m->prenom . ' ' . $m->nom,
+        $membresMatrix = $cycle->membres->map(fn ($m) => [
+            'id' => $m->id,
+            'nom' => $m->prenom.' '.$m->nom,
             'rang' => $m->pivot->rang,
         ]);
 
@@ -252,29 +281,30 @@ class MembrePortalController extends Controller
             $toleranceJours = $cycle->delai_tolerance_jours ?? 0;
             $isRetardApplicable = false;
             if ($tour->date_prevue) {
-                $limite = \Carbon\Carbon::parse($tour->date_prevue)->addDays($toleranceJours);
-                $isRetardApplicable = \Carbon\Carbon::today()->greaterThan($limite);
+                $limite = Carbon::parse($tour->date_prevue)->addDays($toleranceJours);
+                $isRetardApplicable = Carbon::today()->greaterThan($limite);
             }
 
             return [
-                'id'                   => $tour->id,
-                'numero'               => $tour->numero,
-                'date_prevue'          => $tour->date_prevue,
-                'statut'               => $tour->statut,
+                'id' => $tour->id,
+                'numero' => $tour->numero,
+                'date_prevue' => $tour->date_prevue,
+                'statut' => $tour->statut,
                 'is_retard_applicable' => $isRetardApplicable,
-                'beneficiaire'         => $tour->beneficiaire ? [
-                    'id'  => $tour->beneficiaire->id,
-                    'nom' => $tour->beneficiaire->prenom . ' ' . $tour->beneficiaire->nom,
+                'beneficiaire' => $tour->beneficiaire ? [
+                    'id' => $tour->beneficiaire->id,
+                    'nom' => $tour->beneficiaire->prenom.' '.$tour->beneficiaire->nom,
                 ] : null,
-                'cotisations'          => $tour->cotisations->map(function ($c) {
+                'cotisations' => $tour->cotisations->map(function ($c) {
                     $reste = max(0, $c->montant_attendu - $c->montant_paye);
+
                     return [
-                        'id'              => $c->id,
-                        'membre_id'       => $c->membre_id,
+                        'id' => $c->id,
+                        'membre_id' => $c->membre_id,
                         'montant_attendu' => $c->montant_attendu,
-                        'montant_paye'    => $c->montant_paye,
-                        'statut'          => $c->statut,
-                        'reste_du'        => $reste,
+                        'montant_paye' => $c->montant_paye,
+                        'statut' => $c->statut,
+                        'reste_du' => $reste,
                     ];
                 }),
             ];
@@ -282,26 +312,34 @@ class MembrePortalController extends Controller
 
         // Mes cotisations dans ce cycle
         $mesCotisations = Cotisation::withoutGlobalScopes()
-            ->whereHas('tour', fn($q) => $q->where('cycle_id', $cycle->id))
+            ->whereHas('tour', fn ($q) => $q->where('cycle_id', $cycle->id))
             ->where('membre_id', $member->id)
             ->with('tour')
             ->get();
 
         $assocId = $cycle->association_id ?? $member->association_id;
-        $moyensPaiementEnLigne = MoyenPaiement::actifsPourAssociation($assocId, 'en_ligne');
+        // Les paiements CinetPay ne sont proposés que si la devise du cycle
+        // supporte le paiement en ligne (ex. EUR non supporté par défaut).
+        $deviseCycle = $cycle->devise
+            ?: ($cycle->devise_id ? Devise::find($cycle->devise_id) : Devise::defautPourAssociation($assocId));
+        $supporteCinetpay = (bool) ($deviseCycle?->supporte_cinetpay);
+        $moyensPaiementEnLigne = $supporteCinetpay
+            ? MoyenPaiement::actifsPourAssociation($assocId, 'en_ligne')
+            : collect();
         $cautionCycle = Caution::withoutGlobalScopes()
             ->where('cycle_id', $cycle->id)
             ->where('member_id', $member->id)
             ->first();
 
         return Inertia::render('Membre/Cycles/Show', [
-            'member'                => $member,
-            'cycle'                 => $cycle,
-            'membresMatrix'         => $membresMatrix,
-            'toursMatrix'           => $toursMatrix,
-            'mesCotisations'        => $mesCotisations,
+            'member' => $member,
+            'cycle' => $cycle,
+            'membresMatrix' => $membresMatrix,
+            'toursMatrix' => $toursMatrix,
+            'mesCotisations' => $mesCotisations,
             'moyensPaiementEnLigne' => $moyensPaiementEnLigne,
-            'cautionCycle'          => $cautionCycle,
+            'supporteCinetpay' => $supporteCinetpay,
+            'cautionCycle' => $cautionCycle,
         ]);
     }
 
@@ -311,18 +349,87 @@ class MembrePortalController extends Controller
     public function paiements(Request $request)
     {
         $member = $this->getAuthMember();
-        if (!$member) return redirect()->route('login');
+        if (! $member) {
+            return redirect()->route('login');
+        }
 
-        $paiements = Paiements::withoutGlobalScopes()
-            ->whereHas('cotisation', fn($q) => $q->where('membre_id', $member->id))
-            ->with(['cotisation.tour.cycle', 'cotisation.membre'])
+        $filters = $request->validate([
+            'search' => 'nullable|string|max:100',
+            'cycle_id' => 'nullable|integer',
+            'date_debut' => 'nullable|date',
+            'date_fin' => 'nullable|date',
+            'montant_min' => 'nullable|numeric|min:0',
+            'montant_max' => 'nullable|numeric|min:0',
+            'type_paiement' => 'nullable|string|max:30',
+        ]);
+
+        $query = Paiements::withoutGlobalScopes()
+            ->whereHas('cotisation', fn ($q) => $q->where('membre_id', $member->id))
+            ->with(['cotisation.tour.cycle.devise', 'cotisation.membre', 'moyenPaiement']);
+
+        if (! empty($filters['cycle_id'])) {
+            $query->whereHas('cotisation.tour', fn ($q) => $q->where('cycle_id', $filters['cycle_id']));
+        }
+
+        if (! empty($filters['date_debut'])) {
+            $query->whereDate('date_paiement', '>=', $filters['date_debut']);
+        }
+
+        if (! empty($filters['date_fin'])) {
+            $query->whereDate('date_paiement', '<=', $filters['date_fin']);
+        }
+
+        if (isset($filters['montant_min']) && $filters['montant_min'] !== null) {
+            $query->where('montant', '>=', $filters['montant_min']);
+        }
+
+        if (isset($filters['montant_max']) && $filters['montant_max'] !== null) {
+            $query->where('montant', '<=', $filters['montant_max']);
+        }
+
+        if (! empty($filters['type_paiement'])) {
+            if ($filters['type_paiement'] === 'normal') {
+                $query->where(fn ($q) => $q->whereNull('type_paiement')->orWhere('type_paiement', 'normal'));
+            } else {
+                $query->where('type_paiement', $filters['type_paiement']);
+            }
+        }
+
+        if (! empty($filters['search'])) {
+            $term = trim($filters['search']);
+
+            $query->where(function ($q) use ($term) {
+                $like = '%'.$term.'%';
+
+                $q->where('reference', 'like', $like)
+                    ->orWhere('mode', 'like', $like)
+                    ->orWhereHas('moyenPaiement', fn ($m) => $m->where('nom_paiement', 'like', $like))
+                    ->orWhereHas('cotisation.tour.cycle', fn ($c) => $c->where('libelle', 'like', $like))
+                    ->orWhereHas('cotisation.tour', fn ($t) => $t->where('numero', 'like', $like));
+
+                if (is_numeric($term)) {
+                    $q->orWhere('id', (int) $term)
+                        ->orWhere('montant', (float) $term);
+                }
+            });
+        }
+
+        $paiements = $query
             ->orderBy('date_paiement', 'desc')
+            ->orderByDesc('id')
             ->paginate(PerPage::resolve($request))
             ->withQueryString();
 
+        $cycles = Cycle::withoutGlobalScopes()
+            ->whereHas('membres', fn ($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+            ->orderByDesc('id')
+            ->get(['id', 'libelle']);
+
         return Inertia::render('Membre/Paiements/Index', [
-            'member'    => $member,
+            'member' => $member,
             'paiements' => $paiements,
+            'cycles' => $cycles,
+            'filters' => $filters,
         ]);
     }
 
@@ -332,17 +439,19 @@ class MembrePortalController extends Controller
     public function cautions(Request $request)
     {
         $member = $this->getAuthMember();
-        if (!$member) return redirect()->route('login');
+        if (! $member) {
+            return redirect()->route('login');
+        }
 
         $cautions = Caution::withoutGlobalScopes()
             ->where('member_id', $member->id)
-            ->with('cycle')
+            ->with('cycle.devise')
             ->orderByDesc('id')
             ->paginate(PerPage::resolve($request))
             ->withQueryString();
 
         return Inertia::render('Membre/Cautions/Index', [
-            'member'   => $member,
+            'member' => $member,
             'cautions' => $cautions,
         ]);
     }
@@ -353,12 +462,14 @@ class MembrePortalController extends Controller
     public function penalites(Request $request)
     {
         $member = $this->getAuthMember();
-        if (!$member) return redirect()->route('login');
+        if (! $member) {
+            return redirect()->route('login');
+        }
 
         $penalites = Penalites::withoutGlobalScopes()
             ->where('membre_id', $member->id)
             ->with([
-                'cycle',
+                'cycle.devise',
                 'tour',
                 'reglePenalite.actionParametre',
                 'reglePenalite.conditionParametre',
@@ -369,7 +480,7 @@ class MembrePortalController extends Controller
             ->withQueryString();
 
         return Inertia::render('Membre/Penalites/Index', [
-            'member'    => $member,
+            'member' => $member,
             'penalites' => $penalites,
         ]);
     }
@@ -380,29 +491,30 @@ class MembrePortalController extends Controller
     public function payer(Request $request)
     {
         $member = $this->getAuthMember();
-        if (!$member) {
+        if (! $member) {
             return response()->json(['message' => 'Non authentifié'], 401);
         }
 
         $validated = $request->validate([
-            'cycle_id'      => 'required|exists:cycles,id',
+            'cycle_id' => 'required|exists:cycles,id',
             'mode_paiement' => 'required|in:un_tour,plusieurs_tours,tout_cycle',
-            'tour_ids'      => 'nullable|array',
-            'tour_ids.*'    => 'exists:tours,id',
+            'tour_ids' => 'nullable|array',
+            'tour_ids.*' => 'exists:tours,id',
             'moyen_reglement' => 'nullable|string',
         ]);
 
-        $cycle = Cycle::withoutGlobalScopes()->findOrFail($validated['cycle_id']);
+        $cycle = Cycle::withoutGlobalScopes()->with('devise')->findOrFail($validated['cycle_id']);
         $montantParTour = (float) $cycle->montant_cotisation;
+        $deviseSymbole = $cycle->devise_symbole_affiche;
 
         // Récupérer les cotisations non réglées du membre pour ce cycle
         $query = Cotisation::withoutGlobalScopes()
-            ->whereHas('tour', fn($q) => $q->where('cycle_id', $cycle->id))
+            ->whereHas('tour', fn ($q) => $q->where('cycle_id', $cycle->id))
             ->where('membre_id', $member->id)
             ->where('statut', '!=', 'payee');
 
         if ($validated['mode_paiement'] === 'un_tour') {
-            if (!empty($validated['tour_ids'])) {
+            if (! empty($validated['tour_ids'])) {
                 $query->whereIn('tour_id', array_slice($validated['tour_ids'], 0, 1));
             } else {
                 $query->orderBy('tour_id', 'asc')->limit(1);
@@ -425,28 +537,28 @@ class MembrePortalController extends Controller
         try {
             $totalPaye = 0;
             $typePaiement = match ($validated['mode_paiement']) {
-                'tout_cycle'      => 'anticipe_total',
+                'tout_cycle' => 'anticipe_total',
                 'plusieurs_tours' => 'anticipe_partiel',
-                default           => 'normal',
+                default => 'normal',
             };
 
             foreach ($cotisationsAPayer as $cotisation) {
                 // Créer le paiement
                 Paiements::create([
                     'association_id' => $member->association_id,
-                    'cotisation_id'  => $cotisation->id,
-                    'montant'        => $montantParTour,
-                    'date_paiement'  => now()->toDateString(),
-                    'mode'           => $validated['moyen_reglement'] ?? 'En ligne',
-                    'type_paiement'  => $typePaiement,
-                    'annule'         => false,
+                    'cotisation_id' => $cotisation->id,
+                    'montant' => $montantParTour,
+                    'date_paiement' => now()->toDateString(),
+                    'mode' => $validated['moyen_reglement'] ?? 'En ligne',
+                    'type_paiement' => $typePaiement,
+                    'annule' => false,
                     'enregistre_par' => Auth::id() ?? 1,
                 ]);
 
                 // Marquer la cotisation comme payée
                 $cotisation->update([
                     'montant_paye' => $montantParTour,
-                    'statut'       => 'payee',
+                    'statut' => 'payee',
                 ]);
 
                 $totalPaye += $montantParTour;
@@ -456,13 +568,52 @@ class MembrePortalController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => 'Paiement de ' . number_format($totalPaye, 0, ',', ' ') . ' FCFA effectué avec succès !',
-                'total'   => $totalPaye,
+                'message' => 'Paiement de '.number_format($totalPaye, 0, ',', ' ')." {$deviseSymbole} effectué avec succès !",
+                'total' => $totalPaye,
             ]);
         } catch (\Exception $e) {
             DB::rollBack();
-            return response()->json(['message' => 'Erreur lors du traitement du paiement : ' . $e->getMessage()], 500);
+
+            return response()->json(['message' => 'Erreur lors du traitement du paiement : '.$e->getMessage()], 500);
         }
+    }
+
+    /**
+     * Page de profil du membre connecté (même modèle que le profil des comptes plateforme).
+     */
+    public function profil(Request $request)
+    {
+        $account = Auth::guard('member')->user();
+        $member = $this->getAuthMember();
+
+        if (! $account || ! $member) {
+            return redirect()->route('login');
+        }
+
+        $member->loadMissing('association');
+
+        return Inertia::render('Profil/Index', [
+            'profil' => [
+                'id' => $member->id,
+                'name' => trim($member->prenom.' '.$member->nom),
+                'nom' => $member->nom,
+                'prenom' => $member->prenom,
+                'email' => $member->email ?: $account->login,
+                'telephone' => $member->telephone,
+                'adresse' => $member->adresse,
+                'role' => 'Membre',
+                'association_nom' => $member->association?->nom ?: 'Espace Membre',
+                'statut' => $member->statut_nom ?: ucfirst($member->statut ?: 'actif'),
+                'created_at' => DateFr::date($account->created_at),
+                'membre_depuis' => DateFr::date($member->date_adhesion),
+                'last_login_at' => null,
+                'is_super_admin' => false,
+            ],
+            'initialSection' => $request->query('section', 'infos'),
+            'memberMode' => true,
+            'updateUrl' => route('membre.profil.update', [], false),
+            'passwordUrl' => route('membre.profil.password', [], false),
+        ]);
     }
 
     /**
@@ -473,40 +624,75 @@ class MembrePortalController extends Controller
         $account = Auth::guard('member')->user();
         $member = $this->getAuthMember();
 
-        if (!$account || !$member) {
+        if (! $account || ! $member) {
             return back()->withErrors(['error' => 'Non authentifié.']);
         }
 
         $validated = $request->validate([
-            'nom'              => 'required|string|max:255',
-            'prenom'           => 'required|string|max:255',
-            'telephone'        => 'required|string|digits:10',
-            'adresse'          => 'nullable|string|max:255',
-            'old_password'     => 'nullable|string',
-            'new_password'     => 'nullable|string|min:8',
+            'nom' => 'required|string|max:255',
+            'prenom' => 'required|string|max:255',
+            'telephone' => 'required|string|digits:10',
+            'adresse' => 'nullable|string|max:255',
+            'old_password' => 'nullable|string',
+            'new_password' => 'nullable|string|min:8',
         ]);
 
         // Mise à jour des informations de base
         $member->update([
-            'nom'       => $validated['nom'],
-            'prenom'    => $validated['prenom'],
+            'nom' => $validated['nom'],
+            'prenom' => $validated['prenom'],
             'telephone' => $validated['telephone'],
-            'adresse'   => $validated['adresse'] ?? $member->adresse,
+            'adresse' => $validated['adresse'] ?? $member->adresse,
         ]);
 
         // Si modification du mot de passe
-        if (!empty($validated['new_password'])) {
-            if (empty($validated['old_password']) || !Hash::check($validated['old_password'], $account->password)) {
+        if (! empty($validated['new_password'])) {
+            if (empty($validated['old_password']) || ! Hash::check($validated['old_password'], $account->password)) {
                 return back()->withErrors(['old_password' => 'L\'ancien mot de passe est incorrect.']);
             }
 
             $account->update([
-                'password'              => Hash::make($validated['new_password']),
+                'password' => Hash::make($validated['new_password']),
                 'force_password_change' => false,
             ]);
         }
 
         return back()->with('success', 'Vos informations ont été mises à jour avec succès.');
+    }
+
+    /**
+     * Changement du mot de passe du membre connecté (ancien mot de passe requis).
+     */
+    public function updatePassword(Request $request)
+    {
+        $account = Auth::guard('member')->user();
+
+        if (! $account) {
+            return back()->withErrors(['error' => 'Non authentifié.']);
+        }
+
+        $data = $request->validate([
+            'old_password' => 'required|string',
+            'password' => 'required|string|min:8|confirmed',
+        ], [
+            'old_password.required' => 'L\'ancien mot de passe est obligatoire.',
+            'password.required' => 'Le nouveau mot de passe est obligatoire.',
+            'password.min' => 'Le nouveau mot de passe doit contenir au moins 8 caractères.',
+            'password.confirmed' => 'La confirmation du nouveau mot de passe ne correspond pas.',
+        ]);
+
+        if (! Hash::check($data['old_password'], $account->password)) {
+            return back()->withErrors([
+                'old_password' => 'L\'ancien mot de passe saisi est incorrect.',
+            ]);
+        }
+
+        $account->update([
+            'password' => Hash::make($data['password']),
+            'force_password_change' => false,
+        ]);
+
+        return back()->with('success', 'Votre mot de passe a été modifié avec succès.');
     }
 
     /**

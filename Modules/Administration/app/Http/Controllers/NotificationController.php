@@ -36,8 +36,8 @@ class NotificationController extends Controller
             return;
         }
 
-        if ($user->association_id !== null) {
-            $query->where('association_id', $user->association_id)
+        if ($user->effectiveAssociationId() !== null) {
+            $query->where('association_id', $user->effectiveAssociationId())
                 ->where(function ($q) use ($user) {
                     $q->whereNull('user_id')->orWhere('user_id', $user->id);
                 });
@@ -103,9 +103,9 @@ class NotificationController extends Controller
 
         return Inertia::render('Notifications/Index', [
             'notifications' => $notifications,
-            'filters'       => [
-                'search'   => $request->input('search', ''),
-                'etat'     => $request->input('etat', ''),
+            'filters' => [
+                'search' => $request->input('search', ''),
+                'etat' => $request->input('etat', ''),
                 'per_page' => $notifications->perPage(),
             ],
         ]);

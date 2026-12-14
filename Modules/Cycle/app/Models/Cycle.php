@@ -6,11 +6,13 @@ use App\Models\Users;
 use App\Traits\BelongsToAssociation;
 use Illuminate\Database\Eloquent\Model;
 use Modules\Association\Models\Devise;
+use Modules\Association\Models\Periodicite;
 use Modules\Members\Models\members;
 
 class cycle extends Model
 {
     use BelongsToAssociation;
+
     public $timestamps = false;
 
     protected $casts = [
@@ -35,7 +37,7 @@ class cycle extends Model
         'montant_penalite',
         'frais_gestion',
         'statut',
-        'createur_id'
+        'createur_id',
     ];
 
     public function createur()
@@ -46,6 +48,14 @@ class cycle extends Model
     public function devise()
     {
         return $this->belongsTo(Devise::class, 'devise_id');
+    }
+
+    /**
+     * Périodicité paramétrée par l'association (durées réelles du tour).
+     */
+    public function periodiciteDetails()
+    {
+        return $this->belongsTo(Periodicite::class, 'periodicite_id')->withoutGlobalScopes();
     }
 
     /**
@@ -60,7 +70,7 @@ class cycle extends Model
     public function membres()
     {
         return $this->belongsToMany(members::class, 'cycle_member', 'cycle_id', 'member_id')
-                    ->withPivot('rang');
+            ->withPivot('rang');
     }
 
     public function cycleMembers()

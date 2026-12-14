@@ -3,44 +3,47 @@
 namespace Modules\Administration\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\Users;
+use App\Notifications\SubscriptionAccessKeyNotification;
+use App\Support\AccountStatus;
+use App\Support\AssistanceService;
+use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification as MailNotification;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
-use Modules\Association\Models\Association;
-use Modules\Association\Models\CleAcces;
-use Modules\Association\Models\Role;
-use Modules\Association\Models\RolePermission;
-use Modules\Association\Models\Permission;
-use Modules\Association\Models\StatutMembre;
-use Modules\Association\Models\StatutUser;
-use Modules\Association\Models\Periodicite;
-use Modules\Association\Models\Devise;
-use Modules\Association\Models\TypePieceIdentite;
-use Modules\Association\Models\MoyenPaiement;
-use Modules\Association\Models\AuditLog;
 use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
 use Modules\Administration\Models\Notification;
-use App\Notifications\SubscriptionAccessKeyNotification;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Notification as MailNotification;
-use Illuminate\Validation\Rule;
-use App\Support\AccountStatus;
-use App\Support\PerPage;
-use Modules\Members\Models\members as Member;
-use Modules\Cycle\Models\cycle as Cycle;
+use Modules\Association\Models\Association;
+use Modules\Association\Models\AuditLog;
+use Modules\Association\Models\AutorisationAssistance;
+use Modules\Association\Models\CleAcces;
+use Modules\Association\Models\DemandeAssistance;
+use Modules\Association\Models\Devise;
+use Modules\Association\Models\MoyenPaiement;
+use Modules\Association\Models\ParametrePlateforme;
+use Modules\Association\Models\Periodicite;
+use Modules\Association\Models\Permission;
+use Modules\Association\Models\Role;
+use Modules\Association\Models\RolePermission;
+use Modules\Association\Models\StatutMembre;
+use Modules\Association\Models\StatutUser;
+use Modules\Association\Models\TypePieceIdentite;
 use Modules\Cotisation\Models\Paiements;
-use App\Models\Users;
+use Modules\Cycle\Models\cycle as Cycle;
+use Modules\Members\Models\members as Member;
 
 class PlatformAdminController extends Controller
 {
     private function checkSuperAdmin()
     {
         $user = Auth::user();
-        if (!$user || $user->association_id !== null) {
+        if (! $user || $user->association_id !== null) {
             abort(403, 'Accès réservé au Super Administrateur de la plateforme.');
         }
     }
@@ -56,13 +59,13 @@ class PlatformAdminController extends Controller
             'total_associations' => Association::count(),
             'associations_actives' => Association::where('statut', 'en_activite')->count(),
             'associations_en_attente' => Association::where('statut', 'en_attente')->count(),
-            'total_membres'      => Member::withoutGlobalScopes()->count(),
+            'total_membres' => Member::withoutGlobalScopes()->count(),
             'total_utilisateurs' => Users::withoutGlobalScopes()->whereNotNull('association_id')->count(),
-            'total_cycles'       => Cycle::withoutGlobalScopes()->count(),
-            'cycles_actifs'      => Cycle::withoutGlobalScopes()->where('statut', 'actif')->count(),
-            'cycles_termines'    => Cycle::withoutGlobalScopes()->where('statut', 'termine')->count(),
-            'total_paiements'    => Paiements::withoutGlobalScopes()->count(),
-            'volume_collecte'    => Paiements::withoutGlobalScopes()->where('annule', false)->sum('montant'),
+            'total_cycles' => Cycle::withoutGlobalScopes()->count(),
+            'cycles_actifs' => Cycle::withoutGlobalScopes()->where('statut', 'actif')->count(),
+            'cycles_termines' => Cycle::withoutGlobalScopes()->where('statut', 'termine')->count(),
+            'total_paiements' => Paiements::withoutGlobalScopes()->count(),
+            'volume_collecte' => Paiements::withoutGlobalScopes()->where('annule', false)->sum('montant'),
         ];
 
         $recentAssociations = Association::withCount(['members', 'cycles', 'users'])
@@ -76,9 +79,9 @@ class PlatformAdminController extends Controller
             ->get();
 
         return Inertia::render('SuperAdmin/Dashboard', [
-            'stats'              => $stats,
+            'stats' => $stats,
             'recentAssociations' => $recentAssociations,
-            'recentLogs'         => $recentLogs,
+            'recentLogs' => $recentLogs,
         ]);
     }
 
@@ -91,20 +94,56 @@ class PlatformAdminController extends Controller
 
         $query = Association::withCount(['members', 'cycles', 'users']);
 
-        if ($request->has('search') && !empty($request->search)) {
-            $query->where('nom', 'like', '%' . $request->search . '%')
-                  ->orWhere('adresse', 'like', '%' . $request->search . '%');
+        if ($request->has('search') && ! empty($request->search)) {
+            $query->where('nom', 'like', '%'.$request->search.'%')
+                ->orWhere('adresse', 'like', '%'.$request->search.'%');
         }
 
-        if ($request->has('statut') && !empty($request->statut)) {
+        if ($request->has('statut') && ! empty($request->statut)) {
             $query->where('statut', $request->statut);
         }
 
         $associations = $query->latest()->paginate(PerPage::resolve($request))->withQueryString();
 
+        $superAdminId = Auth::id();
+
+        $demandesEnAttente = DemandeAssistance::withoutGlobalScopes()
+            ->where('super_admin_id', $superAdminId)
+            ->where('statut', DemandeAssistance::STATUT_EN_ATTENTE)
+            ->get()
+            ->keyBy('association_id');
+
+        $autorisationsActives = AutorisationAssistance::withoutGlobalScopes()
+            ->where('super_admin_id', $superAdminId)
+            ->where('statut', AutorisationAssistance::STATUT_ACTIVE)
+            ->where('date_expiration', '>', now())
+            ->orderByDesc('date_expiration')
+            ->get()
+            ->keyBy('association_id');
+
+        $assistanceParAssociation = $associations->getCollection()
+            ->mapWithKeys(function (Association $association) use ($demandesEnAttente, $autorisationsActives) {
+                $autorisation = $autorisationsActives->get($association->id);
+                $demande = $demandesEnAttente->get($association->id);
+
+                return [
+                    $association->id => [
+                        'demande_en_attente_id' => $demande?->id,
+                        'autorisation_id' => $autorisation?->id,
+                        'type_assistance' => $autorisation?->type_assistance,
+                        'type_libelle' => $autorisation?->libelleType(),
+                        'expires_at' => $autorisation?->date_expiration?->toIso8601String(),
+                    ],
+                ];
+            });
+
         return Inertia::render('SuperAdmin/Associations/Index', [
             'associations' => $associations,
-            'filters'      => $request->only(['search', 'statut']),
+            'filters' => $request->only(['search', 'statut']),
+            'assistanceAssociationId' => $request->session()->get('assistance_association_id')
+                ? (int) $request->session()->get('assistance_association_id')
+                : null,
+            'assistanceParAssociation' => $assistanceParAssociation,
         ]);
     }
 
@@ -123,14 +162,14 @@ class PlatformAdminController extends Controller
         $association->update(['statut' => $validated['statut']]);
 
         AuditLog::create([
-            'association_id'    => $association->id,
-            'user_id'           => auth()->id(),
-            'action'            => 'changement_statut_association',
-            'model_type'        => 'Association',
-            'model_id'          => $association->id,
+            'association_id' => $association->id,
+            'user_id' => auth()->id(),
+            'action' => 'changement_statut_association',
+            'model_type' => 'Association',
+            'model_id' => $association->id,
             'anciennes_valeurs' => ['statut' => $ancienStatut],
             'nouvelles_valeurs' => ['statut' => $validated['statut']],
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return back()->with('success', 'Statut de l\'association mis à jour avec succès.');
@@ -160,19 +199,19 @@ class PlatformAdminController extends Controller
         $nombre = $request->input('nombre', 1);
 
         for ($i = 0; $i < $nombre; $i++) {
-            $cleUnique = 'TONTINE-' . strtoupper(Str::random(4)) . '-' . strtoupper(Str::random(4)) . '-' . date('Y');
+            $cleUnique = 'TONTINE-'.strtoupper(Str::random(4)).'-'.strtoupper(Str::random(4)).'-'.date('Y');
             CleAcces::create([
-                'cle'    => $cleUnique,
+                'cle' => $cleUnique,
                 'statut' => 'non_utilise',
             ]);
         }
 
         AuditLog::create([
-            'user_id'           => auth()->id(),
-            'action'            => 'generation_cle_acces',
-            'model_type'        => 'CleAcces',
+            'user_id' => auth()->id(),
+            'action' => 'generation_cle_acces',
+            'model_type' => 'CleAcces',
             'nouvelles_valeurs' => ['nombre_cles' => $nombre],
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return back()->with('success', "{$nombre} clé(s) d'accès générée(s) avec succès.");
@@ -281,13 +320,41 @@ class PlatformAdminController extends Controller
         $devises = Devise::whereNull('association_id')->get();
 
         return Inertia::render('SuperAdmin/Parametres/Index', [
-            'roles'          => $roles,
-            'permissions'    => $permissions,
+            'roles' => $roles,
+            'permissions' => $permissions,
             'statutsMembres' => $statutsMembres,
-            'statutsUsers'   => $statutsUsers,
-            'periodicites'   => $periodicites,
-            'devises'        => $devises,
+            'statutsUsers' => $statutsUsers,
+            'periodicites' => $periodicites,
+            'devises' => $devises,
+            'assistanceDureeHeures' => ParametrePlateforme::dureeAssistanceHeures(),
         ]);
+    }
+
+    /**
+     * Durée par défaut des autorisations d'assistance (en heures).
+     */
+    public function updateParametresAssistance(Request $request)
+    {
+        $this->checkSuperAdmin();
+
+        $validated = $request->validate([
+            'duree_heures' => 'required|integer|min:1|max:720',
+        ], [
+            'duree_heures.required' => "La durée d'assistance est obligatoire.",
+            'duree_heures.min' => 'La durée minimale est de 1 heure.',
+            'duree_heures.max' => 'La durée maximale est de 720 heures (30 jours).',
+        ]);
+
+        ParametrePlateforme::definir(
+            ParametrePlateforme::DUREE_ASSISTANCE_CLE,
+            (int) $validated['duree_heures'],
+        );
+
+        $this->journaliser('modification_parametre_assistance', 0, [
+            'duree_heures' => (int) $validated['duree_heures'],
+        ], 'ParametrePlateforme');
+
+        return back()->with('success', "Durée d'assistance mise à jour : {$validated['duree_heures']} heure(s).");
     }
 
     /**
@@ -724,14 +791,14 @@ class PlatformAdminController extends Controller
             $perPage = 10;
         }
 
-        $search        = trim((string) $request->input('search', ''));
+        $search = trim((string) $request->input('search', ''));
         $associationId = $request->input('association_id');
-        $userId        = $request->input('user_id');
-        $roleId        = $request->input('role_id');
-        $action        = $request->input('action');
-        $module        = $request->input('model_type');
-        $dateDebut     = $request->input('date_debut');
-        $dateFin       = $request->input('date_fin');
+        $userId = $request->input('user_id');
+        $roleId = $request->input('role_id');
+        $action = $request->input('action');
+        $module = $request->input('model_type');
+        $dateDebut = $request->input('date_debut');
+        $dateFin = $request->input('date_fin');
 
         $sort = (string) $request->input('sort', 'created_at');
         if (! in_array($sort, ['created_at', 'action', 'model_type', 'ip_address', 'id'], true)) {
@@ -800,27 +867,27 @@ class PlatformAdminController extends Controller
             ->withQueryString();
 
         return Inertia::render('SuperAdmin/AuditLogs/Index', [
-            'logs'         => $logs,
+            'logs' => $logs,
             'associations' => Association::orderBy('nom')->get(['id', 'nom']),
-            'users'        => Users::orderBy('name')->get(['id', 'name', 'email', 'association_id']),
-            'roles'        => Role::withoutGlobalScopes()
+            'users' => Users::orderBy('name')->get(['id', 'name', 'email', 'association_id']),
+            'roles' => Role::withoutGlobalScopes()
                 ->whereNull('deleted_at')
                 ->orderBy('nom')
                 ->get(['id', 'nom', 'association_id']),
-            'actions'      => AuditLog::query()->select('action')->distinct()->orderBy('action')->pluck('action')->filter()->values(),
-            'modules'      => AuditLog::query()->select('model_type')->whereNotNull('model_type')->distinct()->orderBy('model_type')->pluck('model_type')->filter()->values(),
-            'filters'      => [
-                'search'         => $search,
+            'actions' => AuditLog::query()->select('action')->distinct()->orderBy('action')->pluck('action')->filter()->values(),
+            'modules' => AuditLog::query()->select('model_type')->whereNotNull('model_type')->distinct()->orderBy('model_type')->pluck('model_type')->filter()->values(),
+            'filters' => [
+                'search' => $search,
                 'association_id' => $associationId,
-                'user_id'        => $userId,
-                'role_id'        => $roleId,
-                'action'         => $action,
-                'model_type'     => $module,
-                'date_debut'     => $dateDebut,
-                'date_fin'       => $dateFin,
-                'sort'           => $sort,
-                'direction'      => $direction,
-                'per_page'       => $perPage,
+                'user_id' => $userId,
+                'role_id' => $roleId,
+                'action' => $action,
+                'model_type' => $module,
+                'date_debut' => $dateDebut,
+                'date_fin' => $dateFin,
+                'sort' => $sort,
+                'direction' => $direction,
+                'per_page' => $perPage,
             ],
         ]);
     }
@@ -847,22 +914,22 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $validated = $request->validate([
-            'code_piece'  => 'required|string|max:50',
-            'nom_piece'   => 'required|string|max:100',
+            'code_piece' => 'required|string|max:50',
+            'nom_piece' => 'required|string|max:100',
             'description' => 'nullable|string|max:255',
         ]);
 
         $piece = TypePieceIdentite::create([
             'association_id' => null, // Pièce globale prédéfinie
-            'code_piece'     => strtoupper(trim($validated['code_piece'])),
-            'nom_piece'      => $validated['nom_piece'],
-            'description'    => $validated['description'] ?? null,
-            'statut'         => true,
+            'code_piece' => strtoupper(trim($validated['code_piece'])),
+            'nom_piece' => $validated['nom_piece'],
+            'description' => $validated['description'] ?? null,
+            'statut' => true,
         ]);
 
         $this->journaliser('creation_type_piece_global', $piece->id, [
             'code_piece' => $piece->code_piece,
-            'nom_piece'  => $piece->nom_piece,
+            'nom_piece' => $piece->nom_piece,
         ], 'TypePieceIdentite');
 
         return back()->with('success', 'Nouveau type de pièce de base enregistré.');
@@ -875,17 +942,17 @@ class PlatformAdminController extends Controller
         $piece = TypePieceIdentite::withoutGlobalScopes()->findOrFail($id);
 
         $validated = $request->validate([
-            'nom_piece'   => 'sometimes|required|string|max:100',
+            'nom_piece' => 'sometimes|required|string|max:100',
             'description' => 'nullable|string|max:255',
-            'statut'      => 'sometimes|required|boolean',
+            'statut' => 'sometimes|required|boolean',
         ]);
 
         $piece->update($validated);
 
         $this->journaliser('modification_type_piece_global', $piece->id, [
-            'nom_piece'   => $piece->nom_piece,
+            'nom_piece' => $piece->nom_piece,
             'description' => $piece->description,
-            'statut'      => (bool) $piece->statut,
+            'statut' => (bool) $piece->statut,
         ], 'TypePieceIdentite');
 
         return back()->with('success', 'Type de pièce mis à jour avec succès.');
@@ -899,8 +966,8 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $moyens = MoyenPaiement::where(function ($q) {
-                $q->where('est_global', true)->orWhereNull('association_id');
-            })
+            $q->where('est_global', true)->orWhereNull('association_id');
+        })
             ->orderBy('nom_paiement')
             ->get();
 
@@ -915,31 +982,31 @@ class PlatformAdminController extends Controller
 
         $validated = $request->validate([
             'code_paiement' => 'required|string|max:80|unique:moyens_paiement,code_paiement',
-            'nom_paiement'  => 'required|string|max:120',
-            'description'   => 'nullable|string',
+            'nom_paiement' => 'required|string|max:120',
+            'description' => 'nullable|string',
             'type_paiement' => 'required|in:en_ligne,manuel',
-            'fournisseur'   => 'required|in:cinetpay,manuel',
-            'statut'        => 'nullable|in:actif,inactif',
+            'fournisseur' => 'required|in:cinetpay,manuel',
+            'statut' => 'nullable|in:actif,inactif',
         ]);
 
         $moyen = MoyenPaiement::create([
             'association_id' => null,
-            'code_paiement'  => strtoupper(trim($validated['code_paiement'])),
-            'nom_paiement'   => $validated['nom_paiement'],
-            'description'    => $validated['description'] ?? null,
-            'type_paiement'  => $validated['type_paiement'],
-            'fournisseur'    => $validated['fournisseur'],
-            'est_global'     => true,
-            'statut'         => $validated['statut'] ?? 'actif',
+            'code_paiement' => strtoupper(trim($validated['code_paiement'])),
+            'nom_paiement' => $validated['nom_paiement'],
+            'description' => $validated['description'] ?? null,
+            'type_paiement' => $validated['type_paiement'],
+            'fournisseur' => $validated['fournisseur'],
+            'est_global' => true,
+            'statut' => $validated['statut'] ?? 'actif',
         ]);
 
         AuditLog::create([
-            'user_id'           => auth()->id(),
-            'action'            => 'creation_moyen_paiement_global',
-            'model_type'        => 'MoyenPaiement',
-            'model_id'          => $moyen->id,
+            'user_id' => auth()->id(),
+            'action' => 'creation_moyen_paiement_global',
+            'model_type' => 'MoyenPaiement',
+            'model_id' => $moyen->id,
             'nouvelles_valeurs' => $moyen->toArray(),
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return back()->with('success', 'Moyen de paiement global créé avec succès.');
@@ -950,18 +1017,18 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $validated = $request->validate([
-            'nom_paiement'  => 'sometimes|required|string|max:120',
-            'description'   => 'nullable|string',
+            'nom_paiement' => 'sometimes|required|string|max:120',
+            'description' => 'nullable|string',
             'type_paiement' => 'sometimes|required|in:en_ligne,manuel',
-            'fournisseur'   => 'sometimes|required|in:cinetpay,manuel',
-            'statut'        => 'sometimes|required|in:actif,inactif',
+            'fournisseur' => 'sometimes|required|in:cinetpay,manuel',
+            'statut' => 'sometimes|required|in:actif,inactif',
         ]);
 
         $moyen->update($validated);
 
         $this->journaliser('modification_moyen_paiement_global', $moyen->id, [
             'nom_paiement' => $moyen->nom_paiement,
-            'statut'       => $moyen->statut,
+            'statut' => $moyen->statut,
         ], 'MoyenPaiement');
 
         return back()->with('success', 'Moyen de paiement mis à jour.');
@@ -1005,11 +1072,11 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $validated = $request->validate([
-            'code_devise'       => 'required|string|max:10',
-            'nom_devise'        => 'required|string|max:100',
-            'symbole'           => 'nullable|string|max:20',
+            'code_devise' => 'required|string|max:10',
+            'nom_devise' => 'required|string|max:100',
+            'symbole' => 'nullable|string|max:20',
             'supporte_cinetpay' => 'boolean',
-            'statut'            => 'nullable|in:actif,inactif',
+            'statut' => 'nullable|in:actif,inactif',
         ]);
 
         $code = strtoupper(trim($validated['code_devise']));
@@ -1018,22 +1085,22 @@ class PlatformAdminController extends Controller
         }
 
         $devise = Devise::create([
-            'association_id'    => null,
-            'code_devise'       => $code,
-            'nom_devise'        => $validated['nom_devise'],
-            'symbole'           => $validated['symbole'] ?? $code,
+            'association_id' => null,
+            'code_devise' => $code,
+            'nom_devise' => $validated['nom_devise'],
+            'symbole' => $validated['symbole'] ?? $code,
             'supporte_cinetpay' => $request->boolean('supporte_cinetpay', true),
-            'statut'            => $validated['statut'] ?? 'actif',
-            'est_defaut'        => false,
+            'statut' => $validated['statut'] ?? 'actif',
+            'est_defaut' => false,
         ]);
 
         AuditLog::create([
-            'user_id'           => auth()->id(),
-            'action'            => 'creation_devise_globale',
-            'model_type'        => 'Devise',
-            'model_id'          => $devise->id,
+            'user_id' => auth()->id(),
+            'action' => 'creation_devise_globale',
+            'model_type' => 'Devise',
+            'model_id' => $devise->id,
             'nouvelles_valeurs' => $devise->toArray(),
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return back()->with('success', "Devise {$code} ajoutée au référentiel.");
@@ -1044,23 +1111,23 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $validated = $request->validate([
-            'nom_devise'        => 'required|string|max:100',
-            'symbole'           => 'nullable|string|max:20',
+            'nom_devise' => 'required|string|max:100',
+            'symbole' => 'nullable|string|max:20',
             'supporte_cinetpay' => 'boolean',
-            'statut'            => 'sometimes|in:actif,inactif',
+            'statut' => 'sometimes|in:actif,inactif',
         ]);
 
         $devise->update([
-            'nom_devise'        => $validated['nom_devise'],
-            'symbole'           => $validated['symbole'] ?? $devise->symbole,
+            'nom_devise' => $validated['nom_devise'],
+            'symbole' => $validated['symbole'] ?? $devise->symbole,
             'supporte_cinetpay' => $request->boolean('supporte_cinetpay', $devise->supporte_cinetpay),
-            'statut'            => $validated['statut'] ?? $devise->statut,
+            'statut' => $validated['statut'] ?? $devise->statut,
         ]);
 
         $this->journaliser('modification_devise_globale', $devise->id, [
             'code_devise' => $devise->code_devise,
-            'nom_devise'  => $devise->nom_devise,
-            'statut'      => $devise->statut,
+            'nom_devise' => $devise->nom_devise,
+            'statut' => $devise->statut,
         ], 'Devise');
 
         return back()->with('success', "Devise {$devise->code_devise} mise à jour.");
@@ -1091,7 +1158,7 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $abonnements = Abonnement::withCount(['souscriptions', 'associationAbonnements'])
-            ->with(['souscriptions' => fn($q) => $q->with('cleAcces')->latest()->limit(5)])
+            ->with(['souscriptions' => fn ($q) => $q->with('cleAcces')->latest()->limit(5)])
             ->orderBy('montant', 'asc')
             ->paginate(PerPage::resolve($request))
             ->withQueryString();
@@ -1106,29 +1173,29 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $validated = $request->validate([
-            'nom'                 => 'required|string|max:120',
-            'description'         => 'nullable|string',
-            'montant'             => 'required|numeric|min:0',
-            'duree_mois'          => 'required|integer|min:1',
+            'nom' => 'required|string|max:120',
+            'description' => 'nullable|string',
+            'montant' => 'required|numeric|min:0',
+            'duree_mois' => 'required|integer|min:1',
             'frais_gestion_cycle' => 'required|numeric|min:0',
         ]);
 
         $abonnement = Abonnement::create([
-            'nom'                 => $validated['nom'],
-            'description'         => $validated['description'] ?? null,
-            'montant'             => $validated['montant'],
-            'duree_mois'          => $validated['duree_mois'],
+            'nom' => $validated['nom'],
+            'description' => $validated['description'] ?? null,
+            'montant' => $validated['montant'],
+            'duree_mois' => $validated['duree_mois'],
             'frais_gestion_cycle' => $validated['frais_gestion_cycle'],
-            'statut'              => 'actif',
+            'statut' => 'actif',
         ]);
 
         AuditLog::create([
-            'user_id'           => auth()->id(),
-            'action'            => 'creation_abonnement',
-            'model_type'        => 'Abonnement',
-            'model_id'          => $abonnement->id,
+            'user_id' => auth()->id(),
+            'action' => 'creation_abonnement',
+            'model_type' => 'Abonnement',
+            'model_id' => $abonnement->id,
             'nouvelles_valeurs' => $abonnement->toArray(),
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return back()->with('success', 'Formule d\'abonnement créée avec succès.');
@@ -1139,10 +1206,10 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $validated = $request->validate([
-            'nom'                 => 'required|string|max:120',
-            'description'         => 'nullable|string',
-            'montant'             => 'required|numeric|min:0',
-            'duree_mois'          => 'required|integer|min:1',
+            'nom' => 'required|string|max:120',
+            'description' => 'nullable|string',
+            'montant' => 'required|numeric|min:0',
+            'duree_mois' => 'required|integer|min:1',
             'frais_gestion_cycle' => 'required|numeric|min:0',
         ]);
 
@@ -1150,13 +1217,13 @@ class PlatformAdminController extends Controller
         $abonnement->update($validated);
 
         AuditLog::create([
-            'user_id'           => auth()->id(),
-            'action'            => 'modification_abonnement',
-            'model_type'        => 'Abonnement',
-            'model_id'          => $abonnement->id,
+            'user_id' => auth()->id(),
+            'action' => 'modification_abonnement',
+            'model_type' => 'Abonnement',
+            'model_id' => $abonnement->id,
             'anciennes_valeurs' => $anciennes,
             'nouvelles_valeurs' => $validated,
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return back()->with('success', 'Formule d\'abonnement mise à jour.');
@@ -1170,12 +1237,12 @@ class PlatformAdminController extends Controller
         $abonnement->update(['statut' => $nouveauStatut]);
 
         AuditLog::create([
-            'user_id'           => auth()->id(),
-            'action'            => 'modification_abonnement',
-            'model_type'        => 'Abonnement',
-            'model_id'          => $abonnement->id,
+            'user_id' => auth()->id(),
+            'action' => 'modification_abonnement',
+            'model_type' => 'Abonnement',
+            'model_id' => $abonnement->id,
             'nouvelles_valeurs' => ['statut' => $nouveauStatut],
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return back()->with('success', 'Statut de l\'abonnement mis à jour.');
@@ -1199,7 +1266,7 @@ class PlatformAdminController extends Controller
 
         return Inertia::render('SuperAdmin/Souscriptions/Index', [
             'souscriptions' => $souscriptions,
-            'abonnements'   => $abonnements,
+            'abonnements' => $abonnements,
         ]);
     }
 
@@ -1209,10 +1276,10 @@ class PlatformAdminController extends Controller
 
         $validated = $request->validate([
             'abonnement_id' => 'required|exists:abonnements,id',
-            'nom'           => 'required|string|max:120',
-            'prenom'        => 'required|string|max:120',
-            'email'         => 'required|email|max:190',
-            'telephone'     => 'required|string|max:40',
+            'nom' => 'required|string|max:120',
+            'prenom' => 'required|string|max:120',
+            'email' => 'required|email|max:190',
+            'telephone' => 'required|string|max:40',
         ]);
 
         $abonnement = Abonnement::findOrFail($validated['abonnement_id']);
@@ -1221,25 +1288,25 @@ class PlatformAdminController extends Controller
             ->whereDoesntHave('souscription')
             ->first();
 
-        if (!$cle) {
-            $codeCle = strtoupper(Str::random(5) . '-' . Str::random(5) . '-' . Str::random(5));
+        if (! $cle) {
+            $codeCle = strtoupper(Str::random(5).'-'.Str::random(5).'-'.Str::random(5));
             $cle = CleAcces::create([
-                'cle'    => $codeCle,
+                'cle' => $codeCle,
                 'statut' => 'non_utilise',
             ]);
         }
 
         $souscription = SouscriptionAbonnement::create([
-            'abonnement_id'      => $abonnement->id,
-            'nom'                => $validated['nom'],
-            'prenom'             => $validated['prenom'],
-            'email'              => $validated['email'],
-            'telephone'          => $validated['telephone'],
-            'montant_paye'       => $abonnement->montant,
-            'reference_paiement' => 'ENT-' . strtoupper(Str::random(10)),
-            'cle_acces_id'       => $cle->id,
-            'statut'             => 'paye',
-            'date_souscription'  => now(),
+            'abonnement_id' => $abonnement->id,
+            'nom' => $validated['nom'],
+            'prenom' => $validated['prenom'],
+            'email' => $validated['email'],
+            'telephone' => $validated['telephone'],
+            'montant_paye' => $abonnement->montant,
+            'reference_paiement' => 'ENT-'.strtoupper(Str::random(10)),
+            'cle_acces_id' => $cle->id,
+            'statut' => 'paye',
+            'date_souscription' => now(),
         ]);
 
         try {
@@ -1250,24 +1317,24 @@ class PlatformAdminController extends Controller
         }
 
         Notification::create([
-            'type'    => 'cle_envoyee',
-            'titre'   => 'Souscription enregistrée en entreprise',
+            'type' => 'cle_envoyee',
+            'titre' => 'Souscription enregistrée en entreprise',
             'message' => "Souscription {$abonnement->nom} enregistrée pour {$validated['prenom']} {$validated['nom']} ({$validated['email']}). Clé {$cle->cle} attribuée.",
-            'lue'     => false,
+            'lue' => false,
         ]);
 
         AuditLog::create([
-            'user_id'           => auth()->id(),
-            'action'            => 'souscription_abonnement',
-            'model_type'        => 'SouscriptionAbonnement',
-            'model_id'          => $souscription->id,
+            'user_id' => auth()->id(),
+            'action' => 'souscription_abonnement',
+            'model_type' => 'SouscriptionAbonnement',
+            'model_id' => $souscription->id,
             'nouvelles_valeurs' => [
                 'abonnement_id' => $abonnement->id,
-                'email'         => $validated['email'],
-                'cle_acces_id'  => $cle->id,
-                'mode'          => 'entreprise',
+                'email' => $validated['email'],
+                'cle_acces_id' => $cle->id,
+                'mode' => 'entreprise',
             ],
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return back()->with('success', "Souscription enregistrée. Clé {$cle->cle} générée et envoyée à {$validated['email']}.");
@@ -1278,7 +1345,7 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $souscription->load('cleAcces');
-        if (!$souscription->cleAcces) {
+        if (! $souscription->cleAcces) {
             return back()->with('error', 'Aucune clé associée à cette souscription.');
         }
 
@@ -1290,23 +1357,23 @@ class PlatformAdminController extends Controller
         }
 
         Notification::create([
-            'type'    => 'cle_envoyee',
-            'titre'   => 'Clé d\'activation renvoyée',
+            'type' => 'cle_envoyee',
+            'titre' => 'Clé d\'activation renvoyée',
             'message' => "La clé {$souscription->cleAcces->cle} a été renvoyée à {$souscription->email}.",
-            'lue'     => false,
+            'lue' => false,
         ]);
 
         AuditLog::create([
-            'user_id'           => auth()->id(),
-            'action'            => 'renvoi_cle',
-            'model_type'        => 'CleAcces',
-            'model_id'          => $souscription->cleAcces->id,
+            'user_id' => auth()->id(),
+            'action' => 'renvoi_cle',
+            'model_type' => 'CleAcces',
+            'model_id' => $souscription->cleAcces->id,
             'nouvelles_valeurs' => [
-                'cle_acces_id'    => $souscription->cleAcces->id,
+                'cle_acces_id' => $souscription->cleAcces->id,
                 'souscription_id' => $souscription->id,
-                'email'           => $souscription->email,
+                'email' => $souscription->email,
             ],
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return back()->with('success', "Clé {$souscription->cleAcces->cle} renvoyée à {$souscription->email}.");
@@ -1324,37 +1391,37 @@ class PlatformAdminController extends Controller
         if ($souscription->cleAcces) {
             $souscription->cleAcces->update(['statut' => 'revoque']);
             AuditLog::create([
-                'user_id'           => auth()->id(),
-                'action'            => 'revocation_cle',
-                'model_type'        => 'CleAcces',
-                'model_id'          => $souscription->cleAcces->id,
+                'user_id' => auth()->id(),
+                'action' => 'revocation_cle',
+                'model_type' => 'CleAcces',
+                'model_id' => $souscription->cleAcces->id,
                 'nouvelles_valeurs' => ['statut' => 'revoque', 'motif' => 'Régénération'],
-                'ip_address'        => $request->ip(),
+                'ip_address' => $request->ip(),
             ]);
         }
 
-        $codeCle = strtoupper(Str::random(5) . '-' . Str::random(5) . '-' . Str::random(5));
+        $codeCle = strtoupper(Str::random(5).'-'.Str::random(5).'-'.Str::random(5));
         $nouvelleCle = CleAcces::create([
-            'cle'    => $codeCle,
+            'cle' => $codeCle,
             'statut' => 'non_utilise',
         ]);
 
         $souscription->update(['cle_acces_id' => $nouvelleCle->id]);
 
         Notification::create([
-            'type'    => 'cle_generee',
-            'titre'   => 'Nouvelle clé régénérée',
+            'type' => 'cle_generee',
+            'titre' => 'Nouvelle clé régénérée',
             'message' => "La clé {$nouvelleCle->cle} a été régénérée pour {$souscription->email}.",
-            'lue'     => false,
+            'lue' => false,
         ]);
 
         AuditLog::create([
-            'user_id'           => auth()->id(),
-            'action'            => 'generation_cle',
-            'model_type'        => 'CleAcces',
-            'model_id'          => $nouvelleCle->id,
+            'user_id' => auth()->id(),
+            'action' => 'generation_cle',
+            'model_type' => 'CleAcces',
+            'model_id' => $nouvelleCle->id,
             'nouvelles_valeurs' => ['cle_acces_id' => $nouvelleCle->id, 'souscription_id' => $souscription->id],
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         try {
@@ -1367,23 +1434,307 @@ class PlatformAdminController extends Controller
         return back()->with('success', "Nouvelle clé {$nouvelleCle->cle} générée et envoyée à {$souscription->email}.");
     }
 
+    /**
+     * Écran d'historique du consentement et des interventions assistance.
+     */
+    public function assistance(Request $request)
+    {
+        $this->checkSuperAdmin();
+
+        $demandes = DemandeAssistance::withoutGlobalScopes()
+            ->with(['association', 'superAdmin', 'repondeur', 'autorisation'])
+            ->latest('id')
+            ->paginate(PerPage::resolve($request), ['*'], 'demandes_page')
+            ->withQueryString();
+
+        $autorisations = AutorisationAssistance::withoutGlobalScopes()
+            ->with(['association', 'superAdmin', 'demande'])
+            ->latest('id')
+            ->paginate(PerPage::resolve($request), ['*'], 'autorisations_page')
+            ->withQueryString();
+
+        $interventions = AuditLog::with(['user', 'association'])
+            ->where(function ($query) {
+                $query->where('model_type', 'Assistance')
+                    ->orWhere('action', 'like', 'assistance_%')
+                    ->orWhere('action', 'action_assistance');
+            })
+            ->latest('id')
+            ->take(100)
+            ->get();
+
+        $demandesEnAttente = DemandeAssistance::withoutGlobalScopes()
+            ->where('statut', DemandeAssistance::STATUT_EN_ATTENTE)
+            ->count();
+
+        return Inertia::render('SuperAdmin/Assistance/Index', [
+            'demandes' => $demandes,
+            'autorisations' => $autorisations,
+            'interventions' => $interventions,
+            'demandesEnAttente' => $demandesEnAttente,
+            'dureeHeures' => ParametrePlateforme::dureeAssistanceHeures(),
+        ]);
+    }
+
+    /**
+     * Le Super Administrateur demande l'autorisation d'accéder à une association.
+     * Aucun accès n'est ouvert à ce stade : l'association doit accepter.
+     */
+    public function demanderAssistance(Request $request, Association $association)
+    {
+        $this->checkSuperAdmin();
+
+        $validated = $request->validate([
+            'motif' => 'required|string|max:1000',
+            'type_assistance' => 'required|in:lecture_seule,complete',
+        ], [
+            'motif.required' => "Le motif de la demande d'assistance est obligatoire.",
+            'type_assistance.required' => "Le type d'assistance est obligatoire.",
+        ]);
+
+        $service = app(AssistanceService::class);
+
+        $existante = DemandeAssistance::withoutGlobalScopes()
+            ->where('association_id', $association->id)
+            ->where('super_admin_id', Auth::id())
+            ->where('statut', DemandeAssistance::STATUT_EN_ATTENTE)
+            ->first();
+
+        if ($existante) {
+            return back()->with('error', "Une demande d'assistance est déjà en attente pour cette association. Attendez la réponse de son administrateur.");
+        }
+
+        $autorisationActive = AutorisationAssistance::withoutGlobalScopes()
+            ->where('association_id', $association->id)
+            ->where('super_admin_id', Auth::id())
+            ->where('statut', AutorisationAssistance::STATUT_ACTIVE)
+            ->where('date_expiration', '>', now())
+            ->first();
+
+        if ($autorisationActive) {
+            return back()->with('error', "Vous disposez déjà d'une autorisation active sur cette association jusqu'au ".$autorisationActive->date_expiration?->format('d/m/Y H:i').'.');
+        }
+
+        $demande = $service->creerDemande(
+            $association,
+            Auth::user(),
+            trim($validated['motif']),
+            $validated['type_assistance'],
+        );
+
+        return back()->with(
+            'success',
+            "Demande d'assistance envoyée à {$association->nom}. L'administrateur principal a été notifié par email. Vous pourrez entrer en mode assistance après acceptation."
+        );
+    }
+
+    /**
+     * Entrer en mode assistance après acceptation de l'association.
+     */
+    public function entrerAssistance(Request $request, AutorisationAssistance $autorisation)
+    {
+        $this->checkSuperAdmin();
+
+        if ((int) $autorisation->super_admin_id !== (int) Auth::id()) {
+            abort(403, "Cette autorisation d'assistance ne vous appartient pas.");
+        }
+
+        $service = app(AssistanceService::class);
+
+        if ($autorisation->date_fin_utilisation !== null) {
+            return redirect('/super-admin/assistance')->with(
+                'error',
+                "Cette autorisation a déjà été consommée par une sortie du mode assistance. Une nouvelle demande doit être acceptée par l'association.",
+            );
+        }
+
+        $autorisation = $service->autorisationValide($autorisation->id);
+
+        if (! $autorisation) {
+            return redirect('/super-admin/assistance')
+                ->with('error', "Cette autorisation est expirée, révoquée ou déjà terminée. Une nouvelle demande doit être acceptée par l'association.");
+        }
+
+        $request->session()->put('assistance_association_id', $autorisation->association_id);
+        $request->session()->put('assistance_autorisation_id', $autorisation->id);
+        $request->session()->put('assistance_type', $autorisation->type_assistance);
+        $request->session()->put('assistance_expires_at', $autorisation->date_expiration?->toIso8601String());
+        $request->session()->put('assistance_started_at', now()->toIso8601String());
+
+        if (! $autorisation->date_debut_utilisation) {
+            $autorisation->update(['date_debut_utilisation' => now()]);
+        }
+
+        $association = $autorisation->association;
+
+        $service->journaliser(
+            'assistance_entrer',
+            $autorisation->id,
+            $autorisation->association_id,
+            Auth::id(),
+            [
+                'autorisation_assistance_id' => $autorisation->id,
+                'association_id' => $autorisation->association_id,
+                'association_nom' => $association?->nom,
+                'super_admin_id' => Auth::id(),
+                'super_admin_nom' => Auth::user()?->name,
+                'type_assistance' => $autorisation->type_assistance,
+                'date_expiration' => $autorisation->date_expiration?->toIso8601String(),
+                'horodatage' => now()->toIso8601String(),
+            ],
+        );
+
+        $service->notifierAssociation(
+            $autorisation->association_id,
+            null,
+            'assistance_entree',
+            'Entrée en mode assistance',
+            sprintf(
+                '%s est entré en mode assistance (%s) sur votre association. Toutes ses actions sont journalisées. Fin prévue le %s.',
+                Auth::user()?->name ?? 'Un Super Administrateur',
+                $autorisation->libelleType(),
+                $autorisation->date_expiration?->format('d/m/Y H:i'),
+            ),
+        );
+
+        return redirect('/dashboard')->with(
+            'success',
+            "Mode assistance activé sur {$association?->nom}. ".($autorisation->estLectureSeule()
+                ? 'Vous êtes en lecture seule.'
+                : 'Vous disposez des droits complets.')
+        );
+    }
+
+    /**
+     * Quitter le mode assistance.
+     */
+    public function quitterAssistance(Request $request)
+    {
+        $this->checkSuperAdmin();
+
+        $autorisationId = $request->session()->get('assistance_autorisation_id');
+        $assocId = $request->session()->get('assistance_association_id');
+
+        if ($assocId) {
+            $association = Association::find((int) $assocId);
+            $autorisation = $autorisationId
+                ? AutorisationAssistance::withoutGlobalScopes()->find((int) $autorisationId)
+                : null;
+
+            if ($autorisation) {
+                $fin = $autorisation->date_fin_utilisation ?: now();
+
+                $modifications = ['date_fin_utilisation' => $fin];
+
+                // La sortie explicite consomme l'autorisation : elle ne pourra
+                // plus servir à ré-entrer en assistance.
+                if ($autorisation->statut === AutorisationAssistance::STATUT_ACTIVE) {
+                    $modifications['statut'] = AutorisationAssistance::STATUT_TERMINEE;
+                }
+
+                $autorisation->update($modifications);
+            }
+
+            app(AssistanceService::class)->journaliser(
+                'assistance_quitter',
+                $autorisation?->id ?? (int) $assocId,
+                (int) $assocId,
+                Auth::id(),
+                [
+                    'autorisation_assistance_id' => $autorisation?->id,
+                    'association_id' => (int) $assocId,
+                    'association_nom' => $association?->nom,
+                    'super_admin_id' => Auth::id(),
+                    'super_admin_nom' => Auth::user()?->name,
+                    'type_assistance' => $autorisation?->type_assistance,
+                    'statut' => $autorisation?->statut,
+                    'date_debut_utilisation' => $autorisation?->date_debut_utilisation?->toIso8601String(),
+                    'date_fin_utilisation' => $autorisation?->date_fin_utilisation?->toIso8601String(),
+                    'duree_utilisation_minutes' => $autorisation?->date_debut_utilisation
+                        ? (int) $autorisation->date_debut_utilisation->diffInMinutes($autorisation->date_fin_utilisation ?? now())
+                        : null,
+                    'horodatage' => now()->toIso8601String(),
+                ],
+            );
+
+            app(AssistanceService::class)->notifierAssociation(
+                (int) $assocId,
+                null,
+                'assistance_sortie',
+                'Sortie du mode assistance',
+                sprintf(
+                    "%s a quitté le mode assistance sur votre association. L'autorisation temporaire est terminée et ne peut plus être réutilisée.",
+                    Auth::user()?->name ?? 'Un Super Administrateur',
+                ),
+            );
+        }
+
+        $request->session()->forget([
+            'assistance_association_id',
+            'assistance_autorisation_id',
+            'assistance_type',
+            'assistance_expires_at',
+            'assistance_started_at',
+        ]);
+
+        return redirect('/super-admin/assistance')
+            ->with('success', "Mode assistance terminé. Vous êtes revenu à la plateforme. Pour revenir sur cette association, une nouvelle demande d'assistance devra être acceptée par l'association.");
+    }
+
+    /**
+     * Annuler une demande d'assistance encore en attente.
+     */
+    public function annulerDemandeAssistance(Request $request, DemandeAssistance $demande)
+    {
+        $this->checkSuperAdmin();
+
+        if ((int) $demande->super_admin_id !== (int) Auth::id()) {
+            abort(403, 'Cette demande ne vous appartient pas.');
+        }
+
+        if (! $demande->estEnAttente()) {
+            return back()->with('error', "Cette demande n'est plus en attente.");
+        }
+
+        $demande->update([
+            'statut' => DemandeAssistance::STATUT_ANNULEE,
+            'date_reponse' => now(),
+        ]);
+
+        app(AssistanceService::class)->journaliser(
+            'assistance_annulation',
+            $demande->id,
+            $demande->association_id,
+            Auth::id(),
+            [
+                'demande_assistance_id' => $demande->id,
+                'association_id' => $demande->association_id,
+                'super_admin_id' => Auth::id(),
+                'statut' => $demande->statut,
+                'horodatage' => now()->toIso8601String(),
+            ],
+        );
+
+        return back()->with('success', "Demande d'assistance annulée.");
+    }
+
     public function revoquerCleSouscription(Request $request, SouscriptionAbonnement $souscription)
     {
         $this->checkSuperAdmin();
 
-        if (!$souscription->cleAcces) {
+        if (! $souscription->cleAcces) {
             return back()->with('error', 'Aucune clé à révoquer.');
         }
 
         $souscription->cleAcces->update(['statut' => 'revoque']);
 
         AuditLog::create([
-            'user_id'           => auth()->id(),
-            'action'            => 'revocation_cle',
-            'model_type'        => 'CleAcces',
-            'model_id'          => $souscription->cleAcces->id,
+            'user_id' => auth()->id(),
+            'action' => 'revocation_cle',
+            'model_type' => 'CleAcces',
+            'model_id' => $souscription->cleAcces->id,
             'nouvelles_valeurs' => ['statut' => 'revoque', 'souscription_id' => $souscription->id],
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return back()->with('success', 'Clé révoquée avec succès.');

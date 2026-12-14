@@ -8,27 +8,32 @@
                 Charte & Documents
             </h2>
             <p class="mt-2 text-sm text-gray-600">
-                Étape 3 sur 3 · Documents officiels (Facultatifs)
+                Étape 4 sur 4 · Documents officiels (Facultatifs)
             </p>
         </div>
 
         <div class="sm:mx-auto sm:w-full sm:max-w-2xl">
             <div class="bg-white py-8 px-6 shadow-xl rounded-2xl sm:px-10 border border-gray-200">
                 <!-- Stepper header -->
-                <div class="flex items-center justify-between mb-8 pb-4 border-b border-gray-100">
-                    <div class="flex items-center gap-3">
+                <div class="flex items-center justify-between mb-8 pb-4 border-b border-gray-100 overflow-x-auto gap-2">
+                    <div class="flex items-center gap-2 shrink-0">
                         <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm">✓</span>
-                        <span class="text-sm font-semibold text-gray-700">Informations</span>
+                        <span class="text-xs sm:text-sm font-semibold text-gray-700">Abonnement</span>
                     </div>
-                    <div class="w-12 h-0.5 bg-[#1B6B4A]"></div>
-                    <div class="flex items-center gap-3">
+                    <div class="flex-1 min-w-[16px] h-0.5 bg-[#1B6B4A]"></div>
+                    <div class="flex items-center gap-2 shrink-0">
                         <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm">✓</span>
-                        <span class="text-sm font-semibold text-gray-700">Administrateur</span>
+                        <span class="text-xs sm:text-sm font-semibold text-gray-700">Association</span>
                     </div>
-                    <div class="w-12 h-0.5 bg-[#1B6B4A]"></div>
-                    <div class="flex items-center gap-3">
-                        <span class="w-8 h-8 rounded-full bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-sm">3</span>
-                        <span class="text-sm font-bold text-gray-900">Charte</span>
+                    <div class="flex-1 min-w-[16px] h-0.5 bg-[#1B6B4A]"></div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm">✓</span>
+                        <span class="text-xs sm:text-sm font-semibold text-gray-700">Administrateur</span>
+                    </div>
+                    <div class="flex-1 min-w-[16px] h-0.5 bg-[#1B6B4A]"></div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="w-8 h-8 rounded-full bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-sm">4</span>
+                        <span class="text-xs sm:text-sm font-bold text-gray-900">Documents</span>
                     </div>
                 </div>
 

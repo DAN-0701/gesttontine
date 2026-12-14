@@ -13,13 +13,13 @@
                 <div class="bg-[#F8F9FA] p-3.5 rounded-xl border border-gray-100">
                     <p class="text-[11px] text-gray-500 font-medium">Attendu</p>
                     <p class="text-base font-bold text-gray-900 mt-1">
-                        {{ formatMoney(cotisation?.montant_attendu || 20000) }} FCFA
+                        {{ formatMoney(cotisation?.montant_attendu || 20000) }} {{ deviseLabel }}
                     </p>
                 </div>
                 <div class="bg-red-50 p-3.5 rounded-xl border border-red-100">
                     <p class="text-[11px] text-red-600 font-medium">Reste dû</p>
                     <p class="text-base font-bold text-red-700 mt-1">
-                        {{ formatMoney(cotisation?.reste_du || 20000) }} FCFA
+                        {{ formatMoney(cotisation?.reste_du || 20000) }} {{ deviseLabel }}
                     </p>
                 </div>
             </div>
@@ -28,7 +28,7 @@
             <form @submit.prevent="submit" class="space-y-4">
                 <div class="grid grid-cols-2 gap-3">
                     <div>
-                        <label class="block text-xs font-semibold text-gray-900 mb-1">Montant (FCFA)</label>
+                        <label class="block text-xs font-semibold text-gray-900 mb-1">Montant ({{ deviseLabel }})</label>
                         <input
                             v-model.number="form.montant"
                             type="number"
@@ -85,7 +85,7 @@
                 <div class="pt-2 border-t border-gray-100">
                     <p class="text-xs font-bold text-gray-900 mb-2">Historique des versements</p>
                     <div class="bg-[#F8F9FA] p-3 rounded-lg flex items-center justify-between text-xs">
-                        <span class="line-through text-gray-400">5 nov. · 10 000 FCFA · Espèces</span>
+                        <span class="line-through text-gray-400">5 nov. · 10 000 {{ deviseLabel }} · Espèces</span>
                         <span class="text-red-700 font-semibold">Annulé : erreur de saisie</span>
                     </div>
                     <p class="text-[11px] text-gray-400 mt-2 leading-tight">
@@ -123,7 +123,13 @@ import AppLayout from '@/Layouts/AppLayout.vue'
 const props = defineProps({
     cotisation: Object,
     moyensPaiement: Array,
+    devise: {
+        type: Object,
+        default: null,
+    },
 })
+
+const deviseLabel = computed(() => props.devise?.symbole || 'FCFA')
 
 const moyensList = computed(() => {
     if (props.moyensPaiement && props.moyensPaiement.length > 0) {

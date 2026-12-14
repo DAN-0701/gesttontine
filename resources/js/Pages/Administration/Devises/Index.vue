@@ -4,20 +4,21 @@
             <div>
                 <h1 class="text-2xl font-black text-gray-900 flex items-center gap-2.5">
                     <Coins class="w-6 h-6 text-[#1B6B4A]" />
-                    <span>Devise de l'Association</span>
+                    <span>Devises de l'Association</span>
                 </h1>
                 <p class="text-xs text-gray-500 mt-1">
-                    Une seule devise est active à la fois. Elle est copiée et figée dans chaque nouveau cycle :
-                    un changement de devise ne modifie jamais les cycles déjà créés.
+                    Plusieurs devises peuvent être disponibles à la fois. Une seule est la devise par défaut :
+                    elle est présélectionnée lors de la création d'un cycle. La devise reste ensuite figée dans chaque cycle
+                    créé.
                 </p>
             </div>
 
             <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-start gap-3">
                 <Coins class="w-4 h-4 text-[#1B6B4A] mt-0.5 shrink-0" />
                 <div class="text-xs text-emerald-900">
-                    <p class="font-bold">Devise active actuelle : {{ activeDevise ? `${activeDevise.code_devise} (${activeDevise.symbole || activeDevise.code_devise})` : 'Aucune (FCFA par défaut)' }}</p>
+                    <p class="font-bold">Devise par défaut : {{ activeDevise ? `${activeDevise.code_devise} (${activeDevise.symbole || activeDevise.code_devise})` : 'Aucune (FCFA par défaut)' }}</p>
                     <p class="mt-1 text-emerald-800">
-                        Le changement de devise est journalisé. Les montants des nouveaux cycles devront être saisis dans la nouvelle devise.
+                        Toute activation, désactivation ou changement de devise est journalisé. Les montants des nouveaux cycles devront être saisis dans la devise choisie.
                         Les frais de gestion de la plateforme restent toujours exprimés en FCFA.
                     </p>
                 </div>
@@ -32,7 +33,7 @@
                                 <th class="p-3.5">Nom</th>
                                 <th class="p-3.5">Symbole</th>
                                 <th class="p-3.5 text-center">Paiement en ligne</th>
-                                <th class="p-3.5 text-center">Statut Association</th>
+                                <th class="p-3.5 text-center">Disponibilité</th>
                                 <th class="p-3.5 text-right">Actions</th>
                             </tr>
                         </thead>
@@ -41,7 +42,7 @@
                                 <td class="p-3.5 font-mono font-bold text-gray-900">
                                     {{ d.code_devise }}
                                     <span v-if="d.est_defaut" class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1B6B4A] text-white">
-                                        Devise active
+                                        Par défaut
                                     </span>
                                 </td>
                                 <td class="p-3.5 font-bold text-gray-900">{{ d.nom_devise }}</td>
@@ -59,24 +60,42 @@
                                         'px-2.5 py-0.5 rounded-full text-[10px] font-bold',
                                         d.est_actif ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'
                                     ]">
-                                        {{ d.est_actif ? 'Active' : 'Non active' }}
+                                        {{ d.est_actif ? 'Disponible' : 'Non disponible' }}
                                     </span>
                                     <span v-if="d.statut_global !== 'actif'" class="block text-[9px] text-red-500 mt-0.5">
                                         Désactivée par la plateforme
                                     </span>
                                 </td>
-                                <td class="p-3.5 text-right whitespace-nowrap">
-                                    <button
-                                        v-if="d.statut_global === 'actif' && !d.est_defaut"
-                                        type="button"
-                                        @click="demanderChangement(d)"
-                                        class="px-2.5 py-1 rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-[#1B6B4A]/10 text-xs font-bold cursor-pointer"
-                                    >
-                                        Choisir cette devise
-                                    </button>
-                                    <span v-else-if="d.est_defaut" class="text-[10px] font-semibold text-[#1B6B4A]">
-                                        Utilisée pour les nouveaux cycles
-                                    </span>
+                                <td class="p-3.5 text-right whitespace-nowrap space-x-1.5">
+                                    <template v-if="d.statut_global === 'actif'">
+                                        <button
+                                            v-if="!d.est_defaut"
+                                            type="button"
+                                            @click="demanderDefaut(d)"
+                                            class="px-2.5 py-1 rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-[#1B6B4A]/10 text-xs font-bold cursor-pointer"
+                                        >
+                                            Définir par défaut
+                                        </button>
+                                        <button
+                                            v-if="d.est_actif && !d.est_defaut"
+                                            type="button"
+                                            @click="demanderDesactivation(d)"
+                                            class="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
+                                        >
+                                            Désactiver
+                                        </button>
+                                        <button
+                                            v-if="!d.est_actif"
+                                            type="button"
+                                            @click="activer(d)"
+                                            class="px-2.5 py-1 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-xs font-bold cursor-pointer"
+                                        >
+                                            Activer
+                                        </button>
+                                        <span v-if="d.est_defaut" class="text-[10px] font-semibold text-[#1B6B4A]">
+                                            Présélectionnée pour les nouveaux cycles
+                                        </span>
+                                    </template>
                                     <span v-else class="text-[10px] text-gray-400">
                                         Indisponible
                                     </span>
@@ -90,11 +109,11 @@
 
         <ConfirmModal
             :show="confirm.show"
-            title="Changer la devise de l'association"
+            :title="confirm.title"
             :message="confirm.message"
-            confirmText="Changer la devise"
-            :isDanger="false"
-            @confirm="confirmerChangement"
+            :confirmText="confirm.confirmText"
+            :isDanger="confirm.isDanger"
+            @confirm="confirmer"
             @cancel="confirm.show = false"
         />
     </AppLayout>
@@ -124,22 +143,52 @@ const activeDevise = computed(() =>
 
 const confirm = ref({
     show: false,
+    title: '',
     message: '',
+    confirmText: 'Confirmer',
+    isDanger: false,
+    action: null,
     devise: null,
 })
 
-function demanderChangement(devise) {
+function demanderDefaut(devise) {
     confirm.value = {
         show: true,
+        title: 'Définir la devise par défaut',
         devise,
-        message: `La devise ${devise.code_devise} deviendra la seule devise active de l'association. Les cycles existants conserveront leur devise actuelle. Les montants des nouveaux cycles devront être saisis en ${devise.symbole || devise.code_devise}. Confirmer ?`,
+        action: 'defaut',
+        confirmText: 'Définir par défaut',
+        isDanger: false,
+        message: `La devise ${devise.code_devise} deviendra la devise par défaut de l'association. Les autres devises resteront disponibles. Confirmer ?`,
     }
 }
 
-function confirmerChangement() {
+function demanderDesactivation(devise) {
+    confirm.value = {
+        show: true,
+        title: 'Désactiver cette devise',
+        devise,
+        action: 'desactiver',
+        confirmText: 'Désactiver',
+        isDanger: true,
+        message: `La devise ${devise.code_devise} ne sera plus proposée lors de la création d'un cycle. Les cycles existants conserveront leur devise. Confirmer ?`,
+    }
+}
+
+function activer(devise) {
+    router.post(`/administration/devises/${devise.id}/toggle`, {}, { preserveScroll: true })
+}
+
+function confirmer() {
     const devise = confirm.value.devise
+    const action = confirm.value.action
     confirm.value.show = false
     if (!devise) return
-    router.post(`/administration/devises/${devise.id}/defaut`, {}, { preserveScroll: true })
+
+    if (action === 'defaut') {
+        router.post(`/administration/devises/${devise.id}/defaut`, {}, { preserveScroll: true })
+    } else if (action === 'desactiver') {
+        router.post(`/administration/devises/${devise.id}/toggle`, {}, { preserveScroll: true })
+    }
 }
 </script>

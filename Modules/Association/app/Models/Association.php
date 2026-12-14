@@ -2,14 +2,12 @@
 
 namespace Modules\Association\Models;
 
-use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Factories\HasFactory;
 use App\Models\User;
-use Modules\Members\Models\members as Member;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Cycle\Models\Cycle;
-use Modules\Cotisation\Models\Cotisation;
-use Modules\Cotisation\Models\Paiements;
-use Modules\Cotisation\Models\Penalites;
+use Modules\Members\Models\members as Member;
 
 class Association extends Model
 {
@@ -44,7 +42,7 @@ class Association extends Model
             return null;
         }
 
-        return asset('storage/' . ltrim($this->logo, '/'));
+        return asset('storage/'.ltrim($this->logo, '/'));
     }
 
     public function users()
@@ -124,11 +122,21 @@ class Association extends Model
 
     public function abonnements()
     {
-        return $this->hasMany(\Modules\Abonnement\Models\AssociationAbonnement::class, 'association_id');
+        return $this->hasMany(AssociationAbonnement::class, 'association_id');
     }
 
     public function auditLogs()
     {
         return $this->hasMany(AuditLog::class, 'association_id');
+    }
+
+    public function demandesAssistance()
+    {
+        return $this->hasMany(DemandeAssistance::class, 'association_id');
+    }
+
+    public function autorisationsAssistance()
+    {
+        return $this->hasMany(AutorisationAssistance::class, 'association_id');
     }
 }

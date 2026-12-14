@@ -8,27 +8,32 @@
                 Créer une association
             </h2>
             <p class="mt-2 text-sm text-gray-600">
-                Étape 1 sur 3 · Informations générales
+                Étape 2 sur 4 · Clé d'accès & Informations générales
             </p>
         </div>
 
         <div class="sm:mx-auto sm:w-full sm:max-w-xl">
             <div class="bg-white py-8 px-6 shadow-xl rounded-2xl sm:px-10 border border-gray-200">
                 <!-- Stepper header -->
-                <div class="flex items-center justify-between mb-8 pb-4 border-b border-gray-100">
-                    <div class="flex items-center gap-3">
-                        <span class="w-8 h-8 rounded-full bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-sm">1</span>
-                        <span class="text-sm font-bold text-gray-900">Informations</span>
+                <div class="flex items-center justify-between mb-8 pb-4 border-b border-gray-100 overflow-x-auto gap-2">
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm">✓</span>
+                        <span class="text-xs sm:text-sm font-semibold text-gray-700">Abonnement</span>
                     </div>
-                    <div class="w-12 h-0.5 bg-gray-200"></div>
-                    <div class="flex items-center gap-3 opacity-40">
-                        <span class="w-8 h-8 rounded-full bg-gray-200 text-gray-700 flex items-center justify-center font-bold text-sm">2</span>
-                        <span class="text-sm font-medium text-gray-600">Administrateur</span>
+                    <div class="flex-1 min-w-[16px] h-0.5 bg-[#1B6B4A]"></div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="w-8 h-8 rounded-full bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-sm">2</span>
+                        <span class="text-xs sm:text-sm font-bold text-gray-900">Association</span>
                     </div>
-                    <div class="w-12 h-0.5 bg-gray-200"></div>
-                    <div class="flex items-center gap-3 opacity-40">
+                    <div class="flex-1 min-w-[16px] h-0.5 bg-gray-200"></div>
+                    <div class="flex items-center gap-2 opacity-40 shrink-0">
                         <span class="w-8 h-8 rounded-full bg-gray-200 text-gray-700 flex items-center justify-center font-bold text-sm">3</span>
-                        <span class="text-sm font-medium text-gray-600">Charte</span>
+                        <span class="text-xs sm:text-sm font-medium text-gray-600">Administrateur</span>
+                    </div>
+                    <div class="flex-1 min-w-[16px] h-0.5 bg-gray-200"></div>
+                    <div class="flex items-center gap-2 opacity-40 shrink-0">
+                        <span class="w-8 h-8 rounded-full bg-gray-200 text-gray-700 flex items-center justify-center font-bold text-sm">4</span>
+                        <span class="text-xs sm:text-sm font-medium text-gray-600">Documents</span>
                     </div>
                 </div>
 
@@ -100,15 +105,15 @@
 
                     <!-- Actions -->
                     <div class="flex items-center justify-between pt-4 border-t border-gray-100">
-                        <Link href="/" class="text-sm font-semibold text-gray-600 hover:text-gray-900">
-                            Annuler
+                        <Link href="/demarrer" class="text-sm font-semibold text-gray-600 hover:text-gray-900">
+                            ← Choisir un abonnement
                         </Link>
                         <button
                             type="submit"
                             :disabled="form.processing"
                             class="px-6 py-3 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white font-bold text-sm shadow-md transition-all disabled:opacity-50 flex items-center gap-2 cursor-pointer"
                         >
-                            <span>{{ form.processing ? 'Vérification...' : 'Continuer vers l\'étape 2' }}</span>
+                            <span>{{ form.processing ? 'Vérification...' : 'Continuer vers l\'étape 3' }}</span>
                             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
                             </svg>
@@ -123,8 +128,15 @@
 <script setup>
 import { useForm, Link } from '@inertiajs/vue3'
 
+const props = defineProps({
+    clePrefill: {
+        type: String,
+        default: '',
+    },
+})
+
 const form = useForm({
-    cle_acces: '',
+    cle_acces: props.clePrefill || '',
     nom: '',
     adresse: '',
     moyen_paiement: '',

@@ -30,56 +30,56 @@ class AbonnementController extends Controller
     {
         $validated = $request->validate([
             'abonnement_id' => 'required|exists:abonnements,id',
-            'nom'           => 'required|string|max:120',
-            'prenom'        => 'required|string|max:120',
-            'email'         => 'required|email|max:190',
-            'telephone'     => 'required|string|max:30',
+            'nom' => 'required|string|max:120',
+            'prenom' => 'required|string|max:120',
+            'email' => 'required|email|max:190',
+            'telephone' => 'required|string|max:30',
         ]);
 
         $abonnement = Abonnement::where('id', $validated['abonnement_id'])
             ->where('statut', 'actif')
             ->firstOrFail();
 
-        $reference = 'SUB_' . date('YmdHis') . '_' . strtoupper(Str::random(6));
+        $reference = 'SUB_'.date('YmdHis').'_'.strtoupper(Str::random(6));
 
         $souscription = SouscriptionAbonnement::create([
-            'abonnement_id'      => $abonnement->id,
-            'nom'                => $validated['nom'],
-            'prenom'             => $validated['prenom'],
-            'email'              => trim(strtolower($validated['email'])),
-            'telephone'          => $validated['telephone'],
-            'montant_paye'       => 0,
+            'abonnement_id' => $abonnement->id,
+            'nom' => $validated['nom'],
+            'prenom' => $validated['prenom'],
+            'email' => trim(strtolower($validated['email'])),
+            'telephone' => $validated['telephone'],
+            'montant_paye' => 0,
             'reference_paiement' => $reference,
-            'statut'             => 'en_attente',
-            'date_souscription'  => now(),
+            'statut' => 'en_attente',
+            'date_souscription' => now(),
         ]);
 
         // Notification automatique lors de la souscription
         Notification::create([
-            'type'    => 'souscription_abonnement',
-            'titre'   => "Nouvelle souscription : {$abonnement->nom}",
+            'type' => 'souscription_abonnement',
+            'titre' => "Nouvelle souscription : {$abonnement->nom}",
             'message' => "{$validated['prenom']} {$validated['nom']} ({$souscription->email}) a initié une souscription au {$abonnement->nom} ({$abonnement->montant} FCFA).",
-            'lue'     => false,
+            'lue' => false,
         ]);
 
         $gateway = PaymentGatewayManager::driver('cinetpay');
         $result = $gateway->initiatePayment([
-            'transaction_id'        => $reference,
-            'amount'                => (float) $abonnement->montant,
-            'currency'              => config('services.cinetpay.currency', 'XOF'),
-            'description'           => "Souscription {$abonnement->nom} - GestTontine",
-            'notify_url'            => url('/api/abonnements/webhook'),
-            'return_url'            => url("/abonnements/retour?reference={$reference}"),
-            'channels'              => 'ALL',
-            'customer_id'           => $souscription->id,
-            'customer_name'         => $validated['nom'],
-            'customer_surname'      => $validated['prenom'],
-            'customer_email'        => $souscription->email,
+            'transaction_id' => $reference,
+            'amount' => (float) $abonnement->montant,
+            'currency' => config('services.cinetpay.currency', 'XOF'),
+            'description' => "Souscription {$abonnement->nom} - GestTontine",
+            'notify_url' => url('/api/abonnements/webhook'),
+            'return_url' => url("/abonnements/retour?reference={$reference}"),
+            'channels' => 'ALL',
+            'customer_id' => $souscription->id,
+            'customer_name' => $validated['nom'],
+            'customer_surname' => $validated['prenom'],
+            'customer_email' => $souscription->email,
             'customer_phone_number' => $validated['telephone'],
-            'metadata'              => ['reference' => $reference, 'abonnement_id' => $abonnement->id],
+            'metadata' => ['reference' => $reference, 'abonnement_id' => $abonnement->id],
         ]);
 
-        if (!$result['success']) {
+        if (! $result['success']) {
             return response()->json([
                 'success' => false,
                 'message' => $result['message'] ?? 'Impossible d\'initier le paiement CinetPay.',
@@ -87,15 +87,15 @@ class AbonnementController extends Controller
         }
 
         // Si en mode sandbox local (clés CinetPay absentes), rediriger vers le simulateur d'abonnement
-        $paymentUrl = !empty($result['simulated'])
+        $paymentUrl = ! empty($result['simulated'])
             ? url("/abonnements/simulate/{$reference}")
             : $result['payment_url'];
 
         return response()->json([
-            'success'     => true,
-            'reference'   => $reference,
+            'success' => true,
+            'reference' => $reference,
             'payment_url' => $paymentUrl,
-            'simulated'   => $result['simulated'] ?? false,
+            'simulated' => $result['simulated'] ?? false,
         ]);
     }
 
@@ -134,6 +134,7 @@ class AbonnementController extends Controller
         }
 
         $souscription->update(['statut' => 'annule']);
+
         return redirect()->route('landing')->with('error', 'Le paiement de l\'abonnement a été annulé.');
     }
 
@@ -142,8 +143,10 @@ class AbonnementController extends Controller
      */
     public function resultat(string $reference)
     {
+        // La clé d'accès n'est jamais transmise au navigateur : elle est
+        // envoyée exclusivement par email après validation du paiement.
         $souscription = SouscriptionAbonnement::where('reference_paiement', $reference)
-            ->with(['abonnement', 'cleAcces'])
+            ->with('abonnement')
             ->firstOrFail();
 
         return Inertia::render('Landing/AbonnementResultat', [
@@ -157,7 +160,7 @@ class AbonnementController extends Controller
     public function retour(Request $request)
     {
         $reference = $request->input('reference') ?? $request->input('cpm_trans_id') ?? $request->input('transaction_id');
-        if (!$reference) {
+        if (! $reference) {
             return redirect()->route('landing')->with('error', 'Référence de souscription introuvable.');
         }
 
@@ -165,7 +168,7 @@ class AbonnementController extends Controller
             ->with('abonnement')
             ->first();
 
-        if (!$souscription) {
+        if (! $souscription) {
             return redirect()->route('landing')->with('error', 'Souscription introuvable.');
         }
 
@@ -189,7 +192,7 @@ class AbonnementController extends Controller
     public function webhook(Request $request)
     {
         $reference = $request->input('cpm_trans_id') ?? $request->input('transaction_id') ?? $request->input('reference');
-        if (!$reference) {
+        if (! $reference) {
             return response()->json(['message' => 'Référence manquante'], 400);
         }
 
@@ -197,12 +200,12 @@ class AbonnementController extends Controller
             ->with('abonnement')
             ->first();
 
-        if (!$souscription) {
+        if (! $souscription) {
             return response()->json(['message' => 'Souscription introuvable'], 404);
         }
 
         $gateway = PaymentGatewayManager::driver('cinetpay');
-        if (!$gateway->verifyWebhookSignature($request)) {
+        if (! $gateway->verifyWebhookSignature($request)) {
             return response()->json(['message' => 'Signature invalide'], 403);
         }
 
@@ -228,6 +231,7 @@ class AbonnementController extends Controller
 
         if ($status === 'REFUSED') {
             $souscription->update(['statut' => 'annule']);
+
             return;
         }
 
@@ -237,7 +241,7 @@ class AbonnementController extends Controller
 
         DB::transaction(function () use ($souscription, $ip) {
             $sub = SouscriptionAbonnement::lockForUpdate()->with('abonnement')->find($souscription->id);
-            if (!$sub || $sub->statut === 'paye') {
+            if (! $sub || $sub->statut === 'paye') {
                 return;
             }
 
@@ -248,8 +252,8 @@ class AbonnementController extends Controller
             // ---------------------------------------------------------------
             if ($sub->association_id) {
                 $sub->update([
-                    'montant_paye'      => $montantPaye,
-                    'statut'            => 'paye',
+                    'montant_paye' => $montantPaye,
+                    'statut' => 'paye',
                     'date_souscription' => now(),
                 ]);
 
@@ -257,23 +261,23 @@ class AbonnementController extends Controller
 
                 Notification::create([
                     'association_id' => $sub->association_id,
-                    'type'           => 'paiement_abonnement',
-                    'titre'          => "Abonnement payé : " . ($sub->abonnement?->nom ?? 'Pack'),
-                    'message'        => "Paiement de " . number_format($montantPaye, 0, ',', ' ') . " FCFA validé pour l'association.",
-                    'lue'            => false,
+                    'type' => 'paiement_abonnement',
+                    'titre' => 'Abonnement payé : '.($sub->abonnement?->nom ?? 'Pack'),
+                    'message' => 'Paiement de '.number_format($montantPaye, 0, ',', ' ')." FCFA validé pour l'association.",
+                    'lue' => false,
                 ]);
 
                 AuditLog::create([
-                    'association_id'    => $sub->association_id,
-                    'action'            => 'paiement_abonnement',
-                    'model_type'        => 'SouscriptionAbonnement',
-                    'model_id'          => $sub->id,
+                    'association_id' => $sub->association_id,
+                    'action' => 'paiement_abonnement',
+                    'model_type' => 'SouscriptionAbonnement',
+                    'model_id' => $sub->id,
                     'nouvelles_valeurs' => [
-                        'reference'      => $sub->reference_paiement,
-                        'montant_paye'   => $montantPaye,
-                        'abonnement_id'  => $sub->abonnement_id,
+                        'reference' => $sub->reference_paiement,
+                        'montant_paye' => $montantPaye,
+                        'abonnement_id' => $sub->abonnement_id,
                     ],
-                    'ip_address'        => $ip,
+                    'ip_address' => $ip,
                 ]);
 
                 return;
@@ -289,66 +293,66 @@ class AbonnementController extends Controller
                 ->toArray();
 
             $cle = CleAcces::where('statut', 'non_utilise')
-                ->when(!empty($assignedKeyIds), fn($q) => $q->whereNotIn('id', $assignedKeyIds))
+                ->when(! empty($assignedKeyIds), fn ($q) => $q->whereNotIn('id', $assignedKeyIds))
                 ->first();
 
-            if (!$cle) {
+            if (! $cle) {
                 // Générer automatiquement une nouvelle clé XXXXX-XXXXX-XXXXX
-                $codeCle = strtoupper(Str::random(5) . '-' . Str::random(5) . '-' . Str::random(5));
+                $codeCle = strtoupper(Str::random(5).'-'.Str::random(5).'-'.Str::random(5));
                 $cle = CleAcces::create([
-                    'cle'    => $codeCle,
+                    'cle' => $codeCle,
                     'statut' => 'non_utilise',
                 ]);
 
                 Notification::create([
-                    'type'    => 'cle_generee',
-                    'titre'   => 'Nouvelle clé d\'activation générée',
+                    'type' => 'cle_generee',
+                    'titre' => 'Nouvelle clé d\'activation générée',
                     'message' => "La clé {$cle->cle} a été générée automatiquement pour la souscription {$sub->reference_paiement}.",
-                    'lue'     => false,
+                    'lue' => false,
                 ]);
 
                 AuditLog::create([
-                    'action'            => 'generation_cle',
-                    'model_type'        => 'CleAcces',
-                    'model_id'          => $cle->id,
+                    'action' => 'generation_cle',
+                    'model_type' => 'CleAcces',
+                    'model_id' => $cle->id,
                     'nouvelles_valeurs' => ['cle' => $cle->cle, 'statut' => 'non_utilise'],
-                    'ip_address'        => $ip,
+                    'ip_address' => $ip,
                 ]);
             }
 
             // 2. Valider le paiement et attribuer la clé à la souscription
             $sub->update([
-                'montant_paye'      => $montantPaye,
-                'cle_acces_id'      => $cle->id,
-                'statut'            => 'paye',
+                'montant_paye' => $montantPaye,
+                'cle_acces_id' => $cle->id,
+                'statut' => 'paye',
                 'date_souscription' => now(),
             ]);
 
             Notification::create([
-                'type'    => 'paiement_abonnement',
-                'titre'   => "Paiement abonnement validé : " . ($sub->abonnement?->nom ?? 'Pack'),
-                'message' => "Paiement de " . number_format($montantPaye, 0, ',', ' ') . " FCFA validé pour {$sub->email}.",
-                'lue'     => false,
+                'type' => 'paiement_abonnement',
+                'titre' => 'Paiement abonnement validé : '.($sub->abonnement?->nom ?? 'Pack'),
+                'message' => 'Paiement de '.number_format($montantPaye, 0, ',', ' ')." FCFA validé pour {$sub->email}.",
+                'lue' => false,
             ]);
 
             AuditLog::create([
-                'action'            => 'paiement_abonnement',
-                'model_type'        => 'SouscriptionAbonnement',
-                'model_id'          => $sub->id,
+                'action' => 'paiement_abonnement',
+                'model_type' => 'SouscriptionAbonnement',
+                'model_id' => $sub->id,
                 'nouvelles_valeurs' => [
-                    'reference'    => $sub->reference_paiement,
+                    'reference' => $sub->reference_paiement,
                     'montant_paye' => $montantPaye,
-                    'email'        => $sub->email,
+                    'email' => $sub->email,
                 ],
-                'ip_address'        => $ip,
+                'ip_address' => $ip,
             ]);
 
             AuditLog::create([
-                'action'            => 'attribution_cle',
-                'model_type'        => 'CleAcces',
-                'model_id'          => $cle->id,
+                'action' => 'attribution_cle',
+                'model_type' => 'CleAcces',
+                'model_id' => $cle->id,
                 'nouvelles_valeurs' => ['cle' => $cle->cle, 'souscription_id' => $sub->id, 'email' => $sub->email],
-                'ip_address'        => $ip,
+                'ip_address' => $ip,
             ]);
 
             // 3. Envoyer automatiquement l'email avec la clé d'activation
@@ -359,10 +363,10 @@ class AbonnementController extends Controller
             }
 
             Notification::create([
-                'type'    => 'cle_envoyee',
-                'titre'   => 'Clé d\'activation envoyée par email',
+                'type' => 'cle_envoyee',
+                'titre' => 'Clé d\'activation envoyée par email',
                 'message' => "La clé {$cle->cle} a été envoyée à {$sub->email}.",
-                'lue'     => false,
+                'lue' => false,
             ]);
         });
     }
@@ -407,12 +411,12 @@ class AbonnementController extends Controller
         $dateFin = $dateDebut->copy()->addMonths(max(1, (int) $nouvelleFormule->duree_mois));
 
         AssociationAbonnement::create([
-            'association_id'       => $association->id,
-            'abonnement_id'        => $nouvelleFormule->id,
-            'date_debut'           => $dateDebut->toDateString(),
-            'date_fin'             => $dateFin->toDateString(),
-            'statut'               => 'actif',
-            'type_changement'      => $type,
+            'association_id' => $association->id,
+            'abonnement_id' => $nouvelleFormule->id,
+            'date_debut' => $dateDebut->toDateString(),
+            'date_fin' => $dateFin->toDateString(),
+            'statut' => 'actif',
+            'type_changement' => $type,
             'ancien_abonnement_id' => $ancien?->abonnement_id,
         ]);
 
@@ -421,42 +425,42 @@ class AbonnementController extends Controller
             $association->update(['statut' => 'en_activite']);
 
             AuditLog::create([
-                'association_id'    => $association->id,
-                'action'            => 'reactivation_abonnement',
-                'model_type'        => 'Association',
-                'model_id'          => $association->id,
+                'association_id' => $association->id,
+                'action' => 'reactivation_abonnement',
+                'model_type' => 'Association',
+                'model_id' => $association->id,
                 'anciennes_valeurs' => ['statut' => 'suspendue'],
                 'nouvelles_valeurs' => ['statut' => 'en_activite'],
-                'ip_address'        => $ip,
+                'ip_address' => $ip,
             ]);
         }
 
         AuditLog::create([
-            'association_id'    => $association->id,
-            'action'            => 'changement_abonnement',
-            'model_type'        => 'AssociationAbonnement',
-            'model_id'          => $association->id,
+            'association_id' => $association->id,
+            'action' => 'changement_abonnement',
+            'model_type' => 'AssociationAbonnement',
+            'model_id' => $association->id,
             'anciennes_valeurs' => $ancien ? [
                 'abonnement' => $ancien->abonnement?->nom,
-                'date_fin'   => optional($ancien->date_fin)->toDateString(),
-                'montant'    => $ancien->abonnement?->montant,
+                'date_fin' => optional($ancien->date_fin)->toDateString(),
+                'montant' => $ancien->abonnement?->montant,
             ] : null,
             'nouvelles_valeurs' => [
-                'type'          => $type,
-                'abonnement'    => $nouvelleFormule->nom,
-                'montant'       => $nouvelleFormule->montant,
-                'date_debut'    => $dateDebut->toDateString(),
-                'date_fin'      => $dateFin->toDateString(),
-                'reference'     => $souscription->reference_paiement,
+                'type' => $type,
+                'abonnement' => $nouvelleFormule->nom,
+                'montant' => $nouvelleFormule->montant,
+                'date_debut' => $dateDebut->toDateString(),
+                'date_fin' => $dateFin->toDateString(),
+                'reference' => $souscription->reference_paiement,
             ],
-            'ip_address'        => $ip,
+            'ip_address' => $ip,
         ]);
 
         $libelleType = match ($type) {
-            'montee'        => 'montée en gamme',
-            'descente'      => 'changement de formule',
-            'renouvellement'=> 'renouvellement',
-            default         => 'souscription',
+            'montee' => 'montée en gamme',
+            'descente' => 'changement de formule',
+            'renouvellement' => 'renouvellement',
+            default => 'souscription',
         };
 
         AbonnementNotificationService::notifier(

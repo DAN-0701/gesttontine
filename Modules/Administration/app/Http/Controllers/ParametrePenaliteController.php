@@ -18,7 +18,7 @@ class ParametrePenaliteController extends Controller
     {
         $user = Auth::user();
 
-        if (!$user) {
+        if (! $user) {
             abort(401);
         }
 
@@ -39,7 +39,7 @@ class ParametrePenaliteController extends Controller
 
     private function associationId(): int
     {
-        $associationId = Auth::user()?->association_id;
+        $associationId = Auth::user()?->effectiveAssociationId();
 
         if ($associationId === null) {
             abort(403, 'Cette page est réservée aux administrateurs d\'association.');
@@ -142,7 +142,7 @@ class ParametrePenaliteController extends Controller
             abort(403, 'Seuls les paramètres propres à votre association peuvent être modifiés.');
         }
 
-        $parametre->update(['actif' => !$parametre->actif]);
+        $parametre->update(['actif' => ! $parametre->actif]);
 
         return back()->with('success', $parametre->actif
             ? 'Paramètre activé.'

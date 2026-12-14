@@ -21,21 +21,39 @@
 
             <!-- Paramètres du cycle -->
             <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-5">
-                <div class="flex items-center justify-between">
+                <div class="flex items-center justify-between gap-3">
                     <h2 class="text-base font-bold text-gray-900">Paramètres du cycle</h2>
                     <div class="flex items-center gap-2">
                         <label class="text-xs font-semibold text-gray-700">Devise du cycle :</label>
-                        <span class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-[#1B6B4A]">
-                            {{ deviseActive ? `${deviseActive.code} (${deviseActive.symbole})` : 'FCFA' }}
-                        </span>
+                        <select
+                            v-model="form.devise_id"
+                            :disabled="cautionVerrouillee"
+                            class="px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-[#1B6B4A] focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] disabled:opacity-60 disabled:cursor-not-allowed"
+                        >
+                            <option v-for="d in devisesDisponibles" :key="d.id" :value="d.id">
+                                {{ d.code }} ({{ d.symbole }}) — {{ d.nom }}
+                            </option>
+                        </select>
                     </div>
                 </div>
 
+                <p v-if="cautionVerrouillee" class="text-[11px] text-amber-700">
+                    La devise et le montant de caution ne peuvent plus être modifiés : un membre a déjà déposé une caution sur ce cycle.
+                </p>
+
+                <div v-if="deviseCourante && !deviseCourante.supporte_cinetpay" class="bg-sky-50 border border-sky-200 rounded-xl p-3 text-xs text-sky-900">
+                    <p class="font-bold">Paiement en ligne indisponible pour cette devise.</p>
+                    <p class="mt-1">
+                        Les paiements en ligne (CinetPay) ne sont pas disponibles pour {{ deviseCourante.code }}.
+                        Les paiements manuels et en espèces restent possibles.
+                    </p>
+                </div>
+
                 <div v-if="deviseChangee" class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
-                    <p class="font-bold">La devise de l'association a changé depuis la création du cycle précédent.</p>
+                    <p class="font-bold">La devise du cycle précédent n'est plus active.</p>
                     <p class="mt-1">
                         Les montants ont été vidés : ressaisissez-les dans la devise
-                        {{ deviseActive ? deviseActive.symbole : 'FCFA' }}.
+                        {{ currencyLabel }}.
                         Les frais de gestion restent exprimés en FCFA.
                     </p>
                 </div>
@@ -68,11 +86,18 @@
                             v-model="form.periodicite"
                             class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                         >
-                            <option value="mensuelle">Mensuelle</option>
-                            <option value="trimestrielle">Trimestrielle</option>
-                            <option value="semestrielle">Semestrielle</option>
-                            <option value="annuelle">Annuelle</option>
+                            <option v-for="p in periodicitesDisponibles" :key="p.id" :value="p.code_periodicite">
+                                {{ p.description || p.code_periodicite }}
+                            </option>
+                            <template v-if="periodicitesDisponibles.length === 0">
+                                <option value="mensuelle">Mensuelle</option>
+                                <option value="trimestrielle">Trimestrielle</option>
+                                <option value="semestrielle">Semestrielle</option>
+                                <option value="annuelle">Annuelle</option>
+                            </template>
                         </select>
+                        <p v-if="form.errors.periodicite_id" class="text-xs text-red-600 mt-1">{{ form.errors.periodicite_id }}</p>
+                        <p class="text-[10px] text-gray-400 mt-1">Périodicités définies dans votre paramétrage.</p>
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-gray-800 mb-1.5">Date de début <span class="text-red-500 font-bold">*</span></label>
@@ -524,7 +549,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { Link, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
@@ -563,6 +588,18 @@ const props = defineProps({
         type: Object,
         default: null,
     },
+    deviseDefaut: {
+        type: Object,
+        default: null,
+    },
+    devisesDisponibles: {
+        type: Array,
+        default: () => [],
+    },
+    periodicitesDisponibles: {
+        type: Array,
+        default: () => [],
+    },
     modelesCautions: {
         type: Array,
         default: () => [],
@@ -586,15 +623,28 @@ const effectiveFraisGestion = computed(() => {
 
 const isEditing = computed(() => !!props.cycle?.id && !props.isRelance)
 
-// Devise figée dans le cycle (Lot 12a)
-const currencyLabel = computed(() => props.deviseActive?.symbole || 'FCFA')
+// Devise sélectionnée pour le cycle (Lot 1)
+const deviseCourante = computed(() => {
+    const list = props.devisesDisponibles || []
+    const found = list.find(d => Number(d.id) === Number(form.devise_id))
+    return found || props.deviseActive || props.deviseDefaut || null
+})
+
+const currencyLabel = computed(() => deviseCourante.value?.symbole || 'FCFA')
 const isFcfa = computed(() =>
-    ['FCFA', 'XOF', 'XAF'].includes(String(props.deviseActive?.code || 'FCFA').toUpperCase())
+    ['FCFA', 'XOF', 'XAF'].includes(String(deviseCourante.value?.code || 'FCFA').toUpperCase())
 )
 
-// Modèles de caution réutilisables (Lot 12b)
+// Modèles de caution réutilisables (Lot 1 : filtrés selon la devise du cycle)
 const selectedCautionModele = ref(null)
-const availableCautionModels = computed(() => props.modelesCautions || [])
+const availableCautionModels = computed(() => {
+    const list = props.modelesCautions || []
+    const deviceId = form?.devise_id
+    if (!deviceId) return list
+    return list.filter(m =>
+        m.devise_id === null || m.devise_id === undefined || Number(m.devise_id) === Number(deviceId)
+    )
+})
 
 function applyCautionModele() {
     if (selectedCautionModele.value === null) return
@@ -604,13 +654,44 @@ function applyCautionModele() {
     }
 }
 
+// Périodicité initiale : celle du cycle, sinon la périodicité par défaut,
+// sinon la première périodicité active de l'association.
+function resoudrePeriodiciteInitiale() {
+    const list = props.periodicitesDisponibles || []
+    if (props.cycle?.periodicite_id) {
+        const found = list.find(p => Number(p.id) === Number(props.cycle.periodicite_id))
+        if (found) return found
+    }
+    const code = props.cycle?.periodicite
+    if (code) {
+        const found = list.find(p => String(p.code_periodicite) === String(code))
+        if (found) return found
+    }
+
+    // Nouveau cycle : périodicité par défaut de l'association, sinon la
+    // mensuelle (valeur historique), sinon la première disponible.
+    return list.find(p => p.est_defaut)
+        || list.find(p => String(p.code_periodicite) === 'mensuelle')
+        || list[0]
+        || null
+}
+
+const periodiciteInitiale = resoudrePeriodiciteInitiale()
+
+const selectedPeriodicite = computed(() => {
+    const list = props.periodicitesDisponibles || []
+    return list.find(p => String(p.code_periodicite) === String(form.periodicite)) || null
+})
+
 // Formulaire Cycle
 const form = useForm({
     cycle_parent_id: props.cycle?.cycle_parent_id || null,
+    devise_id: props.cycle?.devise_id || props.deviseDefaut?.id || props.deviseActive?.id || null,
     libelle: props.cycle?.libelle || '',
     montant_cotisation: props.cycle?.montant_cotisation || null,
     montant_caution: props.cycle?.montant_caution ?? null,
-    periodicite: props.cycle?.periodicite || 'mensuelle',
+    periodicite_id: periodiciteInitiale?.id ?? null,
+    periodicite: periodiciteInitiale?.code_periodicite || props.cycle?.periodicite || 'mensuelle',
     date_debut: props.cycle?.date_debut || '',
     delai_tolerance_jours: props.cycle?.delai_tolerance_jours ?? 2,
     montant_penalite: props.cycle?.montant_penalite ?? 1000,
@@ -620,6 +701,10 @@ const form = useForm({
         : props.statutsAutorisesDefaut
     ).map(Number),
     membres: [],
+})
+
+watch(() => form.devise_id, () => {
+    selectedCautionModele.value = null
 })
 
 // Liste locale des membres disponibles
@@ -747,15 +832,34 @@ const autoDateFinPreview = computed(() => {
     const d = new Date(form.date_debut + 'T00:00:00')
     if (isNaN(d.getTime())) return '—'
 
+    // Durée d'un tour issue de la périodicité choisie par l'association.
+    let months = 0
+    let days = 0
+    const p = selectedPeriodicite.value
+    if (p && Number(p.duree_mois) > 0) {
+        months = Number(p.duree_mois)
+    } else if (p && Number(p.duree_jours) > 0) {
+        days = Number(p.duree_jours)
+    } else if (form.periodicite === 'trimestrielle') {
+        months = 3
+    } else if (form.periodicite === 'semestrielle') {
+        months = 6
+    } else if (form.periodicite === 'annuelle') {
+        months = 12
+    } else if (form.periodicite === 'hebdomadaire') {
+        days = 7
+    } else if (form.periodicite === 'journalier' || form.periodicite === 'quotidien') {
+        days = 1
+    } else {
+        months = 1
+    }
+
     for (let i = 0; i < nbTours; i++) {
-        if (form.periodicite === 'trimestrielle') {
-            d.setMonth(d.getMonth() + 3)
-        } else if (form.periodicite === 'semestrielle') {
-            d.setMonth(d.getMonth() + 6)
-        } else if (form.periodicite === 'annuelle') {
-            d.setFullYear(d.getFullYear() + 1)
-        } else {
-            d.setMonth(d.getMonth() + 1)
+        if (months > 0) {
+            d.setMonth(d.getMonth() + months)
+        }
+        if (days > 0) {
+            d.setDate(d.getDate() + days)
         }
         d.setDate(d.getDate() + tol)
     }
@@ -766,6 +870,7 @@ const autoDateFinPreview = computed(() => {
 function submit() {
     form.membres = cycleMembers.value.map(m => m.id)
     form.statuts_autorises = selectedStatuts.value
+    form.periodicite_id = selectedPeriodicite.value?.id ?? null
     if (isEditing.value) {
         form.put(`/cycles/${props.cycle.id}`)
     } else {

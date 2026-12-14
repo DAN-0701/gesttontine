@@ -208,7 +208,8 @@
         ? \Carbon\Carbon::parse($paiement->date_paiement)->format('d/m/Y')
         : '—';
     $montant = (float) $paiement->montant;
-    $montantFormate = number_format($montant, 0, ',', ' ') . ' FCFA';
+    $deviseSymbole = $cycle?->devise_symbole_affiche ?: 'FCFA';
+    $montantFormate = number_format($montant, 0, ',', ' ') . ' ' . $deviseSymbole;
     $nomMembre = $membre ? trim(($membre->prenom ?? '') . ' ' . ($membre->nom ?? '')) : '—';
     $mode = $paiement->mode ?: ($paiement->moyenPaiement?->nom_paiement ?? '—');
     $enregistrePar = $paiement->enregistrePar?->name ?? 'Paiement en ligne';

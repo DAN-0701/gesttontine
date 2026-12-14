@@ -49,7 +49,7 @@ return [
 
     'providers' => [
         'users' => [
-            'driver' => 'eloquent',
+            'driver' => 'eloquent-association-aware',
             'model' => env('AUTH_MODEL', Users::class),
         ],
         'member_accounts' => [

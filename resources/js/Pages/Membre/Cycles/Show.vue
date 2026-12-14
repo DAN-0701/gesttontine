@@ -17,8 +17,8 @@
                         </span>
                     </div>
                     <p class="text-xs text-gray-500 mt-1">
-                        {{ (membresMatrix || []).length }} membre(s) · {{ formatMontant(cycle.montant_cotisation) }} FCFA / {{ cycle.periodicite }}
-                        <span v-if="cycle.montant_caution > 0" class="ml-2 text-amber-700 font-semibold">· Caution : {{ formatMontant(cycle.montant_caution) }} FCFA</span>
+                        {{ (membresMatrix || []).length }} membre(s) · {{ formatMontant(cycle.montant_cotisation) }} {{ deviseLabel }} / {{ cycle.periodicite }}
+                        <span v-if="cycle.montant_caution > 0" class="ml-2 text-amber-700 font-semibold">· Caution : {{ formatMontant(cycle.montant_caution) }} {{ deviseLabel }}</span>
                     </p>
                 </div>
 
@@ -30,7 +30,7 @@
                         @click="openCautionModal"
                         class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
                     >
-                        Payer ma caution ({{ formatMontant(cautionRestante) }} FCFA)
+                        Payer ma caution ({{ formatMontant(cautionRestante) }} {{ deviseLabel }})
                     </button>
 
                     <button
@@ -130,121 +130,158 @@
                 </div>
             </div>
 
-            <!-- MODAL DE PAIEMENT EN LIGNE (Ordre : 1. Moyen de paiement -> 2. Tours à payer -> 3. Montant) -->
-            <div v-if="showPaymentModal" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" @click.self="showPaymentModal = false">
-                <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-5">
-                    <div class="flex items-center justify-between pb-3 border-b border-gray-100">
-                        <h3 class="text-base font-bold text-gray-900">
-                            {{ paymentTypeObjet === 'caution' ? 'Payer ma caution en ligne' : 'Règlement de cotisation en ligne' }}
-                        </h3>
-                        <button @click="showPaymentModal = false" class="text-gray-400 hover:text-gray-600 text-lg cursor-pointer">&times;</button>
+            <!-- MODAL DE PAIEMENT EN LIGNE (Design uniforme Admin / Membre avec pied fixe) -->
+            <div
+                v-if="showPaymentModal"
+                class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in duration-150"
+                @click.self="showPaymentModal = false"
+            >
+                <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+                    <!-- En-tête fixe -->
+                    <div class="px-6 pt-5 pb-3 border-b border-gray-100 flex items-center justify-between shrink-0">
+                        <div>
+                            <h3 class="text-base font-bold text-gray-900">
+                                {{ paymentTypeObjet === 'caution' ? 'Payer ma caution en ligne' : 'Règlement de cotisation en ligne' }}
+                            </h3>
+                            <p class="text-xs text-gray-500">
+                                {{ cycle?.libelle }} · Paiement sécurisé en ligne
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            @click="showPaymentModal = false"
+                            class="text-gray-400 hover:text-gray-600 font-bold p-1 text-lg cursor-pointer"
+                        >
+                            &times;
+                        </button>
                     </div>
 
-                    <div class="space-y-4">
+                    <!-- Corps scrollable -->
+                    <div class="px-6 py-4 overflow-y-auto flex-1 space-y-4">
+                        <!-- Encarts montants (identiques au modal Admin) -->
+                        <div class="grid grid-cols-2 gap-3">
+                            <div class="bg-gray-50 p-3 rounded-xl border border-gray-100">
+                                <p class="text-[11px] text-gray-500 font-medium">Déjà payé</p>
+                                <p class="text-base font-bold text-gray-900 mt-1">
+                                    {{ formatMontant(dejaPayeSelection) }} {{ deviseLabel }}
+                                </p>
+                            </div>
+                            <div class="bg-red-50 p-3 rounded-xl border border-red-100">
+                                <p class="text-[11px] text-red-600 font-medium">Reste dû</p>
+                                <p class="text-base font-bold text-red-700 mt-1">
+                                    {{ formatMontant(montantMax) }} {{ deviseLabel }}
+                                </p>
+                            </div>
+                        </div>
+
                         <!-- 1. Moyen de paiement -->
                         <div>
-                            <label class="block text-xs font-bold text-gray-800 mb-1.5">1. Moyen de paiement *</label>
+                            <label class="block text-xs font-semibold text-gray-900 mb-1">1. Moyen de paiement *</label>
                             <select
                                 v-model="paymentForm.moyen_paiement_id"
-                                class="w-full px-3 py-2.5 border border-gray-300 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                                class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                             >
                                 <option v-for="mp in moyensEnLigneList" :key="mp.id" :value="mp.id">
-                                    {{ mp.nom_paiement }}
+                                    {{ mp.nom_paiement }} (En ligne / Mobile)
                                 </option>
                             </select>
                             <p v-if="moyensEnLigneList.length === 0" class="text-[11px] text-red-600 mt-1">
-                                Aucun moyen de paiement en ligne actif pour cette association.
+                                <template v-if="!supporteCinetpay">
+                                    Les paiements en ligne ne sont pas disponibles dans la devise de ce cycle ({{ deviseLabel }}). Contactez le gestionnaire pour un paiement manuel.
+                                </template>
+                                <template v-else>
+                                    Aucun moyen de paiement en ligne actif pour cette association.
+                                </template>
                             </p>
                         </div>
 
-                        <!-- 2. Tours à payer (si cotisation) -->
+                        <!-- 2. Tours à payer (si cotisation, options compactes comme Admin) -->
                         <template v-if="paymentTypeObjet === 'cotisation'">
-                            <div class="space-y-2">
-                                <label class="block text-xs font-bold text-gray-800">2. Tours à payer *</label>
-                                <label class="flex items-center gap-3 p-3 rounded-xl border border-gray-200 cursor-pointer hover:bg-gray-50">
-                                    <input type="radio" v-model="paymentForm.mode_paiement" value="un_tour" class="text-[#1B6B4A] focus:ring-[#1B6B4A]" />
-                                    <div>
-                                        <p class="text-xs font-bold text-gray-900">Un tour après l'autre</p>
-                                        <p class="text-[11px] text-gray-500">Prochain tour non réglé</p>
-                                    </div>
-                                </label>
-
-                                <label class="flex items-center gap-3 p-3 rounded-xl border border-gray-200 cursor-pointer hover:bg-gray-50">
-                                    <input type="radio" v-model="paymentForm.mode_paiement" value="plusieurs_tours" class="text-[#1B6B4A] focus:ring-[#1B6B4A]" />
-                                    <div>
-                                        <p class="text-xs font-bold text-gray-900">Sélectionner un nombre de tours à payer (Anticipé)</p>
-                                        <p class="text-[11px] text-gray-500">Cochez les tours à régler en avance</p>
-                                    </div>
-                                </label>
-
-                                <label class="flex items-center gap-3 p-3 rounded-xl border border-gray-200 cursor-pointer hover:bg-gray-50">
-                                    <input type="radio" v-model="paymentForm.mode_paiement" value="tout_cycle" class="text-[#1B6B4A] focus:ring-[#1B6B4A]" />
-                                    <div>
-                                        <p class="text-xs font-bold text-gray-900">Payer tous les tours du cycle en une fois</p>
-                                        <p class="text-[11px] text-gray-500">Règlement total des {{ toursNonRegles.length }} tour(s) restant(s)</p>
-                                    </div>
-                                </label>
+                            <div class="space-y-1.5">
+                                <label class="block text-xs font-semibold text-gray-900">2. Tours à payer *</label>
+                                <div class="grid grid-cols-1 gap-1.5 text-xs">
+                                    <label class="flex items-center gap-2 p-2 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-50">
+                                        <input type="radio" v-model="paymentForm.mode_paiement" value="un_tour" class="text-[#1B6B4A] focus:ring-[#1B6B4A]" />
+                                        <span class="font-semibold text-gray-800">Un tour après l'autre (Prochain tour non réglé)</span>
+                                    </label>
+                                    <label class="flex items-center gap-2 p-2 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-50">
+                                        <input type="radio" v-model="paymentForm.mode_paiement" value="plusieurs_tours" class="text-[#1B6B4A] focus:ring-[#1B6B4A]" />
+                                        <span class="font-semibold text-gray-800">Sélectionner un nombre de tours à payer (Anticipé)</span>
+                                    </label>
+                                    <label class="flex items-center gap-2 p-2 rounded-lg border border-gray-200 cursor-pointer hover:bg-gray-50">
+                                        <input type="radio" v-model="paymentForm.mode_paiement" value="tout_cycle" class="text-[#1B6B4A] focus:ring-[#1B6B4A]" />
+                                        <span class="font-semibold text-gray-800">Payer tous les tours du cycle en une fois ({{ toursNonRegles.length }} tour(s))</span>
+                                    </label>
+                                </div>
                             </div>
 
-                            <div v-if="paymentForm.mode_paiement === 'plusieurs_tours'" class="p-3 bg-gray-50 rounded-xl space-y-2 max-h-40 overflow-y-auto">
+                            <div v-if="paymentForm.mode_paiement === 'plusieurs_tours'" class="p-3 bg-gray-50 rounded-xl border border-gray-200 space-y-1.5 max-h-36 overflow-y-auto">
                                 <p class="text-[11px] font-bold text-gray-700">Cochez les tours à régler :</p>
                                 <label v-for="c in toursNonRegles" :key="c.id" class="flex items-center justify-between text-xs p-1.5 bg-white rounded border border-gray-100 cursor-pointer">
                                     <div class="flex items-center gap-2">
                                         <input type="checkbox" :value="c.tour_id" v-model="paymentForm.tour_ids" class="rounded text-[#1B6B4A]" />
-                                        <span class="font-semibold">Tour n° {{ c.tour ? c.tour.numero : c.tour_id }}</span>
+                                        <span class="font-semibold">Tour {{ c.tour ? c.tour.numero : c.tour_id }}</span>
                                     </div>
-                                    <span class="font-bold text-gray-700">{{ formatMontant(c.montant_attendu - (c.montant_paye || 0)) }} FCFA</span>
+                                    <span class="text-gray-600 font-medium">{{ formatMontant(c.montant_attendu - (c.montant_paye || 0)) }} {{ deviseLabel }}</span>
                                 </label>
                             </div>
                         </template>
 
-                        <!-- 3. Montant (partiel autorisé) -->
-                        <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
-                            <div class="flex items-center justify-between">
-                                <span class="text-xs font-bold text-emerald-900">3. Montant à régler :</span>
-                                <span class="text-lg font-black text-emerald-800">{{ formatMontant(montantSaisi) }} FCFA</span>
-                            </div>
-
+                        <!-- 3. Montant à régler -->
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-900 mb-1">
+                                3. Montant à régler ({{ deviseLabel }}) *
+                            </label>
                             <template v-if="paymentTypeObjet === 'cotisation'">
                                 <input
                                     v-model.number="paymentForm.montant"
                                     type="number"
                                     min="1"
                                     :max="montantMax"
-                                    class="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white text-sm font-bold text-emerald-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                                    class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                                     placeholder="Montant à payer"
                                 />
-                                <div class="flex items-center justify-between text-[11px]">
-                                    <span class="text-emerald-800">
-                                        Reste dû : <strong>{{ formatMontant(montantMax) }} FCFA</strong>
-                                    </span>
-                                    <span class="text-emerald-700 font-semibold">Paiement partiel accepté</span>
-                                </div>
-                                <p v-if="resteApresPaiement > 0" class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                                    Après ce paiement, il restera <strong>{{ formatMontant(resteApresPaiement) }} FCFA</strong> à régler.
+                                <p v-if="resteApresPaiement > 0" class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1.5">
+                                    Après ce paiement, il restera <strong>{{ formatMontant(resteApresPaiement) }} {{ deviseLabel }}</strong> à régler.
                                 </p>
-                                <p v-else-if="montantSaisi > 0" class="text-[11px] text-emerald-800 bg-emerald-100 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                                <p v-else-if="montantSaisi > 0" class="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 mt-1.5">
                                     Cette sélection sera entièrement soldée.
                                 </p>
                             </template>
+                            <div v-else class="px-3 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-sm font-black text-emerald-800">
+                                {{ formatMontant(montantSaisi) }} {{ deviseLabel }}
+                            </div>
                         </div>
 
-                        <div v-if="paymentError" class="p-3 rounded-lg bg-red-50 text-red-700 text-xs font-semibold">
+                        <div v-if="paymentError" class="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
                             {{ paymentError }}
                         </div>
                     </div>
 
-                    <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
-                        <button type="button" @click="showPaymentModal = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer">
-                            Annuler
-                        </button>
+                    <!-- Pied fixe (toujours visible à l'écran) -->
+                    <div class="px-6 py-4 border-t border-gray-100 bg-white flex items-center gap-3 shrink-0">
                         <button
                             type="button"
                             @click="confirmerPaiement"
                             :disabled="paymentLoading || montantSaisi <= 0 || montantMax === 0 || !paymentForm.moyen_paiement_id"
-                            class="px-5 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                            :class="[
+                                'flex-1 inline-flex items-center justify-center gap-2 py-2.5 text-white text-xs font-semibold rounded-lg transition-colors',
+                                (paymentLoading || montantSaisi <= 0 || montantMax === 0 || !paymentForm.moyen_paiement_id)
+                                    ? 'bg-gray-400 cursor-not-allowed'
+                                    : 'bg-[#1B6B4A] hover:bg-[#155A3E] cursor-pointer'
+                            ]"
                         >
-                            {{ paymentLoading ? 'Redirection...' : 'Confirmer et payer' }}
+                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                            </svg>
+                            <span>{{ paymentLoading ? 'Redirection...' : 'Confirmer et payer' }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            @click="showPaymentModal = false"
+                            class="px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-semibold rounded-lg cursor-pointer"
+                        >
+                            Fermer
                         </button>
                     </div>
                 </div>
@@ -265,6 +302,10 @@ const props = defineProps({
     toursMatrix: Array,
     mesCotisations: Array,
     moyensPaiementEnLigne: Array,
+    supporteCinetpay: {
+        type: Boolean,
+        default: true,
+    },
     cautionCycle: Object,
 })
 
@@ -274,6 +315,10 @@ const paymentError = ref('')
 const paymentTypeObjet = ref('cotisation')
 
 const moyensEnLigneList = computed(() => props.moyensPaiementEnLigne || [])
+
+const deviseLabel = computed(() =>
+    props.cycle?.devise_symbole || props.cycle?.devise?.symbole || 'FCFA'
+)
 
 const cautionRestante = computed(() => {
     const req = Number(props.cycle?.montant_caution || 0)
@@ -371,6 +416,27 @@ function calculerMontantTotal() {
 // Montant maximum correspondant à la sélection (reste dû).
 const montantMax = computed(() => Math.max(0, Number(calculerMontantTotal()) || 0))
 
+const dejaPayeSelection = computed(() => {
+    if (paymentTypeObjet.value === 'caution') {
+        return Number(props.cautionCycle?.montant_initial || 0)
+    }
+    if (paymentForm.value.mode_paiement === 'un_tour') {
+        if (toursNonRegles.value.length === 0) return 0
+        const target = toursNonRegles.value.find(c => paymentForm.value.tour_ids.includes(c.tour_id)) || toursNonRegles.value[0]
+        return Number(target?.montant_paye || 0)
+    }
+    if (paymentForm.value.mode_paiement === 'plusieurs_tours') {
+        return toursNonRegles.value
+            .filter(c => paymentForm.value.tour_ids.includes(c.tour_id))
+            .reduce((acc, c) => acc + Number(c.montant_paye || 0), 0)
+    }
+    if (paymentForm.value.mode_paiement === 'tout_cycle') {
+        return toursNonRegles.value
+            .reduce((acc, c) => acc + Number(c.montant_paye || 0), 0)
+    }
+    return 0
+})
+
 const montantSaisi = computed(() => {
     const valeur = Number(paymentForm.value.montant)
     return Number.isFinite(valeur) && valeur > 0 ? valeur : 0
@@ -400,7 +466,7 @@ async function confirmerPaiement() {
     }
 
     if (montant > montantMax.value) {
-        paymentError.value = `Le montant ne peut pas dépasser ${formatMontant(montantMax.value)} FCFA.`
+        paymentError.value = `Le montant ne peut pas dépasser ${formatMontant(montantMax.value)} ${deviseLabel.value}.`
         return
     }
 

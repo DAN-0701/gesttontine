@@ -3,8 +3,38 @@
         <!-- Barre de progression globale requêtes POST/PUT/DELETE -->
         <ProgressBar />
 
+        <!-- Lot 3 — Bandeau persistant du mode assistance + navbar -->
+        <div class="sticky top-0 z-50">
+        <div
+            v-if="assistanceActive"
+            class="bg-amber-500 text-white px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold shadow-sm"
+        >
+            <span class="flex flex-wrap items-center gap-2">
+                <ShieldCheck class="w-4 h-4 shrink-0" />
+                <span>Mode assistance actif sur {{ assistance.association_nom || 'une association' }}</span>
+                <span class="px-2 py-0.5 rounded-full bg-white/20 border border-white/30">
+                    {{ assistance.active
+                        ? (assistance.type_libelle || (assistance.is_read_only ? 'Lecture seule' : 'Assistance complète'))
+                        : 'Autorisation expirée' }}
+                </span>
+                <span v-if="assistance.expires_at" class="font-medium text-amber-50">
+                    — expire le {{ formatAssistanceDate(assistance.expires_at) }}
+                </span>
+                <span v-else-if="assistance.started_at" class="font-medium text-amber-50">
+                    — depuis le {{ formatAssistanceDate(assistance.started_at) }}
+                </span>
+            </span>
+            <button
+                type="button"
+                @click="quitterAssistance"
+                class="px-3 py-1 rounded-lg bg-white/20 hover:bg-white/30 border border-white/40 font-bold cursor-pointer"
+            >
+                Quitter le mode assistance
+            </button>
+        </div>
+
         <!-- 1. Top Navbar -->
-        <header class="h-16 bg-white border-b border-gray-200 px-6 flex items-center justify-between sticky top-0 z-40">
+        <header class="h-16 bg-white border-b border-gray-200 px-6 flex items-center justify-between">
             <!-- Logo / Brand & Titre -->
             <div class="flex items-center gap-6">
                 <Link :href="currentUser.home_path || '/dashboard'" class="flex items-center gap-2 text-xl font-bold text-[#1B6B4A]">
@@ -180,6 +210,7 @@
                 <ProfileDropdown />
             </div>
         </header>
+        </div>
 
         <div class="flex flex-1">
             <!-- 2. Sidebar Navigation (Demande 5: zone un peu plus foncée bg-[#EAEBE6]) -->
@@ -279,6 +310,29 @@ import SidebarMenuGroup from '@/Components/SidebarMenuGroup.vue'
 
 const page = usePage()
 
+// Lot 3 — Bandeau du mode assistance Super Administrateur.
+const assistance = computed(() => page.props.assistance || {})
+const assistanceActive = computed(() => !!assistance.value.active || !!assistance.value.context_actif)
+
+function formatAssistanceDate(value) {
+    if (!value) return ''
+    try {
+        return new Date(value).toLocaleString('fr-FR', {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        })
+    } catch {
+        return value
+    }
+}
+
+function quitterAssistance() {
+    router.post('/super-admin/assistance/quitter')
+}
+
 const currentUser = computed(() => {
     if (page.props.auth?.user) {
         return page.props.auth.user
@@ -370,6 +424,7 @@ const menuGroups = computed(() => {
     }
     if (admin || userPerms.voir_journal_audit) {
         administration.push({ href: '/administration/audit-logs', label: 'Modifications du système', icon: History })
+        administration.push({ href: '/administration/assistance', label: 'Assistance Super Admin', icon: ShieldCheck })
     }
     if (administration.length > 0) {
         groups.push({ key: 'administration', label: 'Administration', icon: ShieldCheck, items: administration })

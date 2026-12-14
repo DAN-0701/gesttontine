@@ -1,7 +1,7 @@
 <template>
     <SuperAdminLayout>
         <div class="max-w-6xl mx-auto space-y-6">
-            <!-- Header avec titre et formulaire pour pièce de base -->
+            <!-- Header avec titre et bouton d'ouverture du modal -->
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h1 class="text-2xl font-black text-gray-900">Types de Pièces d'Identité Plateforme</h1>
@@ -10,36 +10,13 @@
                     </p>
                 </div>
 
-                <!-- Formulaire ajout pièce de base -->
-                <form @submit.prevent="submit" class="flex flex-wrap items-center gap-2">
-                    <input
-                        v-model="form.code_piece"
-                        type="text"
-                        required
-                        placeholder="Code (ex: CARTE_REFUGIE)"
-                        class="px-3 py-2 border border-gray-300 rounded-xl text-xs uppercase focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                    />
-                    <input
-                        v-model="form.nom_piece"
-                        type="text"
-                        required
-                        placeholder="Nom (ex: Carte de réfugié)"
-                        class="px-3 py-2 border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                    />
-                    <input
-                        v-model="form.description"
-                        type="text"
-                        placeholder="Description (optionnel)"
-                        class="px-3 py-2 border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                    />
-                    <button
-                        type="submit"
-                        :disabled="form.processing"
-                        class="px-4 py-2 bg-gray-900 hover:bg-black text-white text-xs font-bold rounded-xl shadow-xs transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                    >
-                        + Ajouter pièce de base
-                    </button>
-                </form>
+                <button
+                    type="button"
+                    @click="openModal"
+                    class="px-4 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                >
+                    + Ajouter pièce de base
+                </button>
             </div>
 
             <!-- Tableau complet des pièces -->
@@ -96,11 +73,90 @@
                     </table>
                 </div>
             </div>
+
+            <!-- Modal ajout pièce de base -->
+            <div
+                v-if="showModal"
+                class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
+                @click.self="closeModal"
+            >
+                <div class="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
+                    <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between shrink-0">
+                        <div>
+                            <h3 class="text-base font-bold text-gray-900">Ajouter une pièce de base</h3>
+                            <p class="text-xs text-gray-500 mt-0.5">Applicable à toutes les associations de la plateforme.</p>
+                        </div>
+                        <button
+                            type="button"
+                            @click="closeModal"
+                            class="text-gray-400 hover:text-gray-600 text-lg font-bold cursor-pointer"
+                        >
+                            &times;
+                        </button>
+                    </div>
+
+                    <form id="add-piece-form" @submit.prevent="submit" class="p-6 space-y-4 overflow-y-auto flex-1">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">Code de la pièce *</label>
+                            <input
+                                v-model="form.code_piece"
+                                type="text"
+                                required
+                                placeholder="Ex: CARTE_REFUGIE"
+                                class="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs uppercase font-mono focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            />
+                            <p v-if="form.errors.code_piece" class="text-[11px] text-red-600 mt-1">{{ form.errors.code_piece }}</p>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">Nom de la pièce *</label>
+                            <input
+                                v-model="form.nom_piece"
+                                type="text"
+                                required
+                                placeholder="Ex: Carte de réfugié"
+                                class="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            />
+                            <p v-if="form.errors.nom_piece" class="text-[11px] text-red-600 mt-1">{{ form.errors.nom_piece }}</p>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">Description (optionnel)</label>
+                            <textarea
+                                v-model="form.description"
+                                rows="3"
+                                placeholder="Précisions éventuelles sur ce type de pièce..."
+                                class="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            ></textarea>
+                            <p v-if="form.errors.description" class="text-[11px] text-red-600 mt-1">{{ form.errors.description }}</p>
+                        </div>
+                    </form>
+
+                    <div class="px-6 py-4 border-t border-gray-100 bg-gray-50/50 flex items-center justify-end gap-2.5 shrink-0">
+                        <button
+                            type="button"
+                            @click="closeModal"
+                            class="px-4 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-semibold cursor-pointer"
+                        >
+                            Annuler
+                        </button>
+                        <button
+                            type="submit"
+                            form="add-piece-form"
+                            :disabled="form.processing"
+                            class="px-5 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                            {{ form.processing ? 'Enregistrement...' : 'Enregistrer la pièce' }}
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
     </SuperAdminLayout>
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { useForm, router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 
@@ -108,15 +164,32 @@ defineProps({
     pieces: Array,
 })
 
+const showModal = ref(false)
+
 const form = useForm({
     code_piece: '',
     nom_piece: '',
     description: '',
 })
 
+function openModal() {
+    form.reset()
+    form.clearErrors()
+    showModal.value = true
+}
+
+function closeModal() {
+    showModal.value = false
+    form.clearErrors()
+}
+
 function submit() {
     form.post('/super-admin/types-pieces', {
-        onSuccess: () => form.reset()
+        preserveScroll: true,
+        onSuccess: () => {
+            form.reset()
+            showModal.value = false
+        },
     })
 }
 

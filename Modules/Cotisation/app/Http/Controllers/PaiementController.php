@@ -3,6 +3,7 @@
 namespace Modules\Cotisation\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -10,23 +11,44 @@ use Inertia\Inertia;
 use Modules\Administration\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
+use Modules\Association\Models\Charte;
 use Modules\Association\Models\MoyenPaiement;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Models\UtilisationCaution;
 use Modules\Cycle\Models\cycle as Cycle;
-use Modules\Members\Models\members as Member;
 
 class PaiementController extends Controller
 {
     private function canRecordManualPayment($user): bool
     {
-        if (!$user) return false;
-        if (method_exists($user, 'isAssociationAdmin') && $user->isAssociationAdmin()) return true;
+        if (! $user) {
+            return false;
+        }
+        if (method_exists($user, 'isAssociationAdmin') && $user->isAssociationAdmin()) {
+            return true;
+        }
         if (method_exists($user, 'hasPermission')) {
             return $user->hasPermission('enregistrer_paiement_manuel') || $user->hasPermission('enregistrer_paiement');
         }
+
         return false;
+    }
+
+    /**
+     * Symbole de la devise figée dans le cycle (repli FCFA historique).
+     */
+    private function deviseSymbole(?Cycle $cycle): string
+    {
+        if (! $cycle) {
+            return 'FCFA';
+        }
+
+        $cycle->loadMissing('devise');
+
+        return $cycle->devise_symbole
+            ?: ($cycle->devise?->symbole
+                ?: ($cycle->devise_code ?: ($cycle->devise?->code_devise ?: 'FCFA')));
     }
 
     /**
@@ -35,24 +57,29 @@ class PaiementController extends Controller
     public function create(Cotisation $cotisation)
     {
         $user = Auth::user();
-        if (!$this->canRecordManualPayment($user)) {
+        if (! $this->canRecordManualPayment($user)) {
             abort(403, "Action non autorisée : permission 'enregistrer_paiement_manuel' requise.");
         }
 
-        $cotisation->load(['membre', 'tour.cycle', 'paiements']);
-        $assocId = $user?->association_id ?? $cotisation->tour?->cycle?->association_id;
+        $cotisation->load(['membre', 'tour.cycle.devise', 'paiements']);
+        $assocId = $user?->effectiveAssociationId() ?? $cotisation->tour?->cycle?->association_id;
         $moyensPaiement = MoyenPaiement::actifsPourAssociation($assocId, 'manuel');
+        $cycle = $cotisation->tour?->cycle;
 
         return Inertia::render('Paiements/Create', [
             'cotisation' => [
-                'id'              => $cotisation->id,
+                'id' => $cotisation->id,
                 'montant_attendu' => $cotisation->montant_attendu,
-                'montant_paye'    => $cotisation->montant_paye,
-                'reste_du'        => max(0, $cotisation->montant_attendu - $cotisation->montant_paye),
-                'membre'          => $cotisation->membre ? $cotisation->membre->prenom . ' ' . $cotisation->membre->nom : '',
-                'tour_numero'     => $cotisation->tour ? $cotisation->tour->numero : null,
-                'date_echeance'   => $cotisation->tour ? $cotisation->tour->date_prevue : null,
-                'paiements'       => $cotisation->paiements,
+                'montant_paye' => $cotisation->montant_paye,
+                'reste_du' => max(0, $cotisation->montant_attendu - $cotisation->montant_paye),
+                'membre' => $cotisation->membre ? $cotisation->membre->prenom.' '.$cotisation->membre->nom : '',
+                'tour_numero' => $cotisation->tour ? $cotisation->tour->numero : null,
+                'date_echeance' => $cotisation->tour ? $cotisation->tour->date_prevue : null,
+                'paiements' => $cotisation->paiements,
+            ],
+            'devise' => [
+                'code' => $cycle?->devise_code ?: $cycle?->devise?->code_devise,
+                'symbole' => $this->deviseSymbole($cycle),
             ],
             'moyensPaiement' => $moyensPaiement,
         ]);
@@ -64,7 +91,7 @@ class PaiementController extends Controller
     public function store(Request $request)
     {
         $user = Auth::user();
-        if (!$this->canRecordManualPayment($user)) {
+        if (! $this->canRecordManualPayment($user)) {
             if ($request->wantsJson()) {
                 return response()->json(['error' => "Action non autorisée : permission 'enregistrer_paiement_manuel' requise."], 403);
             }
@@ -72,39 +99,40 @@ class PaiementController extends Controller
         }
 
         $data = $request->validate([
-            'cotisation_id'     => 'required|exists:cotisations,id',
-            'montant'           => 'required|numeric|min:1',
-            'mode'              => 'nullable|string',
+            'cotisation_id' => 'required|exists:cotisations,id',
+            'montant' => 'required|numeric|min:1',
+            'mode' => 'nullable|string',
             'moyen_paiement_id' => 'nullable|exists:moyens_paiement,id',
-            'date_paiement'     => 'nullable|date',
-            'date'              => 'nullable|date',
-            'reference'         => 'nullable|string',
-            'commentaire'       => 'nullable|string',
+            'date_paiement' => 'nullable|date',
+            'date' => 'nullable|date',
+            'reference' => 'nullable|string',
+            'commentaire' => 'nullable|string',
         ]);
 
         $cotisation = Cotisation::with(['tour.cycle', 'membre'])->findOrFail($data['cotisation_id']);
         $resteDu = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
+        $deviseSymbole = $this->deviseSymbole($cotisation->tour?->cycle);
 
         if ($data['montant'] > $resteDu) {
-            return back()->withErrors(['montant' => "Le montant saisi dépasse le reste dû (" . number_format($resteDu, 0, ',', ' ') . " FCFA)."]);
+            return back()->withErrors(['montant' => 'Le montant saisi dépasse le reste dû ('.number_format($resteDu, 0, ',', ' ')." {$deviseSymbole})."]);
         }
 
-        $moyen = !empty($data['moyen_paiement_id']) ? MoyenPaiement::find($data['moyen_paiement_id']) : null;
+        $moyen = ! empty($data['moyen_paiement_id']) ? MoyenPaiement::find($data['moyen_paiement_id']) : null;
         $modeLabel = $moyen ? $moyen->nom_paiement : ($data['mode'] ?? 'Espèces');
-        $assocId = $user?->association_id ?? $cotisation->tour?->cycle?->association_id;
+        $assocId = $user?->effectiveAssociationId() ?? $cotisation->tour?->cycle?->association_id;
 
         $paiement = Paiements::create([
-            'association_id'    => $assocId,
-            'type_paiement'     => 'normal',
-            'cotisation_id'     => $data['cotisation_id'],
-            'montant'           => $data['montant'],
-            'date_paiement'     => $data['date_paiement'] ?? $data['date'] ?? now()->toDateString(),
-            'mode'              => $modeLabel,
+            'association_id' => $assocId,
+            'type_paiement' => 'normal',
+            'cotisation_id' => $data['cotisation_id'],
+            'montant' => $data['montant'],
+            'date_paiement' => $data['date_paiement'] ?? $data['date'] ?? now()->toDateString(),
+            'mode' => $modeLabel,
             'moyen_paiement_id' => $moyen?->id,
-            'reference'         => $data['reference'] ?? null,
-            'commentaire'       => $data['commentaire'] ?? null,
-            'annule'            => false,
-            'enregistre_par'    => Auth::id(),
+            'reference' => $data['reference'] ?? null,
+            'commentaire' => $data['commentaire'] ?? null,
+            'annule' => false,
+            'enregistre_par' => Auth::id(),
         ]);
 
         $cotisation->montant_paye += $data['montant'];
@@ -113,23 +141,23 @@ class PaiementController extends Controller
 
         Notification::create([
             'association_id' => $assocId,
-            'member_id'      => $cotisation->membre_id,
-            'type'           => 'paiement_manuel',
-            'titre'          => 'Paiement enregistré',
-            'message'        => "Un paiement de " . number_format($data['montant'], 0, ',', ' ') . " FCFA ({$modeLabel}) a été enregistré pour le tour " . ($cotisation->tour?->numero ?? '-') . ".",
-            'cycle_id'       => $cotisation->tour?->cycle_id,
-            'tour_id'        => $cotisation->tour_id,
-            'lue'            => false,
+            'member_id' => $cotisation->membre_id,
+            'type' => 'paiement_manuel',
+            'titre' => 'Paiement enregistré',
+            'message' => 'Un paiement de '.number_format($data['montant'], 0, ',', ' ')." {$deviseSymbole} ({$modeLabel}) a été enregistré pour le tour ".($cotisation->tour?->numero ?? '-').'.',
+            'cycle_id' => $cotisation->tour?->cycle_id,
+            'tour_id' => $cotisation->tour_id,
+            'lue' => false,
         ]);
 
         AuditLog::create([
-            'association_id'    => $assocId,
-            'user_id'           => Auth::id(),
-            'action'            => 'paiement_manuel',
-            'model_type'        => 'Paiements',
-            'model_id'          => $paiement->id,
+            'association_id' => $assocId,
+            'user_id' => Auth::id(),
+            'action' => 'paiement_manuel',
+            'model_type' => 'Paiements',
+            'model_id' => $paiement->id,
             'nouvelles_valeurs' => $paiement->toArray(),
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         if ($request->wantsJson()) {
@@ -149,7 +177,7 @@ class PaiementController extends Controller
     {
         $user = Auth::user();
         if ($user && method_exists($user, 'hasPermission')) {
-            if (!$user->hasPermission('annuler_paiement')) {
+            if (! $user->hasPermission('annuler_paiement')) {
                 abort(403, "Action non autorisée : permission 'annuler_paiement' requise.");
             }
         } elseif ($user && $user->role === 'tresorier') {
@@ -165,7 +193,7 @@ class PaiementController extends Controller
         }
 
         $paiement->update([
-            'annule'           => true,
+            'annule' => true,
             'motif_annulation' => $data['motif_annulation'],
         ]);
 
@@ -182,8 +210,8 @@ class PaiementController extends Controller
             $isRetardApplicable = false;
             if ($tour && $tour->date_prevue && $cycle) {
                 $tolerance = $cycle->delai_tolerance_jours ?? 0;
-                $limite = \Carbon\Carbon::parse($tour->date_prevue)->addDays($tolerance);
-                $isRetardApplicable = \Carbon\Carbon::today()->greaterThan($limite);
+                $limite = Carbon::parse($tour->date_prevue)->addDays($tolerance);
+                $isRetardApplicable = Carbon::today()->greaterThan($limite);
             }
 
             if ($cotisation->montant_paye >= $cotisation->montant_attendu) {
@@ -198,17 +226,17 @@ class PaiementController extends Controller
         }
 
         AuditLog::create([
-            'association_id'    => $paiement->association_id,
-            'user_id'           => Auth::id(),
-            'action'            => 'annulation_paiement',
-            'model_type'        => 'Paiements',
-            'model_id'          => $paiement->id,
+            'association_id' => $paiement->association_id,
+            'user_id' => Auth::id(),
+            'action' => 'annulation_paiement',
+            'model_type' => 'Paiements',
+            'model_id' => $paiement->id,
             'anciennes_valeurs' => [
-                'montant'           => $paiement->montant,
-                'cotisation_id'     => $paiement->cotisation_id,
-                'motif_annulation'  => $data['motif_annulation'],
+                'montant' => $paiement->montant,
+                'cotisation_id' => $paiement->cotisation_id,
+                'motif_annulation' => $data['motif_annulation'],
             ],
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return redirect()->back()->with('success', 'Paiement annulé avec succès.');
@@ -220,36 +248,38 @@ class PaiementController extends Controller
     public function manuelForm(Request $request)
     {
         $user = Auth::user();
-        if (!$this->canRecordManualPayment($user)) {
+        if (! $this->canRecordManualPayment($user)) {
             abort(403, "Action non autorisée : permission 'enregistrer_paiement_manuel' requise.");
         }
 
-        $assocId = $user?->association_id;
+        $assocId = $user?->effectiveAssociationId();
 
         $cycles = Cycle::where('statut', 'actif')
-            ->with(['membres' => fn ($q) => $q->orderBy('cycle_member.rang'), 'tours' => fn ($q) => $q->orderBy('numero'), 'tours.cotisations'])
+            ->with(['devise', 'membres' => fn ($q) => $q->orderBy('cycle_member.rang'), 'tours' => fn ($q) => $q->orderBy('numero'), 'tours.cotisations'])
             ->get()
             ->map(function ($c) {
                 return [
-                    'id'                 => $c->id,
-                    'libelle'            => $c->libelle,
+                    'id' => $c->id,
+                    'libelle' => $c->libelle,
                     'montant_cotisation' => (float) $c->montant_cotisation,
-                    'membres'            => $c->membres->map(fn ($m) => [
-                        'id'  => $m->id,
-                        'nom' => $m->prenom . ' ' . $m->nom,
+                    'devise_code' => $c->devise_code ?: $c->devise?->code_devise,
+                    'devise_symbole' => $c->devise_symbole ?: ($c->devise?->symbole ?: ($c->devise?->code_devise ?: 'FCFA')),
+                    'membres' => $c->membres->map(fn ($m) => [
+                        'id' => $m->id,
+                        'nom' => $m->prenom.' '.$m->nom,
                     ]),
                     'tours' => $c->tours->map(fn ($t) => [
-                        'id'          => $t->id,
-                        'numero'      => $t->numero,
+                        'id' => $t->id,
+                        'numero' => $t->numero,
                         'date_prevue' => $t->date_prevue,
-                        'statut'      => $t->statut,
+                        'statut' => $t->statut,
                         'cotisations' => $t->cotisations->map(fn ($cot) => [
-                            'id'              => $cot->id,
-                            'membre_id'       => $cot->membre_id,
+                            'id' => $cot->id,
+                            'membre_id' => $cot->membre_id,
                             'montant_attendu' => (float) $cot->montant_attendu,
-                            'montant_paye'    => (float) $cot->montant_paye,
-                            'reste_du'        => max(0, (float) $cot->montant_attendu - (float) $cot->montant_paye),
-                            'statut'          => $cot->statut,
+                            'montant_paye' => (float) $cot->montant_paye,
+                            'reste_du' => max(0, (float) $cot->montant_attendu - (float) $cot->montant_paye),
+                            'statut' => $cot->statut,
                         ]),
                     ]),
                 ];
@@ -258,10 +288,10 @@ class PaiementController extends Controller
         $moyensPaiement = MoyenPaiement::actifsPourAssociation($assocId, 'manuel');
 
         return Inertia::render('Paiements/Manuel', [
-            'cycles'         => $cycles,
+            'cycles' => $cycles,
             'moyensPaiement' => $moyensPaiement,
-            'preselected'    => [
-                'cycle_id'  => $request->input('cycle_id'),
+            'preselected' => [
+                'cycle_id' => $request->input('cycle_id'),
                 'member_id' => $request->input('member_id'),
             ],
         ]);
@@ -273,25 +303,26 @@ class PaiementController extends Controller
     public function storeManuel(Request $request)
     {
         $user = Auth::user();
-        if (!$this->canRecordManualPayment($user)) {
+        if (! $this->canRecordManualPayment($user)) {
             abort(403, "Action non autorisée : permission 'enregistrer_paiement_manuel' requise.");
         }
 
         $validated = $request->validate([
-            'member_id'         => 'required|exists:members,id',
-            'cycle_id'          => 'required|exists:cycles,id',
-            'tour_ids'          => 'required|array|min:1',
-            'tour_ids.*'        => 'exists:tours,id',
-            'montant'           => 'required|numeric|min:1',
-            'date_paiement'     => 'required|date',
+            'member_id' => 'required|exists:members,id',
+            'cycle_id' => 'required|exists:cycles,id',
+            'tour_ids' => 'required|array|min:1',
+            'tour_ids.*' => 'exists:tours,id',
+            'montant' => 'required|numeric|min:1',
+            'date_paiement' => 'required|date',
             'moyen_paiement_id' => 'required|exists:moyens_paiement,id',
-            'reference'         => 'nullable|string|max:120',
-            'commentaire'       => 'nullable|string|max:500',
+            'reference' => 'nullable|string|max:120',
+            'commentaire' => 'nullable|string|max:500',
         ]);
 
         $cycle = Cycle::findOrFail($validated['cycle_id']);
         $moyen = MoyenPaiement::findOrFail($validated['moyen_paiement_id']);
-        $assocId = $user?->association_id ?? $cycle->association_id;
+        $assocId = $user?->effectiveAssociationId() ?? $cycle->association_id;
+        $deviseSymbole = $this->deviseSymbole($cycle);
 
         $cotisations = Cotisation::whereIn('tour_id', $validated['tour_ids'])
             ->where('membre_id', $validated['member_id'])
@@ -306,7 +337,7 @@ class PaiementController extends Controller
         }
 
         if ((float) $validated['montant'] > $totalReste) {
-            return back()->withErrors(['montant' => "Le montant dépasse le reste dû total (" . number_format($totalReste, 0, ',', ' ') . " FCFA)."]);
+            return back()->withErrors(['montant' => 'Le montant dépasse le reste dû total ('.number_format($totalReste, 0, ',', ' ')." {$deviseSymbole})."]);
         }
 
         DB::beginTransaction();
@@ -315,25 +346,29 @@ class PaiementController extends Controller
             $typePaiement = $cotisations->count() > 1 ? 'anticipe_partiel' : 'normal';
 
             foreach ($cotisations as $cotisation) {
-                if ($montantRestantADistribuer <= 0) break;
+                if ($montantRestantADistribuer <= 0) {
+                    break;
+                }
 
                 $resteCot = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
-                if ($resteCot <= 0) continue;
+                if ($resteCot <= 0) {
+                    continue;
+                }
 
                 $aPayer = min($resteCot, $montantRestantADistribuer);
 
                 $paiement = Paiements::create([
-                    'association_id'    => $assocId,
-                    'type_paiement'     => $typePaiement,
-                    'cotisation_id'     => $cotisation->id,
-                    'montant'           => $aPayer,
-                    'date_paiement'     => $validated['date_paiement'],
-                    'mode'              => $moyen->nom_paiement,
+                    'association_id' => $assocId,
+                    'type_paiement' => $typePaiement,
+                    'cotisation_id' => $cotisation->id,
+                    'montant' => $aPayer,
+                    'date_paiement' => $validated['date_paiement'],
+                    'mode' => $moyen->nom_paiement,
                     'moyen_paiement_id' => $moyen->id,
-                    'reference'         => $validated['reference'] ?? null,
-                    'commentaire'       => $validated['commentaire'] ?? null,
-                    'annule'            => false,
-                    'enregistre_par'    => Auth::id(),
+                    'reference' => $validated['reference'] ?? null,
+                    'commentaire' => $validated['commentaire'] ?? null,
+                    'annule' => false,
+                    'enregistre_par' => Auth::id(),
                 ]);
 
                 $cotisation->montant_paye += $aPayer;
@@ -343,31 +378,31 @@ class PaiementController extends Controller
                 $montantRestantADistribuer -= $aPayer;
 
                 AuditLog::create([
-                    'association_id'    => $assocId,
-                    'user_id'           => Auth::id(),
-                    'action'            => 'paiement_manuel',
-                    'model_type'        => 'Paiements',
-                    'model_id'          => $paiement->id,
+                    'association_id' => $assocId,
+                    'user_id' => Auth::id(),
+                    'action' => 'paiement_manuel',
+                    'model_type' => 'Paiements',
+                    'model_id' => $paiement->id,
                     'nouvelles_valeurs' => [
-                        'member_id'   => $validated['member_id'],
-                        'cycle_id'    => $cycle->id,
-                        'tour_id'     => $cotisation->tour_id,
-                        'montant'     => $aPayer,
-                        'moyen'       => $moyen->nom_paiement,
+                        'member_id' => $validated['member_id'],
+                        'cycle_id' => $cycle->id,
+                        'tour_id' => $cotisation->tour_id,
+                        'montant' => $aPayer,
+                        'moyen' => $moyen->nom_paiement,
                         'commentaire' => $validated['commentaire'] ?? null,
                     ],
-                    'ip_address'        => $request->ip(),
+                    'ip_address' => $request->ip(),
                 ]);
             }
 
             Notification::create([
                 'association_id' => $assocId,
-                'member_id'      => $validated['member_id'],
-                'type'           => 'paiement_manuel',
-                'titre'          => "Paiement manuel enregistré — {$cycle->libelle}",
-                'message'        => "Un paiement manuel de " . number_format($validated['montant'], 0, ',', ' ') . " FCFA via {$moyen->nom_paiement} a été validé pour le cycle {$cycle->libelle}.",
-                'cycle_id'       => $cycle->id,
-                'lue'            => false,
+                'member_id' => $validated['member_id'],
+                'type' => 'paiement_manuel',
+                'titre' => "Paiement manuel enregistré — {$cycle->libelle}",
+                'message' => 'Un paiement manuel de '.number_format($validated['montant'], 0, ',', ' ')." {$deviseSymbole} via {$moyen->nom_paiement} a été validé pour le cycle {$cycle->libelle}.",
+                'cycle_id' => $cycle->id,
+                'lue' => false,
             ]);
 
             DB::commit();
@@ -375,7 +410,8 @@ class PaiementController extends Controller
             return redirect()->route('cycles.show', $cycle->id)->with('success', 'Paiement manuel enregistré avec succès.');
         } catch (\Exception $e) {
             DB::rollBack();
-            return back()->withErrors(['error' => 'Erreur lors de l\'enregistrement : ' . $e->getMessage()]);
+
+            return back()->withErrors(['error' => 'Erreur lors de l\'enregistrement : '.$e->getMessage()]);
         }
     }
 
@@ -405,7 +441,7 @@ class PaiementController extends Controller
 
         if ($webUser) {
             $estSuperAdmin = method_exists($webUser, 'isSuperAdmin') && $webUser->isSuperAdmin();
-            if (! $estSuperAdmin && (int) $webUser->association_id !== (int) $assocId) {
+            if (! $estSuperAdmin && (int) $webUser->effectiveAssociationId() !== (int) $assocId) {
                 abort(403, 'Ce reçu ne concerne pas votre association.');
             }
         } elseif ($memberAccount) {
@@ -417,17 +453,17 @@ class PaiementController extends Controller
         }
 
         $charte = $assocId
-            ? \Modules\Association\Models\Charte::where('association_id', $assocId)->first()
+            ? Charte::where('association_id', $assocId)->first()
             : null;
 
         return view('recu.paiement', [
-            'paiement'     => $paiement,
-            'cotisation'   => $cotisation,
-            'cycle'        => $cycle,
-            'membre'       => $membre,
-            'association'  => $association,
-            'charte'       => $charte,
-            'autoPrint'    => $request->boolean('print'),
+            'paiement' => $paiement,
+            'cotisation' => $cotisation,
+            'cycle' => $cycle,
+            'membre' => $membre,
+            'association' => $association,
+            'charte' => $charte,
+            'autoPrint' => $request->boolean('print'),
         ]);
     }
 
@@ -438,8 +474,8 @@ class PaiementController extends Controller
     public function utiliserCaution(Request $request, Cotisation $cotisation)
     {
         $user = Auth::user();
-        if ($user && method_exists($user, 'hasPermission') && !$user->isAssociationAdmin()) {
-            if (!$user->hasPermission('utiliser_caution')) {
+        if ($user && method_exists($user, 'hasPermission') && ! $user->isAssociationAdmin()) {
+            if (! $user->hasPermission('utiliser_caution')) {
                 abort(403, "Action non autorisée : permission 'utiliser_caution' requise.");
             }
         }
@@ -448,9 +484,11 @@ class PaiementController extends Controller
         $tour = $cotisation->tour;
         $cycle = $tour?->cycle;
 
-        if (!$cycle || !$tour) {
+        if (! $cycle || ! $tour) {
             return redirect()->back()->with('error', 'Cycle ou tour introuvable pour cette cotisation.');
         }
+
+        $deviseSymbole = $this->deviseSymbole($cycle);
 
         $resteDu = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
         if ($resteDu <= 0 || in_array($cotisation->statut, ['payee', 'paye', 'couverte_par_caution'])) {
@@ -464,7 +502,7 @@ class PaiementController extends Controller
             ->whereIn('statut', ['active', 'partiellement_utilisee'])
             ->first();
 
-        if (!$caution) {
+        if (! $caution) {
             return redirect()->back()->with('error', 'Aucune caution disponible pour ce membre sur ce cycle.');
         }
 
@@ -474,18 +512,18 @@ class PaiementController extends Controller
             $nouveauSoldeCaution = max(0, (float) $caution->montant_restant - $montantUtilise);
 
             $utilisation = UtilisationCaution::create([
-                'association_id'   => $cycle->association_id,
-                'caution_id'       => $caution->id,
-                'cotisation_id'    => $cotisation->id,
-                'montant_utilise'  => $montantUtilise,
-                'motif'            => $request->input('motif', "Couverture d'impayé au tour {$tour->numero}"),
-                'valide_par'       => Auth::id(),
+                'association_id' => $cycle->association_id,
+                'caution_id' => $caution->id,
+                'cotisation_id' => $cotisation->id,
+                'montant_utilise' => $montantUtilise,
+                'motif' => $request->input('motif', "Couverture d'impayé au tour {$tour->numero}"),
+                'valide_par' => Auth::id(),
                 'date_utilisation' => now(),
             ]);
 
             $caution->update([
                 'montant_restant' => $nouveauSoldeCaution,
-                'statut'          => $nouveauSoldeCaution <= 0 ? 'utilisee' : 'partiellement_utilisee',
+                'statut' => $nouveauSoldeCaution <= 0 ? 'utilisee' : 'partiellement_utilisee',
             ]);
 
             $cotisation->montant_paye += $montantUtilise;
@@ -499,37 +537,38 @@ class PaiementController extends Controller
             $soldeFmt = number_format($nouveauSoldeCaution, 0, ',', ' ');
             Notification::create([
                 'association_id' => $cycle->association_id,
-                'member_id'      => $cotisation->membre_id,
-                'type'           => 'utilisation_caution',
-                'titre'          => "Utilisation de caution — {$cycle->libelle} (Tour {$tour->numero})",
-                'message'        => "Votre cotisation du tour {$tour->numero} du cycle {$cycle->libelle} n'ayant pas été payée dans les délais, le trésorier a validé l'utilisation d'une partie de votre caution. Montant utilisé : {$montantFmt} FCFA. Solde restant : {$soldeFmt} FCFA.",
-                'cycle_id'       => $cycle->id,
-                'tour_id'        => $tour->id,
-                'lue'            => false,
+                'member_id' => $cotisation->membre_id,
+                'type' => 'utilisation_caution',
+                'titre' => "Utilisation de caution — {$cycle->libelle} (Tour {$tour->numero})",
+                'message' => "Votre cotisation du tour {$tour->numero} du cycle {$cycle->libelle} n'ayant pas été payée dans les délais, le trésorier a validé l'utilisation d'une partie de votre caution. Montant utilisé : {$montantFmt} {$deviseSymbole}. Solde restant : {$soldeFmt} {$deviseSymbole}.",
+                'cycle_id' => $cycle->id,
+                'tour_id' => $tour->id,
+                'lue' => false,
             ]);
 
             AuditLog::create([
-                'association_id'    => $cycle->association_id,
-                'user_id'           => Auth::id(),
-                'action'            => 'utilisation_caution',
-                'model_type'        => 'UtilisationCaution',
-                'model_id'          => $utilisation->id,
+                'association_id' => $cycle->association_id,
+                'user_id' => Auth::id(),
+                'action' => 'utilisation_caution',
+                'model_type' => 'UtilisationCaution',
+                'model_id' => $utilisation->id,
                 'nouvelles_valeurs' => [
-                    'caution_id'      => $caution->id,
-                    'cotisation_id'   => $cotisation->id,
-                    'member_id'       => $cotisation->membre_id,
+                    'caution_id' => $caution->id,
+                    'cotisation_id' => $cotisation->id,
+                    'member_id' => $cotisation->membre_id,
                     'montant_utilise' => $montantUtilise,
-                    'solde_restant'   => $nouveauSoldeCaution,
+                    'solde_restant' => $nouveauSoldeCaution,
                 ],
-                'ip_address'        => $request->ip(),
+                'ip_address' => $request->ip(),
             ]);
 
             DB::commit();
 
-            return redirect()->back()->with('success', "Caution utilisée avec succès ({$montantFmt} FCFA). Solde restant : {$soldeFmt} FCFA.");
+            return redirect()->back()->with('success', "Caution utilisée avec succès ({$montantFmt} {$deviseSymbole}). Solde restant : {$soldeFmt} {$deviseSymbole}.");
         } catch (\Exception $e) {
             DB::rollBack();
-            return redirect()->back()->with('error', 'Erreur lors de l\'utilisation de la caution : ' . $e->getMessage());
+
+            return redirect()->back()->with('error', 'Erreur lors de l\'utilisation de la caution : '.$e->getMessage());
         }
     }
 
@@ -539,19 +578,19 @@ class PaiementController extends Controller
     public function payerAnticipe(Request $request)
     {
         $user = Auth::user();
-        if (!$this->canRecordManualPayment($user)) {
+        if (! $this->canRecordManualPayment($user)) {
             abort(403, "Action non autorisée : permission 'enregistrer_paiement_manuel' requise.");
         }
 
         $validated = $request->validate([
-            'member_id'         => 'required|exists:members,id',
-            'cycle_id'          => 'required|exists:cycles,id',
+            'member_id' => 'required|exists:members,id',
+            'cycle_id' => 'required|exists:cycles,id',
             'mode_anticipation' => 'required|in:un_tour,plusieurs_tours,tout_cycle',
-            'tour_ids'          => 'nullable|array',
-            'tour_ids.*'        => 'exists:tours,id',
-            'mode'              => 'nullable|string',
+            'tour_ids' => 'nullable|array',
+            'tour_ids.*' => 'exists:tours,id',
+            'mode' => 'nullable|string',
             'moyen_paiement_id' => 'nullable|exists:moyens_paiement,id',
-            'reference'         => 'nullable|string',
+            'reference' => 'nullable|string',
         ]);
 
         $query = Cotisation::whereHas('tour', fn ($q) => $q->where('cycle_id', $validated['cycle_id']))
@@ -559,7 +598,7 @@ class PaiementController extends Controller
             ->whereNotIn('statut', ['payee', 'paye', 'couverte_par_caution']);
 
         if ($validated['mode_anticipation'] === 'un_tour') {
-            if (!empty($validated['tour_ids'])) {
+            if (! empty($validated['tour_ids'])) {
                 $query->whereIn('tour_id', array_slice($validated['tour_ids'], 0, 1));
             } else {
                 $query->orderBy('tour_id', 'asc')->limit(1);
@@ -578,35 +617,38 @@ class PaiementController extends Controller
             return redirect()->back()->with('error', 'Toutes les cotisations sélectionnées sont déjà réglées.');
         }
 
-        \Illuminate\Support\Facades\DB::beginTransaction();
+        DB::beginTransaction();
         try {
             $totalPaye = 0;
             $typePaiement = match ($validated['mode_anticipation']) {
-                'tout_cycle'      => 'anticipe_total',
+                'tout_cycle' => 'anticipe_total',
                 'plusieurs_tours' => 'anticipe_partiel',
-                default           => 'normal',
+                default => 'normal',
             };
 
             $cycle = Cycle::findOrFail($validated['cycle_id']);
-            $moyen = !empty($validated['moyen_paiement_id']) ? MoyenPaiement::find($validated['moyen_paiement_id']) : null;
+            $moyen = ! empty($validated['moyen_paiement_id']) ? MoyenPaiement::find($validated['moyen_paiement_id']) : null;
             $modeLabel = $moyen ? $moyen->nom_paiement : ($validated['mode'] ?? 'Espèces');
-            $assocId = $user?->association_id ?? $cycle->association_id;
+            $assocId = $user?->effectiveAssociationId() ?? $cycle->association_id;
+            $deviseSymbole = $this->deviseSymbole($cycle);
 
             foreach ($cotisationsAPayer as $cotisation) {
                 $montantDu = $cotisation->montant_attendu - $cotisation->montant_paye;
-                if ($montantDu <= 0) continue;
+                if ($montantDu <= 0) {
+                    continue;
+                }
 
                 Paiements::create([
-                    'association_id'    => $assocId,
-                    'cotisation_id'     => $cotisation->id,
-                    'montant'           => $montantDu,
-                    'date_paiement'     => now()->toDateString(),
-                    'mode'              => $modeLabel,
+                    'association_id' => $assocId,
+                    'cotisation_id' => $cotisation->id,
+                    'montant' => $montantDu,
+                    'date_paiement' => now()->toDateString(),
+                    'mode' => $modeLabel,
                     'moyen_paiement_id' => $moyen?->id,
-                    'reference'         => $validated['reference'] ?? null,
-                    'type_paiement'     => $typePaiement,
-                    'annule'            => false,
-                    'enregistre_par'    => Auth::id() ?? 1,
+                    'reference' => $validated['reference'] ?? null,
+                    'type_paiement' => $typePaiement,
+                    'annule' => false,
+                    'enregistre_par' => Auth::id() ?? 1,
                 ]);
 
                 $cotisation->montant_paye = $cotisation->montant_attendu;
@@ -616,35 +658,36 @@ class PaiementController extends Controller
                 $totalPaye += $montantDu;
             }
 
-            \Illuminate\Support\Facades\DB::commit();
+            DB::commit();
 
             AuditLog::create([
-                'association_id'    => $assocId,
-                'user_id'           => Auth::id(),
-                'action'            => 'paiement_anticipe',
-                'model_type'        => 'Paiements',
-                'model_id'          => null,
+                'association_id' => $assocId,
+                'user_id' => Auth::id(),
+                'action' => 'paiement_anticipe',
+                'model_type' => 'Paiements',
+                'model_id' => null,
                 'nouvelles_valeurs' => [
-                    'membre_id'       => $validated['member_id'],
-                    'cycle_id'        => $validated['cycle_id'],
-                    'mode'            => $validated['mode_anticipation'],
-                    'total_paye'      => $totalPaye,
-                    'nb_cotisations'  => $cotisationsAPayer->count(),
+                    'membre_id' => $validated['member_id'],
+                    'cycle_id' => $validated['cycle_id'],
+                    'mode' => $validated['mode_anticipation'],
+                    'total_paye' => $totalPaye,
+                    'nb_cotisations' => $cotisationsAPayer->count(),
                 ],
-                'ip_address'        => $request->ip(),
+                'ip_address' => $request->ip(),
             ]);
 
             if ($request->wantsJson()) {
                 return response()->json([
                     'success' => true,
-                    'message' => 'Paiement anticipé de ' . number_format($totalPaye, 0, ',', ' ') . ' FCFA enregistré avec succès.',
+                    'message' => 'Paiement anticipé de '.number_format($totalPaye, 0, ',', ' ')." {$deviseSymbole} enregistré avec succès.",
                 ]);
             }
 
-            return redirect()->back()->with('success', 'Paiement anticipé de ' . number_format($totalPaye, 0, ',', ' ') . ' FCFA enregistré avec succès.');
+            return redirect()->back()->with('success', 'Paiement anticipé de '.number_format($totalPaye, 0, ',', ' ')." {$deviseSymbole} enregistré avec succès.");
         } catch (\Exception $e) {
-            \Illuminate\Support\Facades\DB::rollBack();
-            return redirect()->back()->with('error', 'Erreur lors du paiement anticipé : ' . $e->getMessage());
+            DB::rollBack();
+
+            return redirect()->back()->with('error', 'Erreur lors du paiement anticipé : '.$e->getMessage());
         }
     }
 }

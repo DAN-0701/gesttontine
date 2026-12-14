@@ -37,20 +37,20 @@
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-5">
                 <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs">
                     <p class="text-xs font-semibold text-gray-500">Total Cotisé</p>
-                    <p class="text-2xl font-black text-gray-900 mt-1.5">{{ formatMontant(stats.total_cotise) }} FCFA</p>
-                    <p class="text-[11px] text-emerald-600 font-semibold mt-1">Sur l'ensemble de vos cycles</p>
+                    <p class="text-2xl font-black text-gray-900 mt-1.5">{{ formatMontant(stats.total_cotise) }} {{ deviseStats }}</p>
+                    <p class="text-[11px] text-emerald-600 font-semibold mt-1">Sur le cycle observé</p>
                 </div>
 
                 <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs">
                     <p class="text-xs font-semibold text-gray-500">Caution Disponible</p>
-                    <p class="text-2xl font-black text-[#1B6B4A] mt-1.5">{{ formatMontant(stats.caution_disponible) }} FCFA</p>
+                    <p class="text-2xl font-black text-[#1B6B4A] mt-1.5">{{ formatMontant(stats.caution_disponible) }} {{ deviseStats }}</p>
                     <p class="text-[11px] text-gray-400 mt-1">Fonds de garantie sécurisé</p>
                 </div>
 
                 <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs">
                     <p class="text-xs font-semibold text-gray-500">Pénalités en attente</p>
                     <p :class="['text-2xl font-black mt-1.5', stats.penalites_en_attente > 0 ? 'text-red-600' : 'text-gray-900']">
-                        {{ formatMontant(stats.penalites_en_attente) }} FCFA
+                        {{ formatMontant(stats.penalites_en_attente) }} {{ deviseStats }}
                     </p>
                     <p class="text-[11px] text-gray-400 mt-1">{{ stats.penalites_en_attente > 0 ? 'À régulariser' : 'Aucune pénalité due' }}</p>
                 </div>
@@ -76,7 +76,7 @@
 
                     <div class="p-4 rounded-xl bg-[#F5F5F0]">
                         <p class="text-[11px] text-gray-500 font-medium">Cotisation par tour</p>
-                        <p class="text-xl font-black text-gray-900 mt-1">{{ formatMontant(activeCycle.montant_cotisation) }} FCFA</p>
+                        <p class="text-xl font-black text-gray-900 mt-1">{{ formatMontant(activeCycle.montant_cotisation) }} {{ deviseActiveCycle }}</p>
                     </div>
 
                     <div class="p-4 rounded-xl bg-[#F5F5F0]">
@@ -174,7 +174,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
 import MemberLayout from '@/Layouts/MemberLayout.vue'
 
@@ -189,6 +189,9 @@ const props = defineProps({
     charte: Object,
     stats: Object,
 })
+
+const deviseStats = computed(() => props.stats?.devise_symbole || 'FCFA')
+const deviseActiveCycle = computed(() => props.activeCycle?.devise_symbole || deviseStats.value)
 
 const selectedId = ref(props.selectedCycleId || props.activeCycle?.id || null)
 

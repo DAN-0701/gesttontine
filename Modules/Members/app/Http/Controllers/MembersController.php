@@ -3,15 +3,16 @@
 namespace Modules\Members\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Inertia;
-use Modules\Members\Models\members;
+use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\MemberAccount;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\TypePieceIdentite;
-use Modules\Association\Models\AuditLog;
+use Modules\Members\Models\members;
 
 class MembersController extends Controller
 {
@@ -19,9 +20,10 @@ class MembersController extends Controller
     {
         $user = Auth::user();
         if ($user && method_exists($user, 'hasPermission')) {
-            if (!$user->hasPermission($permission)) {
+            if (! $user->hasPermission($permission)) {
                 abort(403, "Action non autorisée : permission '{$permission}' requise.");
             }
+
             return;
         }
 
@@ -63,14 +65,14 @@ class MembersController extends Controller
     {
         $this->checkPermission('voir_membres');
 
-        $assocId = Auth::user()?->association_id;
+        $assocId = Auth::user()?->effectiveAssociationId();
         $query = members::query();
 
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {
                 $q->where('nom', 'like', "%{$search}%")
-                  ->orWhere('prenom', 'like', "%{$search}%")
-                  ->orWhere('telephone', 'like', "%{$search}%");
+                    ->orWhere('prenom', 'like', "%{$search}%")
+                    ->orWhere('telephone', 'like', "%{$search}%");
             });
         }
 
@@ -88,7 +90,7 @@ class MembersController extends Controller
 
                 $query->where(function ($q) use ($statut, $statutIds) {
                     $q->where('statut', $statut)
-                      ->orWhereIn('statut_id', $statutIds);
+                        ->orWhereIn('statut_id', $statutIds);
                 });
             }
         }
@@ -121,7 +123,7 @@ class MembersController extends Controller
     {
         $this->checkGestionnaire();
 
-        $assocId = Auth::user()?->association_id;
+        $assocId = Auth::user()?->effectiveAssociationId();
         $statuts = $this->statutsDisponibles($assocId);
         $typesPieces = TypePieceIdentite::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
@@ -131,7 +133,7 @@ class MembersController extends Controller
             ->get();
 
         return Inertia::render('Membres/Create', [
-            'statuts'     => $statuts,
+            'statuts' => $statuts,
             'typesPieces' => $typesPieces,
         ]);
     }
@@ -143,75 +145,77 @@ class MembersController extends Controller
     {
         $this->checkGestionnaire();
 
-        $assocId = Auth::user()?->association_id;
+        $assocId = Auth::user()?->effectiveAssociationId();
 
         $data = $request->validate([
-            'nom'                    => 'required|string|max:100',
-            'prenom'                 => 'required|string|max:100',
-            'email'                  => 'required|email|unique:members,email',
-            'telephone'              => 'required|string|size:10|unique:members,telephone',
-            'adresse'                => 'required|string',
-            'date_adhesion'          => 'required|date',
-            'statut_id'              => 'nullable|exists:statuts_membres,id',
-            'statut'                 => 'nullable|in:actif,desactive,radie,suspendu',
-            'type_piece_identite'    => 'nullable|string',
-            'numero_piece_identite'  => 'nullable|string',
-            'password'               => 'nullable|string|min:8',
+            'nom' => 'required|string|max:100',
+            'prenom' => 'required|string|max:100',
+            'email' => 'required|email|unique:members,email',
+            'telephone' => 'required|string|size:10|unique:members,telephone',
+            'adresse' => 'required|string',
+            'date_adhesion' => 'required|date',
+            'statut_id' => 'nullable|exists:statuts_membres,id',
+            'statut' => 'nullable|in:actif,desactive,radie,suspendu',
+            'type_piece_identite' => 'nullable|string',
+            'numero_piece_identite' => 'nullable|string',
+            'password' => 'nullable|string|min:8',
         ], [
-            'telephone.size'         => 'Le numéro de téléphone doit comporter exactement 10 chiffres.',
-            'email.required'         => 'L\'adresse email est obligatoire pour créer le compte membre.',
-            'password.min'           => 'Le mot de passe du membre doit comporter au moins 8 caractères.',
+            'telephone.size' => 'Le numéro de téléphone doit comporter exactement 10 chiffres.',
+            'email.required' => 'L\'adresse email est obligatoire pour créer le compte membre.',
+            'password.min' => 'Le mot de passe du membre doit comporter au moins 8 caractères.',
         ]);
 
         $statutCode = $data['statut'] ?? 'actif';
-        if (!empty($data['statut_id'])) {
+        if (! empty($data['statut_id'])) {
             $sm = StatutMembre::withoutGlobalScopes()->find($data['statut_id']);
-            if ($sm) $statutCode = $sm->code_statut;
+            if ($sm) {
+                $statutCode = $sm->code_statut;
+            }
         }
 
         $member = members::create([
-            'association_id'        => $assocId,
-            'nom'                   => $data['nom'],
-            'prenom'                => $data['prenom'],
-            'email'                 => $data['email'],
-            'telephone'             => $data['telephone'],
-            'adresse'               => $data['adresse'],
-            'date_adhesion'         => $data['date_adhesion'],
-            'statut'                => in_array($statutCode, ['actif', 'desactive']) ? $statutCode : 'actif',
-            'statut_id'             => $data['statut_id'] ?? null,
-            'type_piece_identite'   => $data['type_piece_identite'] ?? null,
+            'association_id' => $assocId,
+            'nom' => $data['nom'],
+            'prenom' => $data['prenom'],
+            'email' => $data['email'],
+            'telephone' => $data['telephone'],
+            'adresse' => $data['adresse'],
+            'date_adhesion' => $data['date_adhesion'],
+            'statut' => in_array($statutCode, ['actif', 'desactive']) ? $statutCode : 'actif',
+            'statut_id' => $data['statut_id'] ?? null,
+            'type_piece_identite' => $data['type_piece_identite'] ?? null,
             'numero_piece_identite' => $data['numero_piece_identite'] ?? null,
-            'user_id'               => Auth::id(),
+            'user_id' => Auth::id(),
         ]);
 
         // Mot de passe du compte membre : défini par le gestionnaire ou généré par défaut
-        $memberPassword = !empty($data['password']) ? $data['password'] : 'Tontine2026!#';
+        $memberPassword = ! empty($data['password']) ? $data['password'] : 'Tontine2026!#';
 
         // Création automatique du compte d'accès pour l'espace membre
         MemberAccount::create([
-            'member_id'             => $member->id,
-            'login'                 => $member->email,
-            'password'              => Hash::make($memberPassword),
-            'actif'                 => true,
+            'member_id' => $member->id,
+            'login' => $member->email,
+            'password' => Hash::make($memberPassword),
+            'actif' => true,
             'force_password_change' => false,
         ]);
 
         // Journal d'audit
         AuditLog::create([
-            'association_id'    => $assocId,
-            'user_id'           => Auth::id(),
-            'action'            => 'creation_membre',
-            'model_type'        => 'Member',
-            'model_id'          => $member->id,
+            'association_id' => $assocId,
+            'user_id' => Auth::id(),
+            'action' => 'creation_membre',
+            'model_type' => 'Member',
+            'model_id' => $member->id,
             'nouvelles_valeurs' => $member->toArray(),
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'member'  => $member,
-                'message' => 'Membre créé avec succès.'
+                'member' => $member,
+                'message' => 'Membre créé avec succès.',
             ]);
         }
 
@@ -245,7 +249,7 @@ class MembersController extends Controller
 
     private function renderMember(members $member)
     {
-        $assocId = Auth::user()?->association_id;
+        $assocId = Auth::user()?->effectiveAssociationId();
         $statuts = $this->statutsDisponibles($assocId);
         $typesPieces = TypePieceIdentite::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
@@ -255,8 +259,8 @@ class MembersController extends Controller
             ->get();
 
         return Inertia::render('Membres/Edit', [
-            'member'      => $member,
-            'statuts'     => $statuts,
+            'member' => $member,
+            'statuts' => $statuts,
             'typesPieces' => $typesPieces,
         ]);
     }
@@ -269,15 +273,15 @@ class MembersController extends Controller
         $this->checkPermission('modifier_membre');
 
         $data = $request->validate([
-            'nom'                   => 'required|string',
-            'prenom'                => 'required|string',
-            'telephone'             => 'required|unique:members,telephone,' . $member->id,
-            'email'                 => 'nullable|email|unique:members,email,' . $member->id,
-            'adresse'               => 'required|string',
-            'date_adhesion'         => 'required|date',
-            'statut_id'             => 'nullable|exists:statuts_membres,id',
-            'statut'                => 'nullable|in:actif,desactive,radie,suspendu',
-            'type_piece_identite'   => 'nullable|string',
+            'nom' => 'required|string',
+            'prenom' => 'required|string',
+            'telephone' => 'required|unique:members,telephone,'.$member->id,
+            'email' => 'nullable|email|unique:members,email,'.$member->id,
+            'adresse' => 'required|string',
+            'date_adhesion' => 'required|date',
+            'statut_id' => 'nullable|exists:statuts_membres,id',
+            'statut' => 'nullable|in:actif,desactive,radie,suspendu',
+            'type_piece_identite' => 'nullable|string',
             'numero_piece_identite' => 'nullable|string',
         ]);
 
@@ -290,34 +294,34 @@ class MembersController extends Controller
         }
 
         $payload = [
-            'nom'                   => $data['nom'],
-            'prenom'                => $data['prenom'],
-            'telephone'             => $data['telephone'],
-            'email'                 => $data['email'] ?? null,
-            'adresse'               => $data['adresse'],
-            'date_adhesion'         => $data['date_adhesion'],
-            'type_piece_identite'   => $data['type_piece_identite'] ?? null,
+            'nom' => $data['nom'],
+            'prenom' => $data['prenom'],
+            'telephone' => $data['telephone'],
+            'email' => $data['email'] ?? null,
+            'adresse' => $data['adresse'],
+            'date_adhesion' => $data['date_adhesion'],
+            'type_piece_identite' => $data['type_piece_identite'] ?? null,
             'numero_piece_identite' => $data['numero_piece_identite'] ?? null,
             // La colonne historique n'accepte que actif / desactive.
-            'statut'                => in_array($statutCode, ['actif', 'desactive'], true) ? $statutCode : 'actif',
-            'statut_id'             => $data['statut_id'] ?? $member->statut_id,
+            'statut' => in_array($statutCode, ['actif', 'desactive'], true) ? $statutCode : 'actif',
+            'statut_id' => $data['statut_id'] ?? $member->statut_id,
         ];
 
         $member->update($payload);
 
         AuditLog::create([
-            'association_id'    => $member->association_id,
-            'user_id'           => Auth::id(),
-            'action'            => 'modification_membre',
-            'model_type'        => 'members',
-            'model_id'          => $member->id,
+            'association_id' => $member->association_id,
+            'user_id' => Auth::id(),
+            'action' => 'modification_membre',
+            'model_type' => 'members',
+            'model_id' => $member->id,
             'nouvelles_valeurs' => [
-                'nom'       => $member->nom,
-                'prenom'    => $member->prenom,
+                'nom' => $member->nom,
+                'prenom' => $member->prenom,
                 'telephone' => $member->telephone,
-                'statut'    => $member->statut,
+                'statut' => $member->statut,
             ],
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         return redirect()->route('members.index')->with('success', 'Membre modifié avec succès.');
@@ -331,8 +335,8 @@ class MembersController extends Controller
         $this->checkPermission('supprimer_membre');
 
         $donnees = [
-            'nom'       => $member->nom,
-            'prenom'    => $member->prenom,
+            'nom' => $member->nom,
+            'prenom' => $member->prenom,
             'telephone' => $member->telephone,
         ];
         $memberId = $member->id;
@@ -341,13 +345,13 @@ class MembersController extends Controller
         $member->delete();
 
         AuditLog::create([
-            'association_id'    => $assocId,
-            'user_id'           => Auth::id(),
-            'action'            => 'suppression_membre',
-            'model_type'        => 'members',
-            'model_id'          => $memberId,
+            'association_id' => $assocId,
+            'user_id' => Auth::id(),
+            'action' => 'suppression_membre',
+            'model_type' => 'members',
+            'model_id' => $memberId,
             'anciennes_valeurs' => $donnees,
-            'ip_address'        => request()->ip(),
+            'ip_address' => request()->ip(),
         ]);
 
         return redirect()->route('members.index')->with('success', 'Membre supprimé avec succès.');
@@ -379,19 +383,20 @@ class MembersController extends Controller
         ]);
 
         AuditLog::create([
-            'association_id'    => $member->association_id,
-            'user_id'           => Auth::id(),
-            'action'            => 'changement_statut_membre',
-            'model_type'        => 'members',
-            'model_id'          => $member->id,
+            'association_id' => $member->association_id,
+            'user_id' => Auth::id(),
+            'action' => 'changement_statut_membre',
+            'model_type' => 'members',
+            'model_id' => $member->id,
             'nouvelles_valeurs' => [
-                'statut'    => $nouveauStatut,
+                'statut' => $nouveauStatut,
                 'statut_id' => $member->statut_id,
             ],
-            'ip_address'        => request()->ip(),
+            'ip_address' => request()->ip(),
         ]);
 
         $message = $nouveauStatut === 'desactive' ? 'Membre désactivé avec succès.' : 'Membre réactivé avec succès.';
+
         return redirect()->back()->with('success', $message);
     }
 
@@ -431,19 +436,19 @@ class MembersController extends Controller
 
         $member->update([
             // La colonne historique n'accepte que actif / desactive.
-            'statut'    => in_array($code, ['actif', 'desactive'], true) ? $code : 'actif',
+            'statut' => in_array($code, ['actif', 'desactive'], true) ? $code : 'actif',
             'statut_id' => $statut->id,
         ]);
 
         AuditLog::create([
-            'association_id'    => $member->association_id,
-            'user_id'           => Auth::id(),
-            'action'            => 'changement_statut_membre',
-            'model_type'        => 'Member',
-            'model_id'          => $member->id,
+            'association_id' => $member->association_id,
+            'user_id' => Auth::id(),
+            'action' => 'changement_statut_membre',
+            'model_type' => 'Member',
+            'model_id' => $member->id,
             'anciennes_valeurs' => ['statut' => $ancienCode],
             'nouvelles_valeurs' => ['statut' => $code, 'statut_id' => $statut->id],
-            'ip_address'        => $request->ip(),
+            'ip_address' => $request->ip(),
         ]);
 
         $libelle = $statut->description_statut ?: $statut->code_statut;
@@ -465,7 +470,7 @@ class MembersController extends Controller
             $handle = fopen('php://output', 'w');
             // BOM UTF-8 pour Excel
             fprintf($handle, chr(0xEF).chr(0xBB).chr(0xBF));
-            
+
             // En-têtes des colonnes
             fputcsv($handle, [
                 'nom', 'prenom', 'telephone', 'email', 'adresse', 'date_adhesion',
@@ -502,13 +507,14 @@ class MembersController extends Controller
 
         // Helper pour convertir une lettre de colonne Excel (A, B, C, ... AA) en index 0-based
         $colLetterToIndex = function ($cellRef) {
-            $colLetters = preg_replace('/[0-9]/', '', (string)$cellRef);
+            $colLetters = preg_replace('/[0-9]/', '', (string) $cellRef);
             $colLetters = strtoupper($colLetters);
             $len = strlen($colLetters);
             $index = 0;
             for ($i = 0; $i < $len; $i++) {
                 $index = $index * 26 + (ord($colLetters[$i]) - ord('A') + 1);
             }
+
             return max(0, $index - 1);
         };
 
@@ -527,7 +533,7 @@ class MembersController extends Controller
             }
         } elseif ($extension === 'xlsx' && class_exists('ZipArchive')) {
             // Parser XML direct pour .xlsx
-            $zip = new \ZipArchive();
+            $zip = new \ZipArchive;
             if ($zip->open($path) === true) {
                 // 1. Lire sharedStrings
                 $strings = [];
@@ -556,7 +562,7 @@ class MembersController extends Controller
                             if ($type === 's' && isset($strings[(int) $val])) {
                                 $val = $strings[(int) $val];
                             } elseif ($type === 'inlineStr' && isset($c->is->t)) {
-                                $val = (string)$c->is->t;
+                                $val = (string) $c->is->t;
                             }
                             $row[$colIdx] = trim($val);
                         }
@@ -567,7 +573,7 @@ class MembersController extends Controller
                             $normalizedRow[$k] = $row[$k] ?? '';
                         }
 
-                        if (!empty(array_filter($normalizedRow, fn($v) => $v !== ''))) {
+                        if (! empty(array_filter($normalizedRow, fn ($v) => $v !== ''))) {
                             $rows[] = $normalizedRow;
                         }
                     }
@@ -582,35 +588,40 @@ class MembersController extends Controller
 
         // Helpers de conversion
         $parseDate = function ($value) {
-            if (!$value) return now()->toDateString();
+            if (! $value) {
+                return now()->toDateString();
+            }
             $value = trim($value);
 
             // Numéro de série de date Excel (ex: 45248)
-            if (is_numeric($value) && (int)$value > 1000 && (int)$value < 90000) {
-                return \Carbon\Carbon::create(1899, 12, 30)->addDays((int)$value)->toDateString();
+            if (is_numeric($value) && (int) $value > 1000 && (int) $value < 90000) {
+                return Carbon::create(1899, 12, 30)->addDays((int) $value)->toDateString();
             }
 
             // Formats textuels courants (DD/MM/YYYY, YYYY-MM-DD, etc.)
             $formats = ['Y-m-d', 'd/m/Y', 'd-m-Y', 'Y/m/d', 'd.m.Y', 'm/d/Y'];
             foreach ($formats as $f) {
                 try {
-                    $parsed = \Carbon\Carbon::createFromFormat($f, $value);
+                    $parsed = Carbon::createFromFormat($f, $value);
                     if ($parsed && $parsed->format($f) === $value) {
                         return $parsed->toDateString();
                     }
-                } catch (\Throwable $e) {}
+                } catch (\Throwable $e) {
+                }
             }
 
             try {
-                return \Carbon\Carbon::parse($value)->toDateString();
+                return Carbon::parse($value)->toDateString();
             } catch (\Throwable $e) {
                 return now()->toDateString();
             }
         };
 
         $normalizePhone = function ($tel) {
-            if (!$tel) return null;
-            $clean = preg_replace('/[^\d+]/', '', (string)$tel);
+            if (! $tel) {
+                return null;
+            }
+            $clean = preg_replace('/[^\d+]/', '', (string) $tel);
 
             // Supprimer le préfixe pays +225 ou 225
             if (str_starts_with($clean, '+225')) {
@@ -620,10 +631,10 @@ class MembersController extends Controller
             }
 
             // Si 9 chiffres et ne commence pas par 0 (Excel a tronqué le 0 initial)
-            if (strlen($clean) === 9 && !str_starts_with($clean, '0')) {
-                $clean = '0' . $clean;
-            } elseif (strlen($clean) === 7 && !str_starts_with($clean, '0')) {
-                $clean = '0' . $clean;
+            if (strlen($clean) === 9 && ! str_starts_with($clean, '0')) {
+                $clean = '0'.$clean;
+            } elseif (strlen($clean) === 7 && ! str_starts_with($clean, '0')) {
+                $clean = '0'.$clean;
             }
 
             return $clean;
@@ -631,7 +642,8 @@ class MembersController extends Controller
 
         // Ligne 1 = En-têtes normalisés
         $headers = array_map(function ($h) {
-            $h = strtolower(trim((string)$h));
+            $h = strtolower(trim((string) $h));
+
             // Retirer les accents
             return iconv('UTF-8', 'ASCII//TRANSLIT', $h) ?: $h;
         }, $rows[0]);
@@ -644,28 +656,36 @@ class MembersController extends Controller
                     }
                 }
             }
+
             return false;
         };
 
-        $nomIdx         = $findCol(['nom'], $headers);
-        $prenomIdx      = $findCol(['prenom'], $headers);
-        $telIdx         = $findCol(['telephone', 'tel', 'contact', 'cellulaire', 'phone'], $headers);
-        $emailIdx       = $findCol(['email', 'mail', 'courriel'], $headers);
-        $adresseIdx     = $findCol(['adresse', 'domicile', 'ville', 'commune'], $headers);
-        $dateAdhIdx     = $findCol(['adhesion', 'date'], $headers);
-        $statutIdx      = $findCol(['statut', 'etat'], $headers);
-        $typePieceIdx   = $findCol(['type_piece', 'type de piece', 'typepiece'], $headers);
+        $nomIdx = $findCol(['nom'], $headers);
+        $prenomIdx = $findCol(['prenom'], $headers);
+        $telIdx = $findCol(['telephone', 'tel', 'contact', 'cellulaire', 'phone'], $headers);
+        $emailIdx = $findCol(['email', 'mail', 'courriel'], $headers);
+        $adresseIdx = $findCol(['adresse', 'domicile', 'ville', 'commune'], $headers);
+        $dateAdhIdx = $findCol(['adhesion', 'date'], $headers);
+        $statutIdx = $findCol(['statut', 'etat'], $headers);
+        $typePieceIdx = $findCol(['type_piece', 'type de piece', 'typepiece'], $headers);
         $numeroPieceIdx = $findCol(['numero_piece', 'numero de piece', 'num_piece', 'n_piece'], $headers);
 
         if ($nomIdx === false || $prenomIdx === false || $telIdx === false) {
             // Si pas d'en-tête explicite détecté, assumer l'ordre par colonnes par défaut:
             // 0: nom, 1: prenom, 2: telephone, 3: email, 4: adresse, 5: date_adhesion,
             // 6: statut, 7: type_piece_identite, 8: numero_piece_identite
-            $nomIdx = 0; $prenomIdx = 1; $telIdx = 2; $emailIdx = 3; $adresseIdx = 4;
-            $dateAdhIdx = 5; $statutIdx = 6; $typePieceIdx = 7; $numeroPieceIdx = 8;
+            $nomIdx = 0;
+            $prenomIdx = 1;
+            $telIdx = 2;
+            $emailIdx = 3;
+            $adresseIdx = 4;
+            $dateAdhIdx = 5;
+            $statutIdx = 6;
+            $typePieceIdx = 7;
+            $numeroPieceIdx = 8;
         }
 
-        $assocId = Auth::user()?->association_id;
+        $assocId = Auth::user()?->effectiveAssociationId();
 
         // Normalisation commune pour comparer les statuts / types de pièce saisis
         // sans tenir compte de la casse, des accents ni des espaces superflus.
@@ -681,7 +701,7 @@ class MembersController extends Controller
         $statutMap = [];
         foreach ($statutsAutorises as $statutModele) {
             $statutMap[$normalizeText($statutModele->code_statut)] = $statutModele;
-            if (!empty($statutModele->description_statut)) {
+            if (! empty($statutModele->description_statut)) {
                 $statutMap[$normalizeText($statutModele->description_statut)] = $statutModele;
             }
         }
@@ -710,7 +730,7 @@ class MembersController extends Controller
         $typePieceMap = [];
         foreach ($typesPiecesAutorises as $typePieceModele) {
             $typePieceMap[$normalizeText($typePieceModele->code_piece)] = $typePieceModele;
-            if (!empty($typePieceModele->nom_piece)) {
+            if (! empty($typePieceModele->nom_piece)) {
                 $typePieceMap[$normalizeText($typePieceModele->nom_piece)] = $typePieceModele;
             }
         }
@@ -733,22 +753,25 @@ class MembersController extends Controller
 
         for ($i = 1; $i < count($rows); $i++) {
             $row = $rows[$i];
-            if (empty(array_filter($row, fn($v) => $v !== '' && $v !== null))) continue;
+            if (empty(array_filter($row, fn ($v) => $v !== '' && $v !== null))) {
+                continue;
+            }
 
-            $nom       = isset($row[$nomIdx]) ? trim((string)$row[$nomIdx]) : null;
-            $prenom    = isset($row[$prenomIdx]) ? trim((string)$row[$prenomIdx]) : null;
-            $telRaw    = isset($row[$telIdx]) ? trim((string)$row[$telIdx]) : null;
+            $nom = isset($row[$nomIdx]) ? trim((string) $row[$nomIdx]) : null;
+            $prenom = isset($row[$prenomIdx]) ? trim((string) $row[$prenomIdx]) : null;
+            $telRaw = isset($row[$telIdx]) ? trim((string) $row[$telIdx]) : null;
             $telephone = $normalizePhone($telRaw);
 
-            $email     = ($emailIdx !== false && isset($row[$emailIdx]) && trim((string)$row[$emailIdx]) !== '') ? trim((string)$row[$emailIdx]) : null;
-            $adresse   = ($adresseIdx !== false && isset($row[$adresseIdx]) && trim((string)$row[$adresseIdx]) !== '') ? trim((string)$row[$adresseIdx]) : 'Non renseignée';
-            $dateAdh   = ($dateAdhIdx !== false && isset($row[$dateAdhIdx])) ? $parseDate($row[$dateAdhIdx]) : now()->toDateString();
+            $email = ($emailIdx !== false && isset($row[$emailIdx]) && trim((string) $row[$emailIdx]) !== '') ? trim((string) $row[$emailIdx]) : null;
+            $adresse = ($adresseIdx !== false && isset($row[$adresseIdx]) && trim((string) $row[$adresseIdx]) !== '') ? trim((string) $row[$adresseIdx]) : 'Non renseignée';
+            $dateAdh = ($dateAdhIdx !== false && isset($row[$dateAdhIdx])) ? $parseDate($row[$dateAdhIdx]) : now()->toDateString();
             $typePieceRaw = ($typePieceIdx !== false && isset($row[$typePieceIdx])) ? trim((string) $row[$typePieceIdx]) : '';
-            $numeroPiece  = ($numeroPieceIdx !== false && isset($row[$numeroPieceIdx])) ? trim((string) $row[$numeroPieceIdx]) : '';
-            $statutRaw    = ($statutIdx !== false && isset($row[$statutIdx])) ? trim((string) $row[$statutIdx]) : '';
+            $numeroPiece = ($numeroPieceIdx !== false && isset($row[$numeroPieceIdx])) ? trim((string) $row[$numeroPieceIdx]) : '';
+            $statutRaw = ($statutIdx !== false && isset($row[$statutIdx])) ? trim((string) $row[$statutIdx]) : '';
 
-            if (!$nom || !$prenom || !$telephone) {
+            if (! $nom || ! $prenom || ! $telephone) {
                 $missingInfo++;
+
                 continue;
             }
 
@@ -756,11 +779,12 @@ class MembersController extends Controller
             // au lieu de l'importer silencieusement (ex. « actf »).
             if ($statutRaw !== '') {
                 $statutKey = $normalizeText($statutRaw);
-                if (!isset($statutMap[$statutKey])) {
+                if (! isset($statutMap[$statutKey])) {
                     $statutsInvalides++;
                     if (count($lignesRejetees) < 5) {
-                        $lignesRejetees[] = "ligne " . ($i + 1) . " : statut « {$statutRaw} » inconnu ou inactif";
+                        $lignesRejetees[] = 'ligne '.($i + 1)." : statut « {$statutRaw} » inconnu ou inactif";
                     }
+
                     continue;
                 }
                 $statutRef = $statutMap[$statutKey];
@@ -768,7 +792,7 @@ class MembersController extends Controller
                 $statutRef = $statutDefaut;
             }
 
-            $statutId   = $statutRef?->id;
+            $statutId = $statutRef?->id;
             $statutCode = strtolower($statutRef?->code_statut ?? 'actif');
             // La colonne `statut` n'accepte que actif/desactive : les autres codes
             // (suspendu, radie...) bloquent l'accès mais restent identifiés par statut_id.
@@ -778,11 +802,12 @@ class MembersController extends Controller
             $typePieceCode = null;
             if ($typePieceRaw !== '') {
                 $typePieceKey = $normalizeText($typePieceRaw);
-                if (!isset($typePieceMap[$typePieceKey])) {
+                if (! isset($typePieceMap[$typePieceKey])) {
                     $typesPiecesInvalides++;
                     if (count($lignesRejetees) < 5) {
-                        $lignesRejetees[] = "ligne " . ($i + 1) . " : type de pièce « {$typePieceRaw} » inconnu";
+                        $lignesRejetees[] = 'ligne '.($i + 1)." : type de pièce « {$typePieceRaw} » inconnu";
                     }
+
                     continue;
                 }
                 $typePieceCode = $typePieceMap[$typePieceKey]->code_piece;
@@ -791,6 +816,7 @@ class MembersController extends Controller
             // Détecter doublon dans le fichier lui-même
             if (isset($seenInFile[$telephone])) {
                 $ignoredFileDuplicates++;
+
                 continue;
             }
             $seenInFile[$telephone] = true;
@@ -799,20 +825,21 @@ class MembersController extends Controller
             $exists = members::where('telephone', $telephone)->exists();
             if ($exists) {
                 $ignoredDb++;
+
                 continue;
             }
 
             members::create([
-                'association_id'        => $assocId,
-                'nom'                   => $nom,
-                'prenom'                => $prenom,
-                'telephone'             => $telephone,
-                'email'                 => $email,
-                'adresse'               => $adresse,
-                'date_adhesion'         => $dateAdh,
-                'statut'                => $statutEnum,
-                'statut_id'             => $statutId,
-                'type_piece_identite'   => $typePieceCode,
+                'association_id' => $assocId,
+                'nom' => $nom,
+                'prenom' => $prenom,
+                'telephone' => $telephone,
+                'email' => $email,
+                'adresse' => $adresse,
+                'date_adhesion' => $dateAdh,
+                'statut' => $statutEnum,
+                'statut_id' => $statutId,
+                'type_piece_identite' => $typePieceCode,
                 'numero_piece_identite' => $numeroPiece !== '' ? $numeroPiece : null,
             ]);
             $imported++;
@@ -831,34 +858,34 @@ class MembersController extends Controller
         }
         if ($statutsInvalides > 0) {
             $details[] = "{$statutsInvalides} ligne(s) rejetée(s) pour statut inconnu ou inactif"
-                . ($libellesStatuts !== '' ? " (statuts acceptés : {$libellesStatuts})" : '');
+                .($libellesStatuts !== '' ? " (statuts acceptés : {$libellesStatuts})" : '');
         }
         if ($typesPiecesInvalides > 0) {
             $details[] = "{$typesPiecesInvalides} ligne(s) rejetée(s) pour type de pièce inconnu"
-                . ($libellesTypesPieces !== '' ? " (types acceptés : {$libellesTypesPieces})" : '');
+                .($libellesTypesPieces !== '' ? " (types acceptés : {$libellesTypesPieces})" : '');
         }
 
-        $message = "Résultat de l'import : " . implode(', ', $details) . ".";
-        if (!empty($lignesRejetees)) {
-            $message .= ' Détails : ' . implode(' ; ', $lignesRejetees) . '.';
+        $message = "Résultat de l'import : ".implode(', ', $details).'.';
+        if (! empty($lignesRejetees)) {
+            $message .= ' Détails : '.implode(' ; ', $lignesRejetees).'.';
         }
 
         if ($imported > 0) {
             AuditLog::create([
-                'association_id'    => Auth::user()?->association_id,
-                'user_id'           => Auth::id(),
-                'action'            => 'import_membres',
-                'model_type'        => 'members',
-                'model_id'          => null,
+                'association_id' => Auth::user()?->effectiveAssociationId(),
+                'user_id' => Auth::id(),
+                'action' => 'import_membres',
+                'model_type' => 'members',
+                'model_id' => null,
                 'nouvelles_valeurs' => [
-                    'importes'          => $imported,
-                    'doublons_fichier'  => $ignoredFileDuplicates,
-                    'deja_en_base'      => $ignoredDb,
-                    'incomplets'        => $missingInfo,
+                    'importes' => $imported,
+                    'doublons_fichier' => $ignoredFileDuplicates,
+                    'deja_en_base' => $ignoredDb,
+                    'incomplets' => $missingInfo,
                     'statuts_invalides' => $statutsInvalides,
                     'types_pieces_invalides' => $typesPiecesInvalides,
                 ],
-                'ip_address'        => request()->ip(),
+                'ip_address' => request()->ip(),
             ]);
         }
 

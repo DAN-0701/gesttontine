@@ -134,8 +134,10 @@ class OnlinePaymentController extends Controller
                 $montantDemande = (float) $validated['montant'];
 
                 if ($montantDemande > $montantTotal) {
+                    $deviseSymbole = $devise->symbole ?: $devise->code_devise;
+
                     return response()->json([
-                        'message' => 'Le montant saisi dépasse le reste dû (' . number_format($montantTotal, 0, ',', ' ') . ' FCFA).',
+                        'message' => 'Le montant saisi dépasse le reste dû ('.number_format($montantTotal, 0, ',', ' ')." {$deviseSymbole}).",
                     ], 422);
                 }
 
@@ -453,12 +455,17 @@ class OnlinePaymentController extends Controller
                 'confirmed_at' => now(),
             ]);
 
+            $deviseCycle = $tx->cycle_id
+                ? Cycle::withoutGlobalScopes()->with('devise')->find($tx->cycle_id)
+                : null;
+            $deviseSymbole = $deviseCycle?->devise_symbole_affiche ?: 'FCFA';
+
             Notification::create([
                 'association_id' => $tx->association_id,
                 'member_id' => $tx->member_id,
                 'type' => 'paiement_en_ligne_valide',
                 'titre' => 'Paiement en ligne confirmé',
-                'message' => 'Votre paiement de '.number_format($tx->montant, 0, ',', ' ')." FCFA via {$modeNom} (Réf: {$tx->transaction_id}) a été enregistré.",
+                'message' => 'Votre paiement de '.number_format($tx->montant, 0, ',', ' ')." {$deviseSymbole} via {$modeNom} (Réf: {$tx->transaction_id}) a été enregistré.",
                 'cycle_id' => $tx->cycle_id,
                 'lue' => false,
             ]);

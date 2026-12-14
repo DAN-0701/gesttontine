@@ -37,7 +37,7 @@
                                 </td>
                                 <td class="p-3.5">
                                     <span v-if="p.montant !== null" class="font-black text-red-600">
-                                        {{ formatMontant(p.montant) }} FCFA
+                                        {{ formatMontant(p.montant) }} {{ p.cycle?.devise_symbole || p.cycle?.devise?.symbole || 'FCFA' }}
                                     </span>
                                     <span v-else class="font-bold text-indigo-600">Sanction non financière</span>
                                     <p v-if="p.date_fin" class="text-[10px] text-gray-500 mt-0.5">

@@ -8,27 +8,32 @@
                 Compte Administrateur
             </h2>
             <p class="mt-2 text-sm text-gray-600">
-                Étape 2 sur 3 · Association : <strong class="text-gray-900">{{ association.nom }}</strong>
+                Étape 3 sur 4 · Association : <strong class="text-gray-900">{{ association.nom }}</strong>
             </p>
         </div>
 
         <div class="sm:mx-auto sm:w-full sm:max-w-xl">
             <div class="bg-white py-8 px-6 shadow-xl rounded-2xl sm:px-10 border border-gray-200">
                 <!-- Stepper header -->
-                <div class="flex items-center justify-between mb-8 pb-4 border-b border-gray-100">
-                    <div class="flex items-center gap-3">
+                <div class="flex items-center justify-between mb-8 pb-4 border-b border-gray-100 overflow-x-auto gap-2">
+                    <div class="flex items-center gap-2 shrink-0">
                         <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm">✓</span>
-                        <span class="text-sm font-semibold text-gray-700">Informations</span>
+                        <span class="text-xs sm:text-sm font-semibold text-gray-700">Abonnement</span>
                     </div>
-                    <div class="w-12 h-0.5 bg-[#1B6B4A]"></div>
-                    <div class="flex items-center gap-3">
-                        <span class="w-8 h-8 rounded-full bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-sm">2</span>
-                        <span class="text-sm font-bold text-gray-900">Administrateur</span>
+                    <div class="flex-1 min-w-[16px] h-0.5 bg-[#1B6B4A]"></div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm">✓</span>
+                        <span class="text-xs sm:text-sm font-semibold text-gray-700">Association</span>
                     </div>
-                    <div class="w-12 h-0.5 bg-gray-200"></div>
-                    <div class="flex items-center gap-3 opacity-40">
-                        <span class="w-8 h-8 rounded-full bg-gray-200 text-gray-700 flex items-center justify-center font-bold text-sm">3</span>
-                        <span class="text-sm font-medium text-gray-600">Charte</span>
+                    <div class="flex-1 min-w-[16px] h-0.5 bg-[#1B6B4A]"></div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="w-8 h-8 rounded-full bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-sm">3</span>
+                        <span class="text-xs sm:text-sm font-bold text-gray-900">Administrateur</span>
+                    </div>
+                    <div class="flex-1 min-w-[16px] h-0.5 bg-gray-200"></div>
+                    <div class="flex items-center gap-2 opacity-40 shrink-0">
+                        <span class="w-8 h-8 rounded-full bg-gray-200 text-gray-700 flex items-center justify-center font-bold text-sm">4</span>
+                        <span class="text-xs sm:text-sm font-medium text-gray-600">Documents</span>
                     </div>
                 </div>
 
@@ -102,21 +107,24 @@
                         <p v-if="form.errors.password" class="text-xs text-red-600 mt-1 font-semibold">{{ form.errors.password }}</p>
                     </div>
 
-                    <!-- Rôle (Select dynamique) -->
+                    <!-- Rôle attribué (unique : Administrateur) -->
                     <div>
                         <label class="block text-sm font-bold text-gray-900 mb-1">
-                            Rôle attribué <span class="text-red-500">*</span>
+                            Rôle attribué
                         </label>
-                        <select
-                            v-model="form.role_id"
-                            required
-                            class="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent bg-white font-medium"
-                        >
-                            <option v-for="r in roles" :key="r.id" :value="r.id">
-                                {{ r.nom }} - {{ r.description || 'Rôle système' }}
-                            </option>
-                        </select>
-                        <p class="text-xs text-gray-500 mt-1">Par défaut, le rôle 'administrateur' donne accès à l'intégralité des fonctionnalités de l'association.</p>
+                        <div class="w-full px-4 py-3 rounded-xl border border-[#1B6B4A]/30 bg-[#1B6B4A]/5 flex items-center justify-between">
+                            <div>
+                                <span class="text-sm font-bold text-[#1B6B4A] capitalize">
+                                    {{ adminRole?.nom || 'Administrateur' }}
+                                </span>
+                                <p class="text-xs text-gray-600 mt-0.5">
+                                    {{ adminRole?.description || 'Accès complet à la gestion de l\'association.' }}
+                                </p>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-full bg-[#1B6B4A] text-white text-[11px] font-bold shrink-0">
+                                Rôle unique
+                            </span>
+                        </div>
                     </div>
 
                     <!-- Actions -->
@@ -144,8 +152,10 @@ import { useForm, Link } from '@inertiajs/vue3'
 
 const props = defineProps({
     association: Object,
-    adminRoleId: Number,
-    roles: Array,
+    adminRole: {
+        type: Object,
+        default: null,
+    },
 })
 
 const showPassword = ref(false)
@@ -154,7 +164,6 @@ const form = useForm({
     name: '',
     email: '',
     password: '',
-    role_id: props.adminRoleId || (props.roles.length > 0 ? props.roles[0].id : null),
 })
 
 function submit() {

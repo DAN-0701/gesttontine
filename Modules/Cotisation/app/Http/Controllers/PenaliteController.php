@@ -7,6 +7,7 @@ use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
+use Modules\Association\Models\Devise;
 use Modules\Association\Models\ReglePenalite;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Penalites;
@@ -15,15 +16,13 @@ use Modules\Members\Models\members;
 
 class PenaliteController extends Controller
 {
-    public function __construct(private readonly PenaliteService $penaliteService)
-    {
-    }
+    public function __construct(private readonly PenaliteService $penaliteService) {}
 
     private function checkPermission(string $permission): void
     {
         $user = Auth::user();
 
-        if (!$user) {
+        if (! $user) {
             abort(401);
         }
 
@@ -31,14 +30,14 @@ class PenaliteController extends Controller
             return;
         }
 
-        if (method_exists($user, 'hasPermission') && !$user->hasPermission($permission)) {
+        if (method_exists($user, 'hasPermission') && ! $user->hasPermission($permission)) {
             abort(403, "Action non autorisée : permission '{$permission}' requise.");
         }
     }
 
     private function associationId(): int
     {
-        $associationId = Auth::user()?->association_id;
+        $associationId = Auth::user()?->effectiveAssociationId();
 
         if ($associationId === null) {
             abort(403, 'Cette page est réservée aux utilisateurs d\'une association.');
@@ -53,19 +52,40 @@ class PenaliteController extends Controller
         $associationId = $this->associationId();
 
         $base = Penalites::withoutGlobalScopes()
-            ->where('association_id', $associationId);
+            ->where('penalites.association_id', $associationId);
+
+        $deviseDefaut = Devise::defautPourAssociation($associationId)?->symbole
+            ?: (Devise::defautPourAssociation($associationId)?->code_devise ?: 'FCFA');
+
+        // Les pénalités peuvent concerner des cycles de devises différentes :
+        // on regroupe le montant dû par devise pour ne pas additionner EUR et XOF.
+        $montantsEnAttente = (clone $base)
+            ->where('penalites.statut', 'due')
+            ->leftJoin('cycles', 'cycles.id', '=', 'penalites.cycle_id')
+            ->selectRaw('cycles.devise_symbole as symbole, cycles.devise_code as code, SUM(penalites.montant) as total')
+            ->groupBy('cycles.devise_symbole', 'cycles.devise_code')
+            ->get()
+            ->map(fn ($row) => [
+                'symbole' => $row->symbole ?: ($row->code ?: $deviseDefaut),
+                'total' => (float) $row->total,
+            ])
+            ->filter(fn ($row) => $row['total'] > 0)
+            ->values()
+            ->all();
 
         $stats = [
-            'total'              => (clone $base)->count(),
-            'due'                => (clone $base)->where('statut', 'due')->count(),
-            'payee'              => (clone $base)->where('statut', 'payee')->count(),
+            'total' => (clone $base)->count(),
+            'due' => (clone $base)->where('statut', 'due')->count(),
+            'payee' => (clone $base)->where('statut', 'payee')->count(),
             'montant_en_attente' => (float) (clone $base)->where('statut', 'due')->sum('montant'),
+            'montants_en_attente' => $montantsEnAttente,
+            'devise_symbole' => $deviseDefaut,
         ];
 
         $query = (clone $base)
             ->with([
                 'membre',
-                'cycle',
+                'cycle.devise',
                 'tour',
                 'reglePenalite.actionParametre',
                 'reglePenalite.conditionParametre',
@@ -106,7 +126,7 @@ class PenaliteController extends Controller
         $cotisations = Cotisation::withoutGlobalScopes()
             ->where('association_id', $associationId)
             ->whereNotIn('statut', ['paye', 'payee', 'couverte_par_caution'])
-            ->with(['membre', 'tour'])
+            ->with(['membre', 'tour.cycle.devise'])
             ->orderByDesc('id')
             ->limit(300)
             ->get();
@@ -117,8 +137,8 @@ class PenaliteController extends Controller
             'penalites' => $penalites,
             'stats' => $stats,
             'filters' => [
-                'statut'   => $request->input('statut', 'tous'),
-                'search'   => $request->input('search', ''),
+                'statut' => $request->input('statut', 'tous'),
+                'search' => $request->input('search', ''),
                 'per_page' => $penalites->perPage(),
             ],
             'membres' => $membres,

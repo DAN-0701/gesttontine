@@ -78,7 +78,7 @@
                                 />
                                 <span class="font-bold text-gray-900">Tour {{ item.tour_numero }}</span>
                             </div>
-                            <span class="text-red-600 font-semibold">{{ formatMoney(item.reste_du) }} FCFA</span>
+                            <span class="text-red-600 font-semibold">{{ formatMoney(item.reste_du) }} {{ deviseLabel }}</span>
                         </label>
                     </div>
                     <p v-if="form.errors.tour_ids" class="text-xs text-red-600 mt-1">{{ form.errors.tour_ids }}</p>
@@ -88,7 +88,7 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label class="block text-xs font-semibold text-gray-800 mb-1.5">
-                            Montant (FCFA) *
+                            Montant ({{ deviseLabel }}) *
                             <span v-if="totalResteSelectionne > 0" class="text-gray-400 font-normal">(Max: {{ formatMoney(totalResteSelectionne) }})</span>
                         </label>
                         <input
@@ -198,6 +198,8 @@ const form = useForm({
 const selectedCycle = computed(() => {
     return (props.cycles || []).find(c => c.id === form.cycle_id) || null
 })
+
+const deviseLabel = computed(() => selectedCycle.value?.devise_symbole || 'FCFA')
 
 const cotisationsNonSoldees = computed(() => {
     if (!selectedCycle.value || !form.member_id) return []
