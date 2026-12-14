@@ -1,6 +1,5 @@
 <?php
 
-use App\Http\Controllers\AssistanceConsentController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PublicController;
 use App\Http\Controllers\user;
@@ -118,11 +117,9 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::get('/dashboard', [PlatformAdminController::class, 'dashboard'])->name('superadmin.dashboard');
     Route::get('/associations', [PlatformAdminController::class, 'associations'])->name('superadmin.associations');
     Route::post('/associations/{association}/statut', [PlatformAdminController::class, 'updateAssociationStatut'])->name('superadmin.associations.statut');
-    Route::get('/assistance', [PlatformAdminController::class, 'assistance'])->name('superadmin.assistance');
-    Route::post('/assistance/{association}/demander', [PlatformAdminController::class, 'demanderAssistance'])->name('superadmin.assistance.demander');
-    Route::post('/assistance/autorisations/{autorisation}/entrer', [PlatformAdminController::class, 'entrerAssistance'])->name('superadmin.assistance.entrer');
-    Route::post('/assistance/demandes/{demande}/annuler', [PlatformAdminController::class, 'annulerDemandeAssistance'])->name('superadmin.assistance.annuler');
-    Route::post('/assistance/quitter', [PlatformAdminController::class, 'quitterAssistance'])->name('superadmin.assistance.quitter');
+    Route::get('/administration-association', [PlatformAdminController::class, 'administrationAssociation'])->name('superadmin.admin-association');
+    Route::post('/administration-association/selectionner', [PlatformAdminController::class, 'selectionnerAssociation'])->name('superadmin.admin-association.select');
+    Route::post('/administration-association/quitter', [PlatformAdminController::class, 'quitterAdministrationAssociation'])->name('superadmin.admin-association.quitter');
     Route::get('/cles-acces', [PlatformAdminController::class, 'clesAcces'])->name('superadmin.cles-acces');
     Route::post('/cles-acces', [PlatformAdminController::class, 'storeCleAcces'])->name('superadmin.cles-acces.store');
     Route::post('/cles-acces/{cle}/revoquer', [PlatformAdminController::class, 'revokeCleAcces'])->name('superadmin.cles-acces.revoke');
@@ -131,7 +128,6 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::get('/cycles', [PlatformAdminController::class, 'cycles'])->name('superadmin.cycles');
     Route::get('/paiements', [PlatformAdminController::class, 'paiements'])->name('superadmin.paiements');
     Route::get('/parametres', [PlatformAdminController::class, 'parametres'])->name('superadmin.parametres');
-    Route::post('/parametres/assistance', [PlatformAdminController::class, 'updateParametresAssistance'])->name('superadmin.parametres.assistance');
     Route::post('/parametres/statuts-membres/{statut}/toggle', [PlatformAdminController::class, 'toggleStatutMembreGlobal'])->name('superadmin.parametres.statuts-membres.toggle');
     Route::post('/parametres/statuts-utilisateurs/{statut}/toggle', [PlatformAdminController::class, 'toggleStatutUserGlobal'])->name('superadmin.parametres.statuts-utilisateurs.toggle');
     Route::post('/parametres/periodicites/{periodicite}/toggle', [PlatformAdminController::class, 'togglePeriodiciteGlobal'])->name('superadmin.parametres.periodicites.toggle');
@@ -168,22 +164,6 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::post('/souscriptions/{souscription}/regenerer-cle', [PlatformAdminController::class, 'regenererCleSouscription'])->name('superadmin.souscriptions.regenerer');
     Route::post('/souscriptions/{souscription}/revoquer-cle', [PlatformAdminController::class, 'revoquerCleSouscription'])->name('superadmin.souscriptions.revoquer');
     Route::get('/audit-logs', [PlatformAdminController::class, 'auditLogs'])->name('superadmin.audit-logs');
-});
-
-/*
-|--------------------------------------------------------------------------
-| 4bis. Consentement d'assistance (liens email signés)
-|--------------------------------------------------------------------------
-*/
-Route::middleware(['web', 'auth:web', 'signed'])->group(function () {
-    Route::get('/assistance/demandes/{demande}/consentement', [AssistanceConsentController::class, 'show'])
-        ->name('assistance.consentement');
-});
-
-// Soumission de la réponse depuis la page de consentement (utilisateur authentifié et autorisé).
-Route::middleware(['web', 'auth:web'])->group(function () {
-    Route::post('/assistance/demandes/{demande}/repondre', [AssistanceConsentController::class, 'repondre'])
-        ->name('assistance.repondre');
 });
 
 /*
@@ -255,9 +235,6 @@ Route::prefix('administration')->middleware(['web', 'auth:web', 'association.con
     Route::post('/utilisateurs/{user}/permissions', [AssociationAdminController::class, 'updateUserPermission'])->name('admin.user-permissions.update');
 
     Route::get('/audit-logs', [AssociationAdminController::class, 'auditLogs'])->name('admin.audit-logs');
-
-    Route::get('/assistance', [AssociationAdminController::class, 'assistance'])->name('admin.assistance');
-    Route::post('/assistance/{demande}/repondre', [AssociationAdminController::class, 'repondreAssistance'])->name('admin.assistance.repondre');
 });
 
 /*

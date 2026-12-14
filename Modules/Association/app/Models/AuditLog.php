@@ -11,15 +11,15 @@ class AuditLog extends Model
     protected $table = 'audit_logs';
 
     /**
-     * En mode assistance, toute action est attribuée au Super Administrateur
-     * qui l'a effectivement réalisée, jamais à un utilisateur de l'association.
+     * En mode Administration Association, toute action est attribuée au Super
+     * Administrateur qui l'a effectivement réalisée, jamais à un admin local.
      */
     protected static function booted(): void
     {
         static::creating(function (AuditLog $log) {
             $user = Auth::user();
 
-            if ($user && method_exists($user, 'isInAssistanceMode') && $user->isInAssistanceMode()) {
+            if ($user && method_exists($user, 'isAdministeringAssociation') && $user->isAdministeringAssociation()) {
                 $log->user_id = $user->id;
             }
         });

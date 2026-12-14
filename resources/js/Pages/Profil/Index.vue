@@ -360,7 +360,7 @@ const layoutComponent = computed(() => {
     }
 
     const u = page.props.auth?.user
-    if (u?.is_super_admin && !u?.is_assistance_mode) {
+    if (u?.is_super_admin && !u?.is_administering_association) {
         return SuperAdminLayout
     }
     return AppLayout

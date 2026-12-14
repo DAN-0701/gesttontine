@@ -8,11 +8,8 @@ use Modules\Association\Models\AuditLog;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Journalisation exhaustive du mode assistance.
- *
- * Toutes les requêtes effectuées par un Super Administrateur en mode
- * assistance sont tracées : association, type d'assistance, autorisation,
- * méthode HTTP, action (route), horodatage et statut de la réponse.
+ * Journalisation exhaustive des opérations effectuées par le Super Administrateur
+ * dans le module « Administration Association » (sous sa propre identité).
  */
 class AuditAssistanceActions
 {
@@ -22,30 +19,32 @@ class AuditAssistanceActions
 
         $user = $request->user();
 
-        if ($user && method_exists($user, 'isInAssistanceMode') && $user->isInAssistanceMode()) {
-            $autorisation = method_exists($user, 'assistanceAuthorization')
-                ? $user->assistanceAuthorization()
-                : null;
+        if (
+            $user
+            && method_exists($user, 'isAdministeringAssociation')
+            && $user->isAdministeringAssociation()
+            && ! $request->isMethodSafe()
+        ) {
+            $assocId = $user->effectiveAssociationId();
 
             AuditLog::create([
-                'association_id' => $user->effectiveAssociationId(),
+                'association_id' => $assocId,
                 'user_id' => $user->id,
-                'action' => 'action_assistance',
-                'model_type' => 'Assistance',
-                'model_id' => $autorisation?->id,
+                'action' => 'action_administration_association',
+                'model_type' => 'AdministrationAssociation',
+                'model_id' => $assocId,
                 'nouvelles_valeurs' => [
+                    'utilisateur_id' => $user->id,
+                    'utilisateur_nom' => $user->name,
+                    'utilisateur_email' => $user->email,
+                    'role' => 'Super Administrateur',
+                    'association_id' => $assocId,
                     'methode' => $request->method(),
                     'route' => $request->route()?->getName(),
                     'url' => '/'.ltrim($request->path(), '/'),
-                    'super_admin_id' => $user->id,
-                    'super_admin_nom' => $user->name,
-                    'association_id' => $user->effectiveAssociationId(),
-                    'autorisation_assistance_id' => $autorisation?->id,
-                    'type_assistance' => $user->assistanceType(),
-                    'type_libelle' => $autorisation?->libelleType(),
-                    'action' => $request->route()?->getName() ?? $request->path(),
                     'horodatage' => now()->toIso8601String(),
                     'statut_http' => $response->getStatusCode(),
+                    'donnees' => $request->except(['password', 'password_confirmation', 'old_password', '_token']),
                 ],
                 'ip_address' => $request->ip(),
             ]);

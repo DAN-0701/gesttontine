@@ -25,23 +25,18 @@ class HandleInertiaRequests extends Middleware
         $user = Auth::guard('web')->user();
         $memberAccount = Auth::guard('member')->user();
 
-        // Contexte d'assistance sécurisé du Super Administrateur.
-        $assistanceAssociationId = $user && method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()
-            ? $request->session()->get('assistance_association_id')
+        // Contexte « Administration Association » du Super Administrateur.
+        $isSuperAdmin = $user && method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin();
+        $activeAssociationId = $isSuperAdmin
+            ? $request->session()->get('active_association_id')
             : null;
-        $assistanceAssociation = $assistanceAssociationId
-            ? Association::find((int) $assistanceAssociationId)
+        $activeAssociation = $activeAssociationId
+            ? Association::find((int) $activeAssociationId)
             : null;
-        $assistanceAutorisation = $user && method_exists($user, 'assistanceAuthorization')
-            ? $user->assistanceAuthorization()
-            : null;
-        $assistanceActive = $assistanceAssociation !== null
-            && $assistanceAutorisation !== null
-            && $assistanceAutorisation->estActive();
-        // Le contexte de session peut survivre à l'expiration/révocation de
-        // l'autorisation : on l'expose pour que la sortie reste toujours
-        // visible et utilisable, même dans ce cas.
-        $assistanceContextActif = $assistanceAssociation !== null;
+        $adminAssociationActif = $activeAssociation !== null;
+        $superAdminAssociations = $isSuperAdmin
+            ? Association::query()->orderBy('nom')->get(['id', 'nom', 'statut'])
+            : collect();
 
         return [
             ...parent::share($request),
@@ -55,12 +50,9 @@ class HandleInertiaRequests extends Middleware
                     'effective_association_id' => method_exists($user, 'effectiveAssociationId')
                         ? $user->effectiveAssociationId()
                         : $user->association_id,
-                    'association_nom' => $user->association ? $user->association->nom : $assistanceAssociation?->nom,
-                    'is_super_admin' => method_exists($user, 'isSuperAdmin') ? $user->isSuperAdmin() : ($user->association_id === null),
-                    'is_assistance_mode' => $assistanceActive,
-                    'is_assistance_read_only' => $assistanceActive
-                        && method_exists($user, 'isAssistanceReadOnly')
-                        && $user->isAssistanceReadOnly(),
+                    'association_nom' => $user->association ? $user->association->nom : $activeAssociation?->nom,
+                    'is_super_admin' => $isSuperAdmin,
+                    'is_administering_association' => $adminAssociationActif,
                     'is_association_admin' => method_exists($user, 'isAssociationAdmin') ? $user->isAssociationAdmin() : ($user->role === 'administrateur'),
                     'home_path' => method_exists($user, 'homePath') ? $user->homePath() : '/dashboard',
                     'permissions' => method_exists($user, 'getPermissionsArray')
@@ -81,21 +73,11 @@ class HandleInertiaRequests extends Middleware
                     'role' => 'membre',
                 ] : null,
             ],
-            'assistance' => [
-                'active' => $assistanceActive,
-                'context_actif' => $assistanceContextActif,
-                'association_id' => $assistanceContextActif ? $assistanceAssociation?->id : null,
-                'association_nom' => $assistanceContextActif ? $assistanceAssociation?->nom : null,
-                'autorisation_id' => $assistanceActive ? $assistanceAutorisation?->id : null,
-                'type' => $assistanceActive ? $assistanceAutorisation?->type_assistance : null,
-                'type_libelle' => $assistanceActive ? $assistanceAutorisation?->libelleType() : null,
-                'is_read_only' => $assistanceActive ? $assistanceAutorisation?->estLectureSeule() : false,
-                'expires_at' => $assistanceContextActif
-                    ? $assistanceAutorisation?->date_expiration?->toIso8601String()
-                    : null,
-                'started_at' => $assistanceContextActif
-                    ? $request->session()->get('assistance_started_at')
-                    : null,
+            'adminAssociation' => [
+                'active' => $adminAssociationActif,
+                'association_id' => $activeAssociation?->id,
+                'association_nom' => $activeAssociation?->nom,
+                'associations' => $superAdminAssociations,
             ],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),

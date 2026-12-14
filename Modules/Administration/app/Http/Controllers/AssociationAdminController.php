@@ -4,7 +4,6 @@ namespace Modules\Administration\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\Users;
-use App\Support\AssistanceService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -15,9 +14,7 @@ use Modules\Association\Models\Association;
 use Modules\Association\Models\AssociationDevise;
 use Modules\Association\Models\AssociationMoyenPaiement;
 use Modules\Association\Models\AuditLog;
-use Modules\Association\Models\AutorisationAssistance;
 use Modules\Association\Models\Charte;
-use Modules\Association\Models\DemandeAssistance;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\ModeleCaution;
 use Modules\Association\Models\MoyenPaiement;
@@ -1628,7 +1625,7 @@ class AssociationAdminController extends Controller
         $this->checkAssociationAdmin();
         $assocId = Auth::user()->effectiveAssociationId();
 
-        if ($user->association_id !== $assocId) {
+        if ((int) $user->association_id !== (int) $assocId) {
             abort(403);
         }
 
@@ -1656,7 +1653,7 @@ class AssociationAdminController extends Controller
         $this->checkAssociationAdmin();
         $assocId = Auth::user()->effectiveAssociationId();
 
-        if ($user->association_id !== $assocId) {
+        if ((int) $user->association_id !== (int) $assocId) {
             abort(403);
         }
 
@@ -1791,75 +1788,5 @@ class AssociationAdminController extends Controller
         );
 
         return back()->with('success', 'Statut du moyen de paiement mis à jour.');
-    }
-
-    /**
-     * Historique des demandes d'assistance reçues et des interventions.
-     */
-    public function assistance(Request $request)
-    {
-        $this->checkPermissionOrAdmin('voir_journal_audit');
-
-        $assocId = (int) (Auth::user()?->effectiveAssociationId() ?? 0);
-
-        $demandes = DemandeAssistance::withoutGlobalScopes()
-            ->where('association_id', $assocId)
-            ->with(['superAdmin', 'repondeur', 'autorisation'])
-            ->latest('id')
-            ->get();
-
-        $autorisations = AutorisationAssistance::withoutGlobalScopes()
-            ->where('association_id', $assocId)
-            ->with(['superAdmin', 'demande'])
-            ->latest('id')
-            ->get();
-
-        $interventions = AuditLog::with(['user'])
-            ->where('association_id', $assocId)
-            ->where(function ($query) {
-                $query->where('model_type', 'Assistance')
-                    ->orWhere('action', 'like', 'assistance_%')
-                    ->orWhere('action', 'action_assistance');
-            })
-            ->latest('id')
-            ->take(200)
-            ->get();
-
-        return Inertia::render('Administration/Assistance/Index', [
-            'demandes' => $demandes,
-            'autorisations' => $autorisations,
-            'interventions' => $interventions,
-            'types' => DemandeAssistance::types(),
-        ]);
-    }
-
-    /**
-     * Accepter ou refuser une demande d'assistance depuis l'espace association.
-     */
-    public function repondreAssistance(Request $request, DemandeAssistance $demande)
-    {
-        $this->checkAssociationAdmin();
-
-        $assocId = (int) (Auth::user()?->effectiveAssociationId() ?? 0);
-
-        if ((int) $demande->association_id !== $assocId) {
-            abort(403, 'Cette demande ne concerne pas votre association.');
-        }
-
-        $validated = $request->validate([
-            'decision' => 'required|in:accepter,refuser',
-            'commentaire' => 'nullable|string|max:1000',
-        ], [
-            'decision.required' => 'Choisissez accepter ou refuser.',
-        ]);
-
-        $resultat = app(AssistanceService::class)->repondre(
-            $demande,
-            Auth::user(),
-            $validated['decision'] === 'accepter',
-            $validated['commentaire'] ?? null,
-        );
-
-        return back()->with($resultat['ok'] ? 'success' : 'error', $resultat['message']);
     }
 }

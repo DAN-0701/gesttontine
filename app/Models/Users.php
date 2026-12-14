@@ -8,8 +8,6 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Modules\Association\Models\Association;
-use Modules\Association\Models\AutorisationAssistance;
-use Modules\Association\Models\DemandeAssistance;
 use Modules\Association\Models\Permission;
 use Modules\Association\Models\Role;
 use Modules\Association\Models\StatutUser;
@@ -105,10 +103,10 @@ class Users extends Authenticatable
     /**
      * Identifiant d'association réellement utilisé pour les opérations.
      *
-     * Lot 3 : un Super Administrateur (association_id = null) peut activer un
-     * mode assistance. L'association assistée est alors stockée en session et
-     * sert de contexte à toutes les requêtes (scopes, créations, contrôleurs)
-     * sans jamais modifier son association_id d'origine.
+     * Pour un utilisateur d'association, retourne son association_id.
+     * Pour le Super Administrateur dans le module « Administration Association »,
+     * retourne l'identifiant stocké en session (active_association_id) sans
+     * jamais modifier son compte ni usurper d'identité.
      */
     public function effectiveAssociationId(): ?int
     {
@@ -130,82 +128,23 @@ class Users extends Authenticatable
             return null;
         }
 
-        $assocId = $request->session()->get('assistance_association_id');
+        $assocId = $request->session()->get('active_association_id');
 
         return $assocId ? (int) $assocId : null;
     }
 
     /**
-     * Indique si un Super Administrateur agit en mode assistance.
+     * Indique si le Super Administrateur administre actuellement une association active.
      */
-    public function isInAssistanceMode(): bool
+    public function isAdministeringAssociation(): bool
     {
         return $this->isSuperAdmin() && $this->effectiveAssociationId() !== null;
     }
 
     /**
-     * Identifiant de l'autorisation d'assistance liée à la session courante.
+     * Association active en session pour le Super Administrateur (ou null).
      */
-    public function assistanceAuthorizationId(): ?int
-    {
-        if (! $this->isSuperAdmin() || ! app()->bound('session')) {
-            return null;
-        }
-
-        $request = request();
-
-        if (! $request || ! $request->hasSession()) {
-            return null;
-        }
-
-        $id = $request->session()->get('assistance_autorisation_id');
-
-        return $id ? (int) $id : null;
-    }
-
-    /**
-     * Type d'assistance actif dans la session (lecture_seule / complete).
-     */
-    public function assistanceType(): ?string
-    {
-        if (! $this->isSuperAdmin() || ! app()->bound('session')) {
-            return null;
-        }
-
-        $request = request();
-
-        if (! $request || ! $request->hasSession()) {
-            return null;
-        }
-
-        return $request->session()->get('assistance_type');
-    }
-
-    /**
-     * Indique si l'assistance courante est en lecture seule.
-     */
-    public function isAssistanceReadOnly(): bool
-    {
-        return $this->isInAssistanceMode()
-            && $this->assistanceType() === DemandeAssistance::TYPE_LECTURE_SEULE;
-    }
-
-    /**
-     * Autorisation d'assistance active liée à la session (ou null).
-     */
-    public function assistanceAuthorization(): ?AutorisationAssistance
-    {
-        $id = $this->assistanceAuthorizationId();
-
-        return $id
-            ? AutorisationAssistance::withoutGlobalScopes()->find($id)
-            : null;
-    }
-
-    /**
-     * Association actuellement assistée (ou null hors assistance).
-     */
-    public function assistanceAssociation(): ?Association
+    public function activeAssociation(): ?Association
     {
         $assocId = $this->effectiveAssociationId();
 

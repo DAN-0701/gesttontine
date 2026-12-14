@@ -129,70 +129,23 @@
                     </div>
                 </div>
 
-                <!-- Durée des autorisations d'assistance -->
-                <div class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
-                    <div>
-                        <h3 class="text-base font-bold text-gray-900">Assistance Super Administrateur</h3>
-                        <p class="text-[11px] text-gray-500 mt-1">
-                            Durée de validité par défaut des autorisations accordées par les associations.
-                        </p>
-                    </div>
-                    <form @submit.prevent="enregistrerDuree" class="space-y-3">
-                        <div>
-                            <label class="block text-[11px] font-bold text-gray-600 uppercase mb-1">Durée (en heures)</label>
-                            <div class="flex items-center gap-2">
-                                <input
-                                    v-model.number="dureeHeures"
-                                    type="number"
-                                    min="1"
-                                    max="720"
-                                    class="w-32 px-3 py-2 rounded-xl border border-gray-300 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                                />
-                                <span class="text-xs text-gray-500">heure(s) — 24 h = 1 jour, 168 h = 7 jours</span>
-                            </div>
-                        </div>
-                        <button
-                            type="submit"
-                            class="px-4 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold"
-                        >
-                            Enregistrer la durée
-                        </button>
-                    </form>
-                </div>
             </div>
         </div>
     </SuperAdminLayout>
 </template>
 
 <script setup>
-import { ref } from 'vue'
 import { router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 
-const props = defineProps({
+defineProps({
     roles: Array,
     permissions: Array,
     statutsMembres: Array,
     statutsUsers: Array,
     periodicites: Array,
     devises: Array,
-    assistanceDureeHeures: {
-        type: Number,
-        default: 24,
-    },
 })
-
-const dureeHeures = ref(props.assistanceDureeHeures || 24)
-
-function enregistrerDuree() {
-    const valeur = Number(dureeHeures.value)
-    if (!valeur || valeur < 1 || valeur > 720) {
-        alert('La durée doit être comprise entre 1 et 720 heures.')
-        return
-    }
-
-    router.post('/super-admin/parametres/assistance', { duree_heures: valeur }, { preserveScroll: true })
-}
 
 function toggle(type, item) {
     const label = item.code_periodicite || item.code_statut || item.id

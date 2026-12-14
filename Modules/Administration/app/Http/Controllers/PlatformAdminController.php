@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Users;
 use App\Notifications\SubscriptionAccessKeyNotification;
 use App\Support\AccountStatus;
-use App\Support\AssistanceService;
 use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -21,12 +20,9 @@ use Modules\Abonnement\Models\SouscriptionAbonnement;
 use Modules\Administration\Models\Notification;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
-use Modules\Association\Models\AutorisationAssistance;
 use Modules\Association\Models\CleAcces;
-use Modules\Association\Models\DemandeAssistance;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\MoyenPaiement;
-use Modules\Association\Models\ParametrePlateforme;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Permission;
 use Modules\Association\Models\Role;
@@ -105,45 +101,12 @@ class PlatformAdminController extends Controller
 
         $associations = $query->latest()->paginate(PerPage::resolve($request))->withQueryString();
 
-        $superAdminId = Auth::id();
-
-        $demandesEnAttente = DemandeAssistance::withoutGlobalScopes()
-            ->where('super_admin_id', $superAdminId)
-            ->where('statut', DemandeAssistance::STATUT_EN_ATTENTE)
-            ->get()
-            ->keyBy('association_id');
-
-        $autorisationsActives = AutorisationAssistance::withoutGlobalScopes()
-            ->where('super_admin_id', $superAdminId)
-            ->where('statut', AutorisationAssistance::STATUT_ACTIVE)
-            ->where('date_expiration', '>', now())
-            ->orderByDesc('date_expiration')
-            ->get()
-            ->keyBy('association_id');
-
-        $assistanceParAssociation = $associations->getCollection()
-            ->mapWithKeys(function (Association $association) use ($demandesEnAttente, $autorisationsActives) {
-                $autorisation = $autorisationsActives->get($association->id);
-                $demande = $demandesEnAttente->get($association->id);
-
-                return [
-                    $association->id => [
-                        'demande_en_attente_id' => $demande?->id,
-                        'autorisation_id' => $autorisation?->id,
-                        'type_assistance' => $autorisation?->type_assistance,
-                        'type_libelle' => $autorisation?->libelleType(),
-                        'expires_at' => $autorisation?->date_expiration?->toIso8601String(),
-                    ],
-                ];
-            });
-
         return Inertia::render('SuperAdmin/Associations/Index', [
             'associations' => $associations,
             'filters' => $request->only(['search', 'statut']),
-            'assistanceAssociationId' => $request->session()->get('assistance_association_id')
-                ? (int) $request->session()->get('assistance_association_id')
+            'activeAssociationId' => $request->session()->get('active_association_id')
+                ? (int) $request->session()->get('active_association_id')
                 : null,
-            'assistanceParAssociation' => $assistanceParAssociation,
         ]);
     }
 
@@ -326,35 +289,7 @@ class PlatformAdminController extends Controller
             'statutsUsers' => $statutsUsers,
             'periodicites' => $periodicites,
             'devises' => $devises,
-            'assistanceDureeHeures' => ParametrePlateforme::dureeAssistanceHeures(),
         ]);
-    }
-
-    /**
-     * Durée par défaut des autorisations d'assistance (en heures).
-     */
-    public function updateParametresAssistance(Request $request)
-    {
-        $this->checkSuperAdmin();
-
-        $validated = $request->validate([
-            'duree_heures' => 'required|integer|min:1|max:720',
-        ], [
-            'duree_heures.required' => "La durée d'assistance est obligatoire.",
-            'duree_heures.min' => 'La durée minimale est de 1 heure.',
-            'duree_heures.max' => 'La durée maximale est de 720 heures (30 jours).',
-        ]);
-
-        ParametrePlateforme::definir(
-            ParametrePlateforme::DUREE_ASSISTANCE_CLE,
-            (int) $validated['duree_heures'],
-        );
-
-        $this->journaliser('modification_parametre_assistance', 0, [
-            'duree_heures' => (int) $validated['duree_heures'],
-        ], 'ParametrePlateforme');
-
-        return back()->with('success', "Durée d'assistance mise à jour : {$validated['duree_heures']} heure(s).");
     }
 
     /**
@@ -1435,287 +1370,110 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * Écran d'historique du consentement et des interventions assistance.
+     * Module « Administration Association » : sélection de l'association à administrer.
      */
-    public function assistance(Request $request)
+    public function administrationAssociation(Request $request)
     {
         $this->checkSuperAdmin();
 
-        $demandes = DemandeAssistance::withoutGlobalScopes()
-            ->with(['association', 'superAdmin', 'repondeur', 'autorisation'])
-            ->latest('id')
-            ->paginate(PerPage::resolve($request), ['*'], 'demandes_page')
-            ->withQueryString();
+        $associations = Association::query()
+            ->withCount(['members', 'cycles', 'users'])
+            ->orderBy('nom')
+            ->get()
+            ->map(fn (Association $a) => [
+                'id'            => $a->id,
+                'nom'           => $a->nom,
+                'statut'        => $a->statut,
+                'membres_count' => $a->members_count ?? 0,
+                'cycles_count'  => $a->cycles_count ?? 0,
+                'users_count'   => $a->users_count ?? 0,
+            ]);
 
-        $autorisations = AutorisationAssistance::withoutGlobalScopes()
-            ->with(['association', 'superAdmin', 'demande'])
-            ->latest('id')
-            ->paginate(PerPage::resolve($request), ['*'], 'autorisations_page')
-            ->withQueryString();
+        $activeId = $request->session()->get('active_association_id')
+            ? (int) $request->session()->get('active_association_id')
+            : null;
 
-        $interventions = AuditLog::with(['user', 'association'])
-            ->where(function ($query) {
-                $query->where('model_type', 'Assistance')
-                    ->orWhere('action', 'like', 'assistance_%')
-                    ->orWhere('action', 'action_assistance');
-            })
-            ->latest('id')
-            ->take(100)
-            ->get();
-
-        $demandesEnAttente = DemandeAssistance::withoutGlobalScopes()
-            ->where('statut', DemandeAssistance::STATUT_EN_ATTENTE)
-            ->count();
-
-        return Inertia::render('SuperAdmin/Assistance/Index', [
-            'demandes' => $demandes,
-            'autorisations' => $autorisations,
-            'interventions' => $interventions,
-            'demandesEnAttente' => $demandesEnAttente,
-            'dureeHeures' => ParametrePlateforme::dureeAssistanceHeures(),
+        return Inertia::render('SuperAdmin/AdministrationAssociation/Index', [
+            'associations'        => $associations,
+            'activeAssociationId' => $activeId,
         ]);
     }
 
     /**
-     * Le Super Administrateur demande l'autorisation d'accéder à une association.
-     * Aucun accès n'est ouvert à ce stade : l'association doit accepter.
+     * Définir l'association active en session pour le Super Administrateur et ouvrir son espace.
      */
-    public function demanderAssistance(Request $request, Association $association)
+    public function selectionnerAssociation(Request $request)
     {
         $this->checkSuperAdmin();
 
         $validated = $request->validate([
-            'motif' => 'required|string|max:1000',
-            'type_assistance' => 'required|in:lecture_seule,complete',
+            'association_id' => 'required|integer|exists:associations,id',
         ], [
-            'motif.required' => "Le motif de la demande d'assistance est obligatoire.",
-            'type_assistance.required' => "Le type d'assistance est obligatoire.",
+            'association_id.required' => 'Veuillez sélectionner une association.',
+            'association_id.exists'   => 'L\'association sélectionnée est introuvable.',
         ]);
 
-        $service = app(AssistanceService::class);
+        $association = Association::findOrFail((int) $validated['association_id']);
 
-        $existante = DemandeAssistance::withoutGlobalScopes()
-            ->where('association_id', $association->id)
-            ->where('super_admin_id', Auth::id())
-            ->where('statut', DemandeAssistance::STATUT_EN_ATTENTE)
-            ->first();
+        $request->session()->put('active_association_id', $association->id);
 
-        if ($existante) {
-            return back()->with('error', "Une demande d'assistance est déjà en attente pour cette association. Attendez la réponse de son administrateur.");
-        }
-
-        $autorisationActive = AutorisationAssistance::withoutGlobalScopes()
-            ->where('association_id', $association->id)
-            ->where('super_admin_id', Auth::id())
-            ->where('statut', AutorisationAssistance::STATUT_ACTIVE)
-            ->where('date_expiration', '>', now())
-            ->first();
-
-        if ($autorisationActive) {
-            return back()->with('error', "Vous disposez déjà d'une autorisation active sur cette association jusqu'au ".$autorisationActive->date_expiration?->format('d/m/Y H:i').'.');
-        }
-
-        $demande = $service->creerDemande(
-            $association,
-            Auth::user(),
-            trim($validated['motif']),
-            $validated['type_assistance'],
-        );
-
-        return back()->with(
-            'success',
-            "Demande d'assistance envoyée à {$association->nom}. L'administrateur principal a été notifié par email. Vous pourrez entrer en mode assistance après acceptation."
-        );
-    }
-
-    /**
-     * Entrer en mode assistance après acceptation de l'association.
-     */
-    public function entrerAssistance(Request $request, AutorisationAssistance $autorisation)
-    {
-        $this->checkSuperAdmin();
-
-        if ((int) $autorisation->super_admin_id !== (int) Auth::id()) {
-            abort(403, "Cette autorisation d'assistance ne vous appartient pas.");
-        }
-
-        $service = app(AssistanceService::class);
-
-        if ($autorisation->date_fin_utilisation !== null) {
-            return redirect('/super-admin/assistance')->with(
-                'error',
-                "Cette autorisation a déjà été consommée par une sortie du mode assistance. Une nouvelle demande doit être acceptée par l'association.",
-            );
-        }
-
-        $autorisation = $service->autorisationValide($autorisation->id);
-
-        if (! $autorisation) {
-            return redirect('/super-admin/assistance')
-                ->with('error', "Cette autorisation est expirée, révoquée ou déjà terminée. Une nouvelle demande doit être acceptée par l'association.");
-        }
-
-        $request->session()->put('assistance_association_id', $autorisation->association_id);
-        $request->session()->put('assistance_autorisation_id', $autorisation->id);
-        $request->session()->put('assistance_type', $autorisation->type_assistance);
-        $request->session()->put('assistance_expires_at', $autorisation->date_expiration?->toIso8601String());
-        $request->session()->put('assistance_started_at', now()->toIso8601String());
-
-        if (! $autorisation->date_debut_utilisation) {
-            $autorisation->update(['date_debut_utilisation' => now()]);
-        }
-
-        $association = $autorisation->association;
-
-        $service->journaliser(
-            'assistance_entrer',
-            $autorisation->id,
-            $autorisation->association_id,
-            Auth::id(),
-            [
-                'autorisation_assistance_id' => $autorisation->id,
-                'association_id' => $autorisation->association_id,
-                'association_nom' => $association?->nom,
-                'super_admin_id' => Auth::id(),
-                'super_admin_nom' => Auth::user()?->name,
-                'type_assistance' => $autorisation->type_assistance,
-                'date_expiration' => $autorisation->date_expiration?->toIso8601String(),
-                'horodatage' => now()->toIso8601String(),
+        AuditLog::create([
+            'association_id'    => $association->id,
+            'user_id'           => Auth::id(),
+            'action'            => 'administration_association_entree',
+            'model_type'        => 'AdministrationAssociation',
+            'model_id'          => $association->id,
+            'nouvelles_valeurs' => [
+                'utilisateur_id'  => Auth::id(),
+                'utilisateur_nom' => Auth::user()?->name,
+                'role'            => 'Super Administrateur',
+                'association_id'  => $association->id,
+                'association_nom' => $association->nom,
+                'horodatage'      => now()->toIso8601String(),
             ],
-        );
-
-        $service->notifierAssociation(
-            $autorisation->association_id,
-            null,
-            'assistance_entree',
-            'Entrée en mode assistance',
-            sprintf(
-                '%s est entré en mode assistance (%s) sur votre association. Toutes ses actions sont journalisées. Fin prévue le %s.',
-                Auth::user()?->name ?? 'Un Super Administrateur',
-                $autorisation->libelleType(),
-                $autorisation->date_expiration?->format('d/m/Y H:i'),
-            ),
-        );
+            'ip_address' => $request->ip(),
+        ]);
 
         return redirect('/dashboard')->with(
             'success',
-            "Mode assistance activé sur {$association?->nom}. ".($autorisation->estLectureSeule()
-                ? 'Vous êtes en lecture seule.'
-                : 'Vous disposez des droits complets.')
+            "Mode Administration Association activé pour {$association->nom}."
         );
     }
 
     /**
-     * Quitter le mode assistance.
+     * Quitter le contexte d'administration d'association et revenir à l'espace Super Administrateur.
      */
-    public function quitterAssistance(Request $request)
+    public function quitterAdministrationAssociation(Request $request)
     {
         $this->checkSuperAdmin();
 
-        $autorisationId = $request->session()->get('assistance_autorisation_id');
-        $assocId = $request->session()->get('assistance_association_id');
+        $assocId = $request->session()->get('active_association_id');
 
         if ($assocId) {
             $association = Association::find((int) $assocId);
-            $autorisation = $autorisationId
-                ? AutorisationAssistance::withoutGlobalScopes()->find((int) $autorisationId)
-                : null;
 
-            if ($autorisation) {
-                $fin = $autorisation->date_fin_utilisation ?: now();
-
-                $modifications = ['date_fin_utilisation' => $fin];
-
-                // La sortie explicite consomme l'autorisation : elle ne pourra
-                // plus servir à ré-entrer en assistance.
-                if ($autorisation->statut === AutorisationAssistance::STATUT_ACTIVE) {
-                    $modifications['statut'] = AutorisationAssistance::STATUT_TERMINEE;
-                }
-
-                $autorisation->update($modifications);
-            }
-
-            app(AssistanceService::class)->journaliser(
-                'assistance_quitter',
-                $autorisation?->id ?? (int) $assocId,
-                (int) $assocId,
-                Auth::id(),
-                [
-                    'autorisation_assistance_id' => $autorisation?->id,
-                    'association_id' => (int) $assocId,
+            AuditLog::create([
+                'association_id'    => (int) $assocId,
+                'user_id'           => Auth::id(),
+                'action'            => 'administration_association_sortie',
+                'model_type'        => 'AdministrationAssociation',
+                'model_id'          => (int) $assocId,
+                'nouvelles_valeurs' => [
+                    'utilisateur_id'  => Auth::id(),
+                    'utilisateur_nom' => Auth::user()?->name,
+                    'role'            => 'Super Administrateur',
+                    'association_id'  => (int) $assocId,
                     'association_nom' => $association?->nom,
-                    'super_admin_id' => Auth::id(),
-                    'super_admin_nom' => Auth::user()?->name,
-                    'type_assistance' => $autorisation?->type_assistance,
-                    'statut' => $autorisation?->statut,
-                    'date_debut_utilisation' => $autorisation?->date_debut_utilisation?->toIso8601String(),
-                    'date_fin_utilisation' => $autorisation?->date_fin_utilisation?->toIso8601String(),
-                    'duree_utilisation_minutes' => $autorisation?->date_debut_utilisation
-                        ? (int) $autorisation->date_debut_utilisation->diffInMinutes($autorisation->date_fin_utilisation ?? now())
-                        : null,
-                    'horodatage' => now()->toIso8601String(),
+                    'horodatage'      => now()->toIso8601String(),
                 ],
-            );
-
-            app(AssistanceService::class)->notifierAssociation(
-                (int) $assocId,
-                null,
-                'assistance_sortie',
-                'Sortie du mode assistance',
-                sprintf(
-                    "%s a quitté le mode assistance sur votre association. L'autorisation temporaire est terminée et ne peut plus être réutilisée.",
-                    Auth::user()?->name ?? 'Un Super Administrateur',
-                ),
-            );
+                'ip_address' => $request->ip(),
+            ]);
         }
 
-        $request->session()->forget([
-            'assistance_association_id',
-            'assistance_autorisation_id',
-            'assistance_type',
-            'assistance_expires_at',
-            'assistance_started_at',
-        ]);
+        $request->session()->forget('active_association_id');
 
-        return redirect('/super-admin/assistance')
-            ->with('success', "Mode assistance terminé. Vous êtes revenu à la plateforme. Pour revenir sur cette association, une nouvelle demande d'assistance devra être acceptée par l'association.");
-    }
-
-    /**
-     * Annuler une demande d'assistance encore en attente.
-     */
-    public function annulerDemandeAssistance(Request $request, DemandeAssistance $demande)
-    {
-        $this->checkSuperAdmin();
-
-        if ((int) $demande->super_admin_id !== (int) Auth::id()) {
-            abort(403, 'Cette demande ne vous appartient pas.');
-        }
-
-        if (! $demande->estEnAttente()) {
-            return back()->with('error', "Cette demande n'est plus en attente.");
-        }
-
-        $demande->update([
-            'statut' => DemandeAssistance::STATUT_ANNULEE,
-            'date_reponse' => now(),
-        ]);
-
-        app(AssistanceService::class)->journaliser(
-            'assistance_annulation',
-            $demande->id,
-            $demande->association_id,
-            Auth::id(),
-            [
-                'demande_assistance_id' => $demande->id,
-                'association_id' => $demande->association_id,
-                'super_admin_id' => Auth::id(),
-                'statut' => $demande->statut,
-                'horodatage' => now()->toIso8601String(),
-            ],
-        );
-
-        return back()->with('success', "Demande d'assistance annulée.");
+        return redirect('/super-admin/administration-association')
+            ->with('success', "Vous avez quitté le contexte de l'association.");
     }
 
     public function revoquerCleSouscription(Request $request, SouscriptionAbonnement $souscription)
