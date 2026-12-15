@@ -60,6 +60,24 @@ class CycleController extends Controller
      */
     public function dashboard(Request $request)
     {
+        $authUser = Auth::user();
+        $canViewCycles = false;
+        if ($authUser && method_exists($authUser, 'isAssociationAdmin') && $authUser->isAssociationAdmin()) {
+            $canViewCycles = true;
+        } elseif ($authUser && method_exists($authUser, 'hasPermission')) {
+            $canViewCycles = $authUser->hasPermission('voir_cycles');
+        }
+
+        if (! $canViewCycles) {
+            return Inertia::render('Dashboard', [
+                'cycle' => null,
+                'availableCycles' => [],
+                'selectedCycleId' => null,
+                'canViewCycles' => false,
+                'canViewCycleParams' => false,
+            ]);
+        }
+
         // Traitement automatique à la volée des cycles dont la date est atteinte
         $this->traiterDemarrageAutomatique();
         $this->traiterAvancementToursAutomatique();
@@ -95,6 +113,9 @@ class CycleController extends Controller
             'cycle' => null,
             'availableCycles' => $allCycles,
             'selectedCycleId' => $cycle ? $cycle->id : null,
+            'canViewCycles' => true,
+            'canViewCycleParams' => $authUser && method_exists($authUser, 'hasPermission')
+                && $authUser->hasPermission('voir_parametres_cycle'),
         ];
 
         if ($cycle) {
@@ -884,6 +905,26 @@ class CycleController extends Controller
             return redirect()->route('cycles.show', $cycle->id)->with('error', 'Seul un cycle au statut brouillon peut être modifié.');
         }
 
+        return Inertia::render('Cycles/Create', $this->donneesFormulaireCycle($cycle, false));
+    }
+
+    /**
+     * Consultation seule des paramètres ayant servi à créer le cycle.
+     */
+    public function parametres(Cycle $cycle)
+    {
+        $this->checkPermission('voir_parametres_cycle');
+
+        return Inertia::render('Cycles/Create', $this->donneesFormulaireCycle($cycle, true));
+    }
+
+    /**
+     * Données du formulaire de création, utilisées en édition et en consultation.
+     *
+     * @return array<string, mixed>
+     */
+    private function donneesFormulaireCycle(Cycle $cycle, bool $readOnly): array
+    {
         $cycle->load(['membres' => function ($q) {
             $q->orderBy('cycle_member.rang');
         }]);
@@ -917,7 +958,7 @@ class CycleController extends Controller
             $cycle->devise_id = $deviseActive?->id;
         }
 
-        return Inertia::render('Cycles/Create', [
+        return [
             'cycle' => $cycle,
             'membresDuCycle' => $membresDuCycle,
             'membresDisponibles' => $this->membresDisponiblesPourCycle($membresIds),
@@ -932,7 +973,8 @@ class CycleController extends Controller
             'modelesCautions' => $this->modelesCautionsPour($assocId),
             'cautionVerrouillee' => $this->cautionDejaDeposee($cycle),
             'deviseChangee' => false,
-        ]);
+            'readOnly' => $readOnly,
+        ];
     }
 
     /**

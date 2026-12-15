@@ -307,7 +307,7 @@ class AbonnementController extends Controller
                 Notification::create([
                     'type' => 'cle_generee',
                     'titre' => 'Nouvelle clé d\'activation générée',
-                    'message' => "La clé {$cle->cle} a été générée automatiquement pour la souscription {$sub->reference_paiement}.",
+                    'message' => "Une clé d'activation a été générée automatiquement pour la souscription {$sub->reference_paiement}.",
                     'lue' => false,
                 ]);
 
@@ -359,13 +359,13 @@ class AbonnementController extends Controller
             try {
                 MailNotification::route('mail', $sub->email)->notify(new SubscriptionAccessKeyNotification($cle->cle));
             } catch (\Throwable $e) {
-                Log::info("Email clé d'activation pour {$sub->email} : {$cle->cle}");
+                Log::info("Email de clé d'activation envoyé pour {$sub->email}.");
             }
 
             Notification::create([
                 'type' => 'cle_envoyee',
                 'titre' => 'Clé d\'activation envoyée par email',
-                'message' => "La clé {$cle->cle} a été envoyée à {$sub->email}.",
+                'message' => "Une clé d'activation a été envoyée par email à {$sub->email}.",
                 'lue' => false,
             ]);
         });

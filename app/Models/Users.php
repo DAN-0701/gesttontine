@@ -212,19 +212,19 @@ class Users extends Authenticatable
      * Vérifier si l'utilisateur possède une permission
      *
      * Règle de priorité :
-     * 1. Super Admin ou Admin de l'association => toujours true
-     * 2. Si une entrée existe dans 'user_permissions' => la valeur 'autorise' l'emporte
-     * 3. Si le rôle possède la permission via 'roles_permissions' => true
-     * 4. Droits par défaut basés sur l'ancien string 'role' pour rétrocompatibilité
+     * 1. Super Admin de la plateforme => toujours true
+     * 2. Droit verrouillé par le superadministrateur => sa valeur l'emporte toujours
+     * 3. Admin de l'association => true, sauf droit verrouillé
+     * 4. Si une entrée existe dans 'user_permissions' => la valeur 'autorise' l'emporte
+     * 5. Si le rôle possède la permission via 'roles_permissions' => true
+     * 6. Droits par défaut basés sur l'ancien string 'role' pour rétrocompatibilité
      */
     public function hasPermission(string $permissionNom): bool
     {
-        // 1. Super Admin ou Admin de l'association
-        if ($this->isSuperAdmin() || $this->isAssociationAdmin()) {
+        if ($this->isSuperAdmin()) {
             return true;
         }
 
-        // 2. Recherche d'une permission personnalisée explicite (table user_permissions)
         // On utilise withoutGlobalScopes() pour éviter l'interférence du scope
         // BelongsToAssociation qui peut empêcher de trouver les enregistrements.
         // On récupère TOUS les IDs de permission correspondant au nom (global + association)
@@ -237,6 +237,26 @@ class Users extends Authenticatable
             ->pluck('id')
             ->toArray();
 
+        // 2. Un droit fixé par le superadministrateur ne peut être écrasé ni par
+        // le rôle, ni par le contournement réservé à l'administrateur de l'association.
+        if (! empty($permissionIds)) {
+            $lockedOverride = UserPermission::withoutGlobalScopes()
+                ->where('user_id', $this->id)
+                ->whereIn('permission_id', $permissionIds)
+                ->where('locked_by_superadmin', true)
+                ->first();
+
+            if ($lockedOverride !== null) {
+                return (bool) $lockedOverride->autorise;
+            }
+        }
+
+        // 3. Admin de l'association
+        if ($this->isAssociationAdmin()) {
+            return true;
+        }
+
+        // 4. Recherche d'une permission personnalisée explicite (table user_permissions)
         if (! empty($permissionIds)) {
             $customPermission = UserPermission::withoutGlobalScopes()
                 ->where('user_id', $this->id)
@@ -248,7 +268,7 @@ class Users extends Authenticatable
             }
         }
 
-        // 3. Vérification via le rôle dynamique (table roles_permissions)
+        // 5. Vérification via le rôle dynamique (table roles_permissions)
         $effectiveRole = $this->effectiveRole();
         if ($effectiveRole) {
             $hasRolePerm = Role::withoutGlobalScopes()
@@ -260,7 +280,7 @@ class Users extends Authenticatable
             }
         }
 
-        // 4. Rétro-compatibilité avec les rôles codés en dur
+        // 6. Rétro-compatibilité avec les rôles codés en dur
         return match ($this->role) {
             'gestionnaire' => match ($permissionNom) {
                 'creer_membre', 'modifier_membre', 'supprimer_membre',
@@ -304,7 +324,7 @@ class Users extends Authenticatable
         }
 
         $candidates = [
-            'voir_cycles' => '/dashboard',
+            'voir_cycles' => '/cycles',
             'voir_membres' => '/membres',
             'voir_cotisations' => '/cotisations',
             'penalite.consulter' => '/penalites',
@@ -337,7 +357,7 @@ class Users extends Authenticatable
             'creer_utilisateur', 'changer_beneficiaire',
             'penalite.consulter', 'penalite.appliquer', 'penalite.annuler',
             'parametre_penalite.gerer', 'regle_penalite.gerer',
-            'voir_membres', 'voir_cycles', 'voir_cotisations', 'voir_utilisateurs',
+            'voir_membres', 'voir_cycles', 'voir_parametres_cycle', 'voir_cotisations', 'voir_utilisateurs',
             'voir_roles', 'voir_statuts_membres', 'voir_statuts_utilisateurs',
             'voir_types_pieces', 'voir_periodicites', 'voir_devises', 'voir_charte',
             'voir_abonnement', 'voir_moyens_paiement', 'voir_parametres_penalites',

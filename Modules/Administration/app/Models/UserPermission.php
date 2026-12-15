@@ -12,11 +12,14 @@ class UserPermission extends Model
     protected $fillable = [
         'user_id',
         'permission_id',
+        'association_id',
         'autorise',
+        'locked_by_superadmin',
     ];
 
     protected $casts = [
         'autorise' => 'boolean',
+        'locked_by_superadmin' => 'boolean',
     ];
 
     public function user()

@@ -60,7 +60,7 @@ class PermissionsViewTest extends TestCase
         ]);
     }
 
-    public function test_un_auditeur_sans_droit_cycle_n_accede_pas_aux_cycles_ni_au_tableau(): void
+    public function test_un_auditeur_sans_droit_cycle_voit_le_dashboard_sans_donnees_cycle(): void
     {
         $auditeur = $this->createUserWithRole('auditeur', ['voir_membres', 'voir_cotisations']);
 
@@ -75,7 +75,17 @@ class PermissionsViewTest extends TestCase
             'createur_id' => $auditeur->id,
         ])->id;
 
-        $this->actingAs($auditeur, 'web')->get('/dashboard')->assertForbidden();
+        // Le tableau de bord reste accessible, mais sans aucune donnée de cycle
+        // ni bandeau "Ouvrir le tableau matriciel".
+        $this->actingAs($auditeur, 'web')
+            ->get('/dashboard')
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard')
+                ->where('canViewCycles', false)
+                ->where('cycle', null)
+                ->where('availableCycles', [])
+            );
         $this->actingAs($auditeur, 'web')->get('/cycles')->assertForbidden();
         $this->actingAs($auditeur, 'web')->get("/cycles/{$cycleId}/tableau")->assertForbidden();
 
@@ -89,8 +99,15 @@ class PermissionsViewTest extends TestCase
     {
         $gestionnaire = $this->createUserWithRole('gestionnaire', ['voir_cycles', 'voir_membres']);
 
-        $this->actingAs($gestionnaire, 'web')->get('/dashboard')->assertSuccessful();
-        $this->assertSame('/dashboard', $gestionnaire->homePath());
+        $this->actingAs($gestionnaire, 'web')
+            ->get('/dashboard')
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard')
+                ->where('canViewCycles', true)
+            );
+        // Le droit "voir_cycles" mène directement à la liste des cycles.
+        $this->assertSame('/cycles', $gestionnaire->homePath());
     }
 
     public function test_la_page_roles_s_affiche_pour_l_administrateur_de_l_association(): void
@@ -212,6 +229,143 @@ class PermissionsViewTest extends TestCase
             ->assertForbidden();
 
         $this->assertNull($member->fresh()->statut_id);
+    }
+
+    public function test_les_parametres_de_creation_d_un_cycle_sont_consultables_en_lecture_seule(): void
+    {
+        $lecteur = $this->createUserWithRole('lecteur_parametres', ['voir_parametres_cycle']);
+
+        $cycleId = Cycle::create([
+            'association_id' => $this->associationId,
+            'libelle' => 'Cycle consultation',
+            'montant_cotisation' => 10000,
+            'montant_caution' => 5000,
+            'montant_penalite' => 1000,
+            'periodicite' => 'mensuelle',
+            'date_debut' => '2026-01-01',
+            'date_fin' => '2026-12-31',
+            'statut' => 'actif',
+            'createur_id' => $lecteur->id,
+        ])->id;
+
+        $this->actingAs($lecteur, 'web')
+            ->get("/cycles/{$cycleId}/parametres")
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Cycles/Create')
+                ->where('readOnly', true)
+                ->where('cycle.id', $cycleId)
+            );
+
+        // La permission de consultation ne permet ni création ni modification.
+        $this->actingAs($lecteur, 'web')->post('/cycles', [])->assertForbidden();
+        $this->actingAs($lecteur, 'web')->put("/cycles/{$cycleId}", [])->assertForbidden();
+    }
+
+    public function test_un_droit_revoque_par_le_superadmin_ne_peut_pas_etre_redonne_par_l_admin_de_l_association(): void
+    {
+        $admin = $this->createUserWithRole('administrateur', ['voir_membres', 'modifier_membre']);
+        $superAdmin = Users::create([
+            'association_id' => null,
+            'name' => 'Super Admin',
+            'email' => 'superadmin@example.test',
+            'password' => bcrypt('secret'),
+            'role' => 'superadmin',
+        ]);
+
+        $permissionId = (int) DB::table('permissions')
+            ->whereNull('association_id')
+            ->where('nom', 'modifier_membre')
+            ->value('id');
+
+        if ($permissionId === 0) {
+            $permissionId = (int) DB::table('permissions')->insertGetId([
+                'association_id' => null,
+                'nom' => 'modifier_membre',
+                'description' => 'Modifier un membre',
+                'groupe' => 'membres',
+                'est_defaut' => true,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $url = "/administration/utilisateurs/{$admin->id}/permissions";
+        $session = ['active_association_id' => $this->associationId];
+
+        // Le superadministrateur révoque le droit en mode administration d'association.
+        $this->actingAs($superAdmin, 'web')->withSession($session)
+            ->post($url, ['permission_id' => $permissionId, 'autorise' => false])
+            ->assertRedirect();
+
+        $this->assertFalse($admin->fresh()->hasPermission('modifier_membre'));
+
+        // L'administrateur de l'association ne peut pas se le redonner.
+        $this->actingAs($admin, 'web')
+            ->post($url, ['permission_id' => $permissionId, 'autorise' => true])
+            ->assertForbidden();
+        $this->assertFalse($admin->fresh()->hasPermission('modifier_membre'));
+
+        // Seul le superadministrateur peut le restituer.
+        $this->actingAs($superAdmin, 'web')->withSession($session)
+            ->post($url, ['permission_id' => $permissionId, 'autorise' => true])
+            ->assertRedirect();
+        $this->assertTrue($admin->fresh()->hasPermission('modifier_membre'));
+    }
+
+    public function test_un_admin_ne_peut_pas_se_redonner_un_droit_qu_il_a_lui_meme_revoque(): void
+    {
+        $admin = $this->createUserWithRole('administrateur', ['modifier_membre']);
+        $superAdmin = Users::create([
+            'association_id' => null,
+            'name' => 'Super Admin',
+            'email' => 'superadmin@example.test',
+            'password' => bcrypt('secret'),
+            'role' => 'superadmin',
+        ]);
+
+        $permissionId = (int) DB::table('permissions')
+            ->whereNull('association_id')
+            ->where('nom', 'modifier_membre')
+            ->value('id');
+
+        if ($permissionId === 0) {
+            $permissionId = (int) DB::table('permissions')->insertGetId([
+                'association_id' => null,
+                'nom' => 'modifier_membre',
+                'description' => 'Modifier un membre',
+                'groupe' => 'membres',
+                'est_defaut' => true,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $url = "/administration/utilisateurs/{$admin->id}/permissions";
+
+        // L'administrateur se retire son propre droit : le verrou empêche
+        // le contournement Admin et toute restitution par lui-même.
+        $this->actingAs($admin, 'web')
+            ->post($url, ['permission_id' => $permissionId, 'autorise' => false])
+            ->assertRedirect();
+
+        $this->assertFalse($admin->fresh()->hasPermission('modifier_membre'));
+        $this->assertDatabaseHas('user_permissions', [
+            'user_id' => $admin->id,
+            'permission_id' => $permissionId,
+            'autorise' => false,
+            'locked_by_superadmin' => true,
+        ]);
+
+        $this->actingAs($admin, 'web')
+            ->post($url, ['permission_id' => $permissionId, 'autorise' => true])
+            ->assertForbidden();
+        $this->assertFalse($admin->fresh()->hasPermission('modifier_membre'));
+
+        $this->actingAs($superAdmin, 'web')->withSession(['active_association_id' => $this->associationId])
+            ->post($url, ['permission_id' => $permissionId, 'autorise' => true])
+            ->assertRedirect();
+        $this->assertTrue($admin->fresh()->hasPermission('modifier_membre'));
     }
 
     public function test_le_statut_d_un_utilisateur_se_change_avec_la_permission_modifier_utilisateur(): void

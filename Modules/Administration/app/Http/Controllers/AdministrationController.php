@@ -18,7 +18,7 @@ class AdministrationController extends Controller
     private function checkAdmin()
     {
         $user = Auth::user();
-        if (!$user || $user->role !== 'administrateur') {
+        if (! $user || $user->role !== 'administrateur') {
             abort(403, 'Accès réservé au super administrateur.');
         }
     }
@@ -35,14 +35,15 @@ class AdministrationController extends Controller
             ->get()
             ->map(function ($u) {
                 return [
-                    'id'          => $u->id,
-                    'name'        => $u->name,
-                    'email'       => $u->email,
-                    'role'        => $u->role,
-                    'permissions' => $u->userPermissions->map(fn($up) => [
-                        'permission_id'   => $up->permission_id,
-                        'permission_nom'  => $up->permission ? $up->permission->nom : null,
-                        'autorise'        => (bool) $up->autorise,
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'email' => $u->email,
+                    'role' => $u->role,
+                    'permissions' => $u->userPermissions->map(fn ($up) => [
+                        'permission_id' => $up->permission_id,
+                        'permission_nom' => $up->permission ? $up->permission->nom : null,
+                        'autorise' => (bool) $up->autorise,
+                        'locked_by_superadmin' => (bool) $up->locked_by_superadmin,
                     ]),
                 ];
             });
@@ -50,7 +51,7 @@ class AdministrationController extends Controller
         $permissions = Permission::all();
 
         return Inertia::render('Administration/Index', [
-            'users'       => $users,
+            'users' => $users,
             'permissions' => $permissions,
         ]);
     }
@@ -65,18 +66,22 @@ class AdministrationController extends Controller
         $this->checkAdmin();
 
         $data = $request->validate([
-            'user_id'       => 'required|exists:users,id',
+            'user_id' => 'required|exists:users,id',
             'permission_id' => 'required|exists:permissions,id',
-            'autorise'      => 'required|boolean',
+            'autorise' => 'required|boolean',
         ]);
+
+        if ($this->isLockedOverride($data['user_id'], $data['permission_id'])) {
+            abort(403, 'Ce droit est verrouillé ; seule sa restitution par le superadministrateur est autorisée.');
+        }
 
         UserPermission::updateOrCreate(
             [
-                'user_id'       => $data['user_id'],
+                'user_id' => $data['user_id'],
                 'permission_id' => $data['permission_id'],
             ],
             [
-                'autorise'      => $data['autorise'],
+                'autorise' => $data['autorise'],
             ]
         );
 
@@ -91,14 +96,27 @@ class AdministrationController extends Controller
         $this->checkAdmin();
 
         $data = $request->validate([
-            'user_id'       => 'required|exists:users,id',
+            'user_id' => 'required|exists:users,id',
             'permission_id' => 'required|exists:permissions,id',
         ]);
+
+        if ($this->isLockedOverride($data['user_id'], $data['permission_id'])) {
+            abort(403, 'Ce droit est verrouillé ; seule sa restitution par le superadministrateur est autorisée.');
+        }
 
         UserPermission::where('user_id', $data['user_id'])
             ->where('permission_id', $data['permission_id'])
             ->delete();
 
         return redirect()->back()->with('success', 'Permission réinitialisée aux droits du rôle.');
+    }
+
+    private function isLockedOverride(int $userId, int $permissionId): bool
+    {
+        return UserPermission::withoutGlobalScopes()
+            ->where('user_id', $userId)
+            ->where('permission_id', $permissionId)
+            ->where('locked_by_superadmin', true)
+            ->exists();
     }
 }

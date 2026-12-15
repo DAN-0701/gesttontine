@@ -11,7 +11,7 @@
                 </div>
 
                 <!-- Sélecteur de cycle (Demande 8: choisir le cycle qu'on veut observer) -->
-                <div v-if="availableCycles && availableCycles.length > 0" class="flex items-center gap-2">
+                <div v-if="canViewCycles && availableCycles && availableCycles.length > 0" class="flex items-center gap-2">
                     <label class="text-xs font-semibold text-gray-700 whitespace-nowrap">Cycle observé :</label>
                     <select
                         :value="selectedCycleId"
@@ -29,8 +29,8 @@
                 </div>
             </div>
 
-            <!-- Si un cycle est chargé -->
-            <div v-if="cycle" class="space-y-6">
+            <!-- Si un cycle est chargé et que l'utilisateur peut consulter les cycles -->
+            <div v-if="canViewCycles && cycle" class="space-y-6">
                 <!-- Info barre sous le header -->
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-gray-100 shadow-2xs">
                     <div class="flex items-center gap-2 flex-wrap">
@@ -59,15 +59,28 @@
                         </span>
                     </div>
 
-                    <Link
-                        :href="`/cycles/${cycle.id}`"
-                        class="inline-flex items-center gap-2 px-4 py-2 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer self-start sm:self-auto"
-                    >
-                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
-                        </svg>
-                        <span>Ouvrir le tableau matriciel</span>
-                    </Link>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <Link
+                            v-if="canViewCycleParams"
+                            :href="`/cycles/${cycle.id}/parametres`"
+                            class="inline-flex items-center gap-2 px-4 py-2 border border-[#1B6B4A] text-[#1B6B4A] hover:bg-emerald-50 text-xs font-semibold rounded-lg transition-colors cursor-pointer self-start sm:self-auto"
+                        >
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                            </svg>
+                            <span>Voir les paramètres de création</span>
+                        </Link>
+                        <Link
+                            :href="`/cycles/${cycle.id}`"
+                            class="inline-flex items-center gap-2 px-4 py-2 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer self-start sm:self-auto"
+                        >
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+                            </svg>
+                            <span>Ouvrir le tableau matriciel</span>
+                        </Link>
+                    </div>
                 </div>
 
                 <!-- Top Metric Cards -->
@@ -207,7 +220,7 @@
             </div>
 
             <!-- État si aucun cycle en base -->
-            <div v-else class="bg-white rounded-2xl border border-gray-100 shadow-sm p-12 text-center space-y-4">
+            <div v-else-if="canViewCycles" class="bg-white rounded-2xl border border-gray-100 shadow-sm p-12 text-center space-y-4">
                 <h2 class="text-xl font-bold text-gray-900">Bienvenue sur votre gestionnaire de tontine</h2>
                 <p class="text-sm text-gray-500 max-w-md mx-auto">
                     Aucun cycle n'a été créé pour le moment. Créez un cycle pour commencer le suivi de votre tontine.
@@ -223,6 +236,14 @@
                         <span>Créer un premier cycle</span>
                     </Link>
                 </div>
+            </div>
+
+            <!-- Accès au tableau de bord sans droit de voir les cycles -->
+            <div v-else class="bg-white rounded-2xl border border-gray-100 shadow-sm p-12 text-center space-y-3">
+                <h2 class="text-xl font-bold text-gray-900">Bienvenue sur votre espace</h2>
+                <p class="text-sm text-gray-500 max-w-md mx-auto">
+                    Vous n'avez pas la permission de consulter les cycles. Utilisez le menu pour accéder aux fonctionnalités qui vous sont autorisées.
+                </p>
             </div>
         </div>
     </AppLayout>
@@ -240,6 +261,14 @@ const props = defineProps({
         default: () => []
     },
     selectedCycleId: [Number, String],
+    canViewCycles: {
+        type: Boolean,
+        default: true,
+    },
+    canViewCycleParams: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 function onCycleChange(newCycleId) {

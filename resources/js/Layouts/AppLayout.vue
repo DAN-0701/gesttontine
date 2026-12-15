@@ -365,9 +365,7 @@ const isAdmin = computed(() =>
     || currentUser.value.is_super_admin
 )
 
-const showDashboard = computed(() =>
-    isAdmin.value || !!page.props.auth?.user?.permissions?.voir_cycles
-)
+const showDashboard = computed(() => true)
 
 const menuGroups = computed(() => {
     const userPerms = page.props.auth?.user?.permissions || {}

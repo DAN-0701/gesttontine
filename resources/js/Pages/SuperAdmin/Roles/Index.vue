@@ -231,6 +231,7 @@ import { ref, computed } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import { Shield, Plus, Pencil, Ban, CheckCircle2, ChevronDown, Save, X, Trash2 } from 'lucide-vue-next'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import { groupPermissionsList } from '@/utils/permissions'
 
 const props = defineProps({
     roles: Array,
@@ -247,42 +248,6 @@ const roleForm = useForm({
     description: '',
     permission_ids: [],
 })
-
-const GROUP_DEFINITIONS = [
-    { key: 'membres', label: 'Membres', names: ['voir_membres', 'creer_membre', 'modifier_membre', 'supprimer_membre'] },
-    { key: 'cycles', label: 'Cycles & Tours', names: ['voir_cycles', 'creer_cycle', 'demarrer_cycle', 'cloturer_cycle', 'cloturer_tour', 'changer_beneficiaire', 'relancer_cycle', 'retirer_membre'] },
-    { key: 'paiements', label: 'Paiements, Cotisations & Cautions', names: ['voir_cotisations', 'enregistrer_paiement', 'enregistrer_paiement_manuel', 'corriger_paiement', 'annuler_paiement', 'utiliser_caution'] },
-    { key: 'penalites', label: 'Pénalités', names: ['penalite.consulter', 'penalite.appliquer', 'penalite.annuler', 'parametre_penalite.gerer', 'regle_penalite.gerer', 'payer_penalite', 'annuler_penalite', 'voir_parametres_penalites', 'voir_regles_penalites'] },
-    { key: 'moyens_paiement', label: 'Moyens de paiement', names: ['voir_moyens_paiement', 'consulter_moyens_paiement', 'creer_moyen_paiement', 'modifier_moyen_paiement', 'activer_moyen_paiement', 'desactiver_moyen_paiement'] },
-    { key: 'administration', label: 'Administration & Consultation', names: ['voir_utilisateurs', 'creer_utilisateur', 'modifier_utilisateur', 'voir_roles', 'gerer_roles', 'voir_statuts_utilisateurs', 'creer_statut_user', 'modifier_statut_user', 'voir_charte', 'gerer_charte', 'voir_abonnement', 'consulter', 'voir_journal_audit'] },
-    { key: 'parametrage', label: 'Paramétrage (statuts, pièces, périodicités, devises)', names: ['voir_statuts_membres', 'creer_statut_membre', 'modifier_statut_membre', 'voir_types_pieces', 'creer_type_piece', 'modifier_type_piece', 'voir_periodicites', 'creer_periodicite', 'modifier_periodicite', 'voir_devises', 'modifier_devise'] },
-    { key: 'cautions', label: 'Modèles de cautions', names: ['voir_cautions', 'creer_caution', 'modifier_caution'] },
-]
-
-function groupPermissionsList(perms) {
-    const usedIds = new Set()
-    const groups = []
-
-    for (const def of GROUP_DEFINITIONS) {
-        const items = (perms || []).filter(p => {
-            if (def.names.includes(p.nom)) {
-                usedIds.add(p.id)
-                return true
-            }
-            return false
-        })
-        if (items.length > 0) {
-            groups.push({ key: def.key, label: def.label, items })
-        }
-    }
-
-    const others = (perms || []).filter(p => !usedIds.has(p.id))
-    if (others.length > 0) {
-        groups.push({ key: 'autres', label: 'Autres permissions', items: others })
-    }
-
-    return groups
-}
 
 const permissionGroups = computed(() => groupPermissionsList(props.permissions))
 

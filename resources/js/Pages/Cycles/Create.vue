@@ -1,6 +1,7 @@
 <template>
     <AppLayout>
         <div class="max-w-6xl mx-auto space-y-6">
+            <fieldset :disabled="readOnly" class="space-y-6 min-w-0 border-0 p-0 m-0">
             <!-- Header -->
             <div>
                 <Link href="/cycles" class="text-sm font-semibold text-[#1B6B4A] hover:underline inline-flex items-center gap-1 mb-2">
@@ -8,14 +9,17 @@
                 </Link>
                 <div class="flex items-center gap-3">
                     <h1 class="text-2xl font-bold text-gray-900">
-                        {{ isRelance ? 'Relancer le cycle' : (isEditing ? (form.libelle || 'Modifier le cycle') : 'Nouveau cycle') }}
+                        {{ readOnly ? 'Paramètres du cycle' : (isRelance ? 'Relancer le cycle' : (isEditing ? (form.libelle || 'Modifier le cycle') : 'Nouveau cycle')) }}
                     </h1>
                     <span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700">
-                        {{ isRelance ? 'Relance (Brouillon)' : 'Brouillon' }}
+                        {{ readOnly ? 'Consultation' : (isRelance ? 'Relance (Brouillon)' : 'Brouillon') }}
                     </span>
                 </div>
                 <p class="text-sm text-gray-500 mt-1">
-                    Définissez les paramètres du cycle, puis ajoutez les membres. Tout reste modifiable tant que le cycle n'est pas démarré.
+                    {{ readOnly
+                        ? 'Consultation seule : les informations ayant servi à créer le cycle sont affichées et ne peuvent pas être modifiées.'
+                        : "Définissez les paramètres du cycle, puis ajoutez les membres. Tout reste modifiable tant que le cycle n'est pas démarré."
+                    }}
                 </p>
             </div>
 
@@ -422,9 +426,10 @@
                     href="/cycles"
                     class="px-5 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-semibold rounded-lg transition-colors"
                 >
-                    Annuler
+                    {{ readOnly ? 'Retour aux cycles' : 'Annuler' }}
                 </Link>
                 <button
+                    v-if="!readOnly"
                     type="button"
                     @click="submit"
                     :disabled="form.processing || cycleMembers.length === 0 || selectedStatuts.length === 0 || membresIncompatibles.length > 0"
@@ -544,6 +549,7 @@
                 @confirm="handleConfirmAction"
                 @cancel="confirmData.show = false"
             />
+            </fieldset>
         </div>
     </AppLayout>
 </template>
@@ -556,6 +562,10 @@ import ConfirmModal from '@/Components/ConfirmModal.vue'
 
 const props = defineProps({
     cycle: Object,
+    readOnly: {
+        type: Boolean,
+        default: false,
+    },
     isRelance: {
         type: Boolean,
         default: false,

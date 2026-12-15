@@ -5,10 +5,9 @@ use Modules\Cycle\Http\Controllers\CycleController;
 use Modules\Cycle\Http\Controllers\ToursController;
 
 Route::middleware(['web', 'auth:web', 'association.context', 'assistance.audit'])->group(function () {
-    // Le tableau de bord montre les cycles : accessible uniquement aux
-    // utilisateurs autorisés à consulter les cycles.
+    // Le tableau de bord est accessible à tous ; seules les données cycle
+    // (sélecteur, bandeau « Ouvrir le tableau matriciel ») sont conditionnées.
     Route::get('/dashboard', [CycleController::class, 'dashboard'])
-        ->middleware('permission:voir_cycles')
         ->name('dashboard');
 
     // Actions de gestion (create/store/edit/update/destroy) : leurs contrôleurs
@@ -24,6 +23,11 @@ Route::middleware(['web', 'auth:web', 'association.context', 'assistance.audit']
         Route::get('/tours', [ToursController::class, 'index']);
         Route::get('/tours/{tour}', [ToursController::class, 'show']);
         Route::get('/cycles/{cycle}/tours', [ToursController::class, 'toursCycle']);
+    });
+
+    // Consultation seule des paramètres ayant servi à créer le cycle.
+    Route::middleware('permission:voir_parametres_cycle')->group(function () {
+        Route::get('/cycles/{cycle}/parametres', [CycleController::class, 'parametres'])->name('cycles.parametres');
     });
 
     Route::post('/cycles/{cycle}/membres', [CycleController::class, 'ajoutermembres'])->name('cycles.ajouterMembres');

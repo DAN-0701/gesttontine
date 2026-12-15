@@ -92,6 +92,12 @@
                                         ]">
                                             {{ isEffectivelyActive(p) ? 'Actif' : 'Inactif' }}
                                         </span>
+                                        <span
+                                            v-if="isLocked(p)"
+                                            class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800"
+                                        >
+                                            Verrouillé · restitution par le superadmin
+                                        </span>
                                     </div>
                                 </div>
 
@@ -99,8 +105,10 @@
                                     <button
                                         type="button"
                                         @click="togglePermission(p.id, true)"
+                                        :disabled="isLocked(p)"
                                         :class="[
                                             'px-2.5 py-1 rounded-lg border text-[10px] font-bold transition-colors cursor-pointer',
+                                            isLocked(p) ? 'opacity-50 cursor-not-allowed' : '',
                                             userPerms[p.id] !== undefined && userPerms[p.id].autorise
                                                 ? 'bg-emerald-600 text-white border-emerald-600'
                                                 : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
@@ -111,8 +119,10 @@
                                     <button
                                         type="button"
                                         @click="togglePermission(p.id, false)"
+                                        :disabled="isLocked(p)"
                                         :class="[
                                             'px-2.5 py-1 rounded-lg border text-[10px] font-bold transition-colors cursor-pointer',
+                                            isLocked(p) ? 'opacity-50 cursor-not-allowed' : '',
                                             userPerms[p.id] !== undefined && !userPerms[p.id].autorise
                                                 ? 'bg-red-600 text-white border-red-600'
                                                 : 'border-red-200 text-red-600 hover:bg-red-50'
@@ -135,6 +145,7 @@ import { computed, ref } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
 import { ChevronDown } from 'lucide-vue-next'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import { groupPermissionsList } from '@/utils/permissions'
 
 const props = defineProps({
     targetUser: Object,
@@ -154,21 +165,14 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    canOverrideLocked: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 const search = ref('')
 const expandedGroups = ref({})
-
-const GROUP_DEFINITIONS = [
-    { key: 'membres', label: 'Membres', names: ['voir_membres', 'creer_membre', 'modifier_membre', 'supprimer_membre'] },
-    { key: 'cycles', label: 'Cycles & Tours', names: ['voir_cycles', 'creer_cycle', 'demarrer_cycle', 'cloturer_cycle', 'cloturer_tour', 'changer_beneficiaire', 'relancer_cycle', 'retirer_membre'] },
-    { key: 'paiements', label: 'Paiements, Cotisations & Cautions', names: ['voir_cotisations', 'enregistrer_paiement', 'enregistrer_paiement_manuel', 'corriger_paiement', 'annuler_paiement', 'utiliser_caution'] },
-    { key: 'penalites', label: 'Pénalités', names: ['penalite.consulter', 'penalite.appliquer', 'penalite.annuler', 'parametre_penalite.gerer', 'regle_penalite.gerer', 'payer_penalite', 'annuler_penalite', 'voir_parametres_penalites', 'voir_regles_penalites'] },
-    { key: 'moyens_paiement', label: 'Moyens de paiement', names: ['voir_moyens_paiement', 'consulter_moyens_paiement', 'creer_moyen_paiement', 'modifier_moyen_paiement', 'activer_moyen_paiement', 'desactiver_moyen_paiement'] },
-    { key: 'administration', label: 'Administration & Consultation', names: ['voir_utilisateurs', 'creer_utilisateur', 'modifier_utilisateur', 'voir_roles', 'gerer_roles', 'voir_statuts_utilisateurs', 'creer_statut_user', 'modifier_statut_user', 'voir_charte', 'gerer_charte', 'voir_abonnement', 'consulter', 'voir_journal_audit'] },
-    { key: 'parametrage', label: 'Paramétrage (statuts, pièces, périodicités, devises)', names: ['voir_statuts_membres', 'creer_statut_membre', 'modifier_statut_membre', 'voir_types_pieces', 'creer_type_piece', 'modifier_type_piece', 'voir_periodicites', 'creer_periodicite', 'modifier_periodicite', 'voir_devises', 'modifier_devise'] },
-    { key: 'cautions', label: 'Modèles de cautions', names: ['voir_cautions', 'creer_caution', 'modifier_caution'] },
-]
 
 const rolePermissionIds = computed(() => (props.rolePermissionIds || []).map(Number))
 
@@ -183,28 +187,7 @@ const filteredGroups = computed(() => {
         })
     }
 
-    const usedIds = new Set()
-    const groups = []
-
-    for (const def of GROUP_DEFINITIONS) {
-        const items = baseGroups.filter((p) => {
-            if (def.names.includes(p.nom)) {
-                usedIds.add(p.id)
-                return true
-            }
-            return false
-        })
-        if (items.length > 0) {
-            groups.push({ key: def.key, label: def.label, items })
-        }
-    }
-
-    const others = baseGroups.filter((p) => !usedIds.has(p.id))
-    if (others.length > 0) {
-        groups.push({ key: 'autres', label: 'Autres permissions', items: others })
-    }
-
-    return groups
+    return groupPermissionsList(baseGroups)
 })
 
 const visiblePermissionCount = computed(() =>
@@ -242,7 +225,15 @@ function groupActiveCount(group) {
     return group.items.filter((p) => isEffectivelyActive(p)).length
 }
 
+function isLocked(permission) {
+    return ! props.canOverrideLocked && !! props.userPerms?.[permission.id]?.locked_by_superadmin
+}
+
 function togglePermission(permissionId, autorise) {
+    if (isLocked({ id: permissionId })) {
+        return
+    }
+
     router.post(`/administration/utilisateurs/${props.targetUser.id}/permissions`, {
         permission_id: permissionId,
         autorise: autorise,

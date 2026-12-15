@@ -1629,11 +1629,25 @@ class AssociationAdminController extends Controller
             abort(403);
         }
 
-        $allPermissions = Permission::where(function ($q) use ($assocId) {
-            $q->where('association_id', $assocId)->orWhereNull('association_id');
-        })->get();
+        // withoutGlobalScopes() + dé-duplication par nom : toutes les permissions
+        // (globales et propres à l'association) doivent apparaître dans les groupes.
+        $allPermissions = Permission::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->where('association_id', $assocId)->orWhereNull('association_id');
+            })
+            ->orderByDesc('association_id')
+            ->get()
+            ->unique('nom')
+            ->values();
 
-        $userPerms = UserPermission::where('user_id', $user->id)->get()->keyBy('permission_id');
+        $userPerms = UserPermission::withoutGlobalScopes()
+            ->where('user_id', $user->id)
+            ->get()
+            ->keyBy('permission_id')
+            ->map(fn ($override) => [
+                'autorise' => (bool) $override->autorise,
+                'locked_by_superadmin' => (bool) $override->locked_by_superadmin,
+            ]);
 
         $rolePermissionIds = $user->roleModel
             ? $user->roleModel->permissions()->pluck('permissions.id')->map(fn ($id) => (int) $id)->all()
@@ -1645,6 +1659,7 @@ class AssociationAdminController extends Controller
             'userPerms' => $userPerms,
             'rolePermissionIds' => $rolePermissionIds,
             'roleHasAllPermissions' => $user->isAssociationAdmin(),
+            'canOverrideLocked' => (bool) Auth::user()?->isSuperAdmin(),
         ]);
     }
 
@@ -1662,12 +1677,31 @@ class AssociationAdminController extends Controller
             'autorise' => 'required|boolean',
         ]);
 
+        $actor = Auth::user();
+        $isSuperAdmin = (bool) $actor?->isSuperAdmin();
+        $shouldLock = $isSuperAdmin || ! (bool) $validated['autorise'];
+
+        $existingOverride = UserPermission::withoutGlobalScopes()
+            ->where('user_id', $user->id)
+            ->where('permission_id', $validated['permission_id'])
+            ->first();
+
+        // Un droit révoqué (ou fixé par le superadministrateur) est verrouillé :
+        // l'administrateur de l'association ne peut pas se le redonner.
+        if (! $isSuperAdmin && $existingOverride?->locked_by_superadmin) {
+            abort(403, 'Ce droit est verrouillé ; seule sa restitution par le superadministrateur est autorisée.');
+        }
+
         UserPermission::updateOrCreate(
             ['user_id' => $user->id, 'permission_id' => $validated['permission_id']],
-            ['association_id' => $assocId, 'autorise' => $validated['autorise']]
+            [
+                'association_id' => $assocId,
+                'autorise' => $validated['autorise'],
+                'locked_by_superadmin' => $shouldLock,
+            ]
         );
 
-        $permission = Permission::find($validated['permission_id']);
+        $permission = Permission::withoutGlobalScopes()->find($validated['permission_id']);
 
         $this->logAudit(
             'modification_permission_utilisateur',
@@ -1678,6 +1712,7 @@ class AssociationAdminController extends Controller
                 'utilisateur' => $user->name,
                 'permission' => $permission?->nom,
                 'autorise' => (bool) $validated['autorise'],
+                'verrouille_par_superadmin' => $shouldLock,
             ]
         );
 
