@@ -199,6 +199,16 @@
                 </form>
             </div>
         </div>
+
+        <ConfirmModal
+            :show="confirmState.show"
+            :title="confirmState.title"
+            :message="confirmState.message"
+            :confirm-text="confirmState.confirmText"
+            :is-danger="confirmState.isDanger"
+            @confirm="confirmAction"
+            @cancel="confirmState.show = false"
+        />
     </SuperAdminLayout>
 </template>
 
@@ -206,6 +216,7 @@
 import { ref, computed } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
 import Pagination from '@/Components/Pagination.vue'
 
 const props = defineProps({
@@ -232,6 +243,7 @@ function changePerPage(value) {
 }
 
 const showModal = ref(false)
+const confirmState = ref({ show: false, title: '', message: '', confirmText: 'Confirmer', isDanger: false, action: null })
 const form = useForm({
     abonnement_id: '',
     nom: '',
@@ -272,17 +284,42 @@ function montantSouscription(sub) {
     return Number(sub?.abonnement?.montant || 0)
 }
 
+function askConfirm({ title, message, confirmText = 'Confirmer', isDanger = false, action }) {
+    confirmState.value = { show: true, title, message, confirmText, isDanger, action }
+}
+function confirmAction() {
+    const action = confirmState.value.action
+    confirmState.value.show = false
+    if (action) action()
+}
+
 function renvoyerCle(sub) {
-    router.post(`/super-admin/souscriptions/${sub.id}/renvoyer-cle`, {}, { preserveScroll: true })
+    askConfirm({
+        title: 'Renvoyer la clé',
+        message: `Renvoyer une nouvelle clé d'accès à ${sub.email || 'ce souscripteur'} ? L'ancienne clé sera révoquée et la nouvelle sera envoyée par email.`,
+        confirmText: 'Renvoyer la clé',
+        isDanger: false,
+        action: () => router.post(`/super-admin/souscriptions/${sub.id}/renvoyer-cle`, {}, { preserveScroll: true }),
+    })
 }
 
 function regenererCle(sub) {
-    if (!confirm('Régénérer une nouvelle clé et révoquer l\'ancienne ?')) return
-    router.post(`/super-admin/souscriptions/${sub.id}/regenerer-cle`, {}, { preserveScroll: true })
+    askConfirm({
+        title: 'Régénérer la clé',
+        message: "Régénérer une nouvelle clé et révoquer l'ancienne ? La nouvelle clé sera envoyée par email au souscripteur.",
+        confirmText: 'Régénérer',
+        isDanger: true,
+        action: () => router.post(`/super-admin/souscriptions/${sub.id}/regenerer-cle`, {}, { preserveScroll: true }),
+    })
 }
 
 function revoquerCle(sub) {
-    if (!confirm('Voulez-vous vraiment révoquer cette clé d\'accès ?')) return
-    router.post(`/super-admin/souscriptions/${sub.id}/revoquer-cle`, {}, { preserveScroll: true })
+    askConfirm({
+        title: 'Révoquer la clé',
+        message: "Voulez-vous vraiment révoquer cette clé d'accès ? Elle ne pourra plus être utilisée.",
+        confirmText: 'Révoquer',
+        isDanger: true,
+        action: () => router.post(`/super-admin/souscriptions/${sub.id}/revoquer-cle`, {}, { preserveScroll: true }),
+    })
 }
 </script>

@@ -466,22 +466,99 @@ class MembrePortalController extends Controller
             return redirect()->route('login');
         }
 
-        $penalites = Penalites::withoutGlobalScopes()
+        $filters = [
+            'search' => trim((string) $request->query('search', '')),
+            'cycle_id' => $request->query('cycle_id'),
+            'statut' => $request->query('statut'),
+            'date_debut' => $request->query('date_debut'),
+            'date_fin' => $request->query('date_fin'),
+        ];
+
+        $query = Penalites::withoutGlobalScopes()
             ->where('membre_id', $member->id)
             ->with([
-                'cycle.devise',
-                'tour',
-                'reglePenalite.actionParametre',
-                'reglePenalite.conditionParametre',
-            ])
+                'cycle' => fn ($q) => $q->withoutGlobalScopes()->with('devise'),
+                'tour' => fn ($q) => $q->withoutGlobalScopes(),
+                'cotisation' => fn ($q) => $q->withoutGlobalScopes()->with([
+                    'tour' => fn ($tq) => $tq->withoutGlobalScopes()->with([
+                        'cycle' => fn ($cq) => $cq->withoutGlobalScopes()->with('devise'),
+                    ]),
+                ]),
+                'reglePenalite' => fn ($q) => $q->withoutGlobalScopes()->with(['actionParametre', 'conditionParametre']),
+            ]);
+
+        if (! empty($filters['cycle_id'])) {
+            $cycleFilterId = (int) $filters['cycle_id'];
+            $query->where(function ($q) use ($cycleFilterId) {
+                $q->where('cycle_id', $cycleFilterId)
+                    ->orWhereHas('cotisation.tour', fn ($tq) => $tq->withoutGlobalScopes()->where('cycle_id', $cycleFilterId));
+            });
+        }
+
+        if (! empty($filters['statut'])) {
+            $query->where('statut', $filters['statut']);
+        }
+
+        if (! empty($filters['date_debut'])) {
+            $query->whereDate('date_application', '>=', $filters['date_debut']);
+        }
+
+        if (! empty($filters['date_fin'])) {
+            $query->whereDate('date_application', '<=', $filters['date_fin']);
+        }
+
+        if (! empty($filters['search'])) {
+            $term = $filters['search'];
+            $like = '%'.$term.'%';
+            $query->where(function ($q) use ($like, $term) {
+                $q->where('statut', 'like', $like)
+                    ->orWhere('commentaire_application', 'like', $like)
+                    ->orWhere('motif_annulation', 'like', $like)
+                    ->orWhereHas('cycle', fn ($c) => $c->where('libelle', 'like', $like))
+                    ->orWhereHas('tour', fn ($t) => $t->where('numero', 'like', $like))
+                    ->orWhereHas('reglePenalite', fn ($r) => $r->where('nom', 'like', $like));
+                if (is_numeric($term)) {
+                    $q->orWhere('montant', (float) $term)->orWhere('id', (int) $term);
+                }
+            });
+        }
+
+        $penalites = $query
             ->orderByDesc('date_application')
             ->orderByDesc('id')
             ->paginate(PerPage::resolve($request))
-            ->withQueryString();
+            ->withQueryString()
+            ->through(function (Penalites $p) {
+                if (! $p->relationLoaded('cycle') || ! $p->cycle) {
+                    $p->setRelation('cycle', $p->cotisation?->tour?->cycle);
+                }
+                if (! $p->relationLoaded('tour') || ! $p->tour) {
+                    $p->setRelation('tour', $p->cotisation?->tour);
+                }
+
+                return $p;
+            });
+
+        $cycles = Cycle::withoutGlobalScopes()
+            ->whereHas('membres', fn ($q) => $q->withoutGlobalScopes()->where('members.id', $member->id))
+            ->orderByDesc('id')
+            ->get(['id', 'libelle']);
+
+        $statuts = Penalites::withoutGlobalScopes()
+            ->where('membre_id', $member->id)
+            ->whereNotNull('statut')
+            ->select('statut')
+            ->distinct()
+            ->orderBy('statut')
+            ->pluck('statut')
+            ->values();
 
         return Inertia::render('Membre/Penalites/Index', [
             'member' => $member,
             'penalites' => $penalites,
+            'cycles' => $cycles,
+            'statuts' => $statuts,
+            'filters' => $filters,
         ]);
     }
 

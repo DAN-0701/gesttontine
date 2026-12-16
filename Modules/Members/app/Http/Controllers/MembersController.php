@@ -829,7 +829,7 @@ class MembersController extends Controller
                 continue;
             }
 
-            members::create([
+            $member = members::create([
                 'association_id' => $assocId,
                 'nom' => $nom,
                 'prenom' => $prenom,
@@ -842,6 +842,18 @@ class MembersController extends Controller
                 'type_piece_identite' => $typePieceCode,
                 'numero_piece_identite' => $numeroPiece !== '' ? $numeroPiece : null,
             ]);
+
+            $login = trim((string) ($member->email ?: $member->telephone));
+            if ($login !== '' && ! MemberAccount::where('login', $login)->exists()) {
+                MemberAccount::create([
+                    'member_id' => $member->id,
+                    'login' => $login,
+                    'password' => Hash::make('Tontine2026!#'),
+                    'actif' => true,
+                    'force_password_change' => false,
+                ]);
+            }
+
             $imported++;
         }
 

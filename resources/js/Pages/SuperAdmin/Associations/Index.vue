@@ -109,6 +109,8 @@
             </div>
 
         </div>
+
+        <ConfirmModal :show="confirmState.show" :title="confirmState.title" :message="confirmState.message" :confirm-text="confirmState.confirmText" :is-danger="confirmState.isDanger" @confirm="confirmAction" @cancel="confirmState.show = false" />
     </SuperAdminLayout>
 </template>
 
@@ -117,6 +119,7 @@ import { ref } from 'vue'
 import { router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 import Pagination from '@/Components/Pagination.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
 
 const props = defineProps({
     associations: Object,
@@ -129,6 +132,9 @@ const props = defineProps({
 
 const search = ref(props.filters?.search || '')
 const statut = ref(props.filters?.statut || '')
+const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
+function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
+function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
 
 function applyFilters() {
     router.get('/super-admin/associations', {
@@ -152,10 +158,12 @@ function administrerAssociation(association) {
 }
 
 function changerStatut(association, nouveauStatut) {
-    if (confirm(`Confirmer le passage au statut "${nouveauStatut}" pour ${association.nom} ?`)) {
-        router.post(`/super-admin/associations/${association.id}/statut`, {
-            statut: nouveauStatut,
-        })
-    }
+    askConfirm({
+        title: 'Changer le statut',
+        message: `Confirmer le passage au statut "${nouveauStatut}" pour ${association.nom} ?`,
+        confirmText: 'Confirmer',
+        isDanger: nouveauStatut !== 'actif',
+        action: () => router.post(`/super-admin/associations/${association.id}/statut`, { statut: nouveauStatut }),
+    })
 }
 </script>

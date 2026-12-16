@@ -105,11 +105,24 @@
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-gray-800 mb-1.5">Date de début <span class="text-red-500 font-bold">*</span></label>
-                        <input
-                            v-model="form.date_debut"
-                            type="date"
-                            class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                        />
+                        <div class="relative">
+                            <input
+                                :value="dateDebutDisplay"
+                                type="text"
+                                inputmode="numeric"
+                                maxlength="10"
+                                placeholder="jj/mm/aaaa"
+                                @input="onDateDebutInput($event.target.value)"
+                                @blur="normalizeDateDebut()"
+                                class="w-full px-3.5 py-2.5 pr-10 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                            />
+                            <button type="button" @click="openDateDebutPicker" class="absolute inset-y-0 right-0 px-3 text-gray-400 hover:text-[#1B6B4A]" title="Choisir une date">
+                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                            </button>
+                            <input ref="dateDebutPicker" v-model="form.date_debut" type="date" class="sr-only" tabindex="-1" aria-hidden="true" />
+                        </div>
+                        <p class="text-[10px] text-gray-400 mt-1">Format : jj/mm/aaaa</p>
+                        <p v-if="form.errors.date_debut" class="text-xs text-red-600 mt-1">{{ form.errors.date_debut }}</p>
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-gray-800 mb-1.5">Date de fin (calculée auto)</label>
@@ -459,79 +472,66 @@
                         </button>
                     </div>
 
-                    <form @submit.prevent="submitCreateMember" class="space-y-3">
+                    <form @submit.prevent="submitCreateMember" class="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
+                        <p v-if="newMemberError" class="text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{{ newMemberError }}</p>
                         <div class="grid grid-cols-2 gap-3">
                             <div>
-                                <label class="block text-xs font-semibold text-gray-800 mb-1">Nom *</label>
-                                <input
-                                    v-model="newMemberForm.nom"
-                                    type="text"
-                                    required
-                                    placeholder="ex: Kouassi"
-                                    class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]"
-                                />
+                                <label class="block text-xs font-semibold text-gray-800 mb-1">Nom <span class="text-red-500">*</span></label>
+                                <input v-model="newMemberForm.nom" type="text" required placeholder="ex: Kouassi" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
                             </div>
                             <div>
-                                <label class="block text-xs font-semibold text-gray-800 mb-1">Prénom *</label>
-                                <input
-                                    v-model="newMemberForm.prenom"
-                                    type="text"
-                                    required
-                                    placeholder="ex: Jean"
-                                    class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]"
-                                />
+                                <label class="block text-xs font-semibold text-gray-800 mb-1">Prénom <span class="text-red-500">*</span></label>
+                                <input v-model="newMemberForm.prenom" type="text" required placeholder="ex: Jean" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
                             </div>
                         </div>
-
                         <div class="grid grid-cols-2 gap-3">
                             <div>
-                                <label class="block text-xs font-semibold text-gray-800 mb-1">Téléphone *</label>
-                                <input
-                                    v-model="newMemberForm.telephone"
-                                    type="text"
-                                    required
-                                    placeholder="ex: 0700000000"
-                                    class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]"
-                                />
+                                <label class="block text-xs font-semibold text-gray-800 mb-1">Téléphone (10 chiffres) <span class="text-red-500">*</span></label>
+                                <input v-model="newMemberForm.telephone" type="text" maxlength="10" required placeholder="ex: 0700123456" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
                             </div>
                             <div>
-                                <label class="block text-xs font-semibold text-gray-800 mb-1">Email</label>
-                                <input
-                                    v-model="newMemberForm.email"
-                                    type="email"
-                                    placeholder="ex: jean@mail.ci"
-                                    class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]"
-                                />
+                                <label class="block text-xs font-semibold text-gray-800 mb-1">Email (login portail) <span class="text-red-500">*</span></label>
+                                <input v-model="newMemberForm.email" type="email" required placeholder="ex: nom@mail.com" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
                             </div>
                         </div>
-
                         <div>
-                            <label class="block text-xs font-semibold text-gray-800 mb-1">Adresse *</label>
-                            <input
-                                v-model="newMemberForm.adresse"
-                                type="text"
-                                required
-                                placeholder="ex: Abidjan, Cocody"
-                                class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]"
-                            />
+                            <label class="block text-xs font-semibold text-gray-800 mb-1">Adresse <span class="text-red-500">*</span></label>
+                            <input v-model="newMemberForm.adresse" type="text" required placeholder="Lieu d'habitation" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-800 mb-1">Type de pièce d'identité</label>
+                                <select v-model="newMemberForm.type_piece_identite" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 bg-white focus:ring-2 focus:ring-[#1B6B4A]">
+                                    <option v-for="piece in typesPiecesList" :key="piece.code_piece" :value="piece.code_piece">{{ piece.nom_piece || piece.code_piece }}</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-800 mb-1">Numéro de pièce</label>
+                                <input v-model="newMemberForm.numero_piece_identite" type="text" placeholder="ex: CI00293849" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-800 mb-1">Date d'adhésion <span class="text-red-500">*</span></label>
+                                <input v-model="newMemberForm.date_adhesion" type="date" required class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-800 mb-1">Statut <span class="text-red-500">*</span></label>
+                                <select v-model="newMemberForm.statut_id" required class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 bg-white focus:ring-2 focus:ring-[#1B6B4A]">
+                                    <option v-for="st in props.statutsDisponibles" :key="st.id" :value="st.id">{{ st.code_statut }} - {{ st.description_statut || st.code_statut }}</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-800 mb-1">Mot de passe (optionnel)</label>
+                            <input v-model="newMemberForm.password" type="text" placeholder="Vide = Tontine2026!# (temporaire)" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
+                            <p class="text-[10px] text-gray-400 mt-1">Le membre devra changer ce mot de passe à la première connexion.</p>
                         </div>
 
                         <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
-                            <button
-                                type="button"
-                                @click="showCreateMemberModal = false"
-                                class="px-4 py-2 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg cursor-pointer"
-                            >
-                                Annuler
-                            </button>
-                            <button
-                                type="submit"
-                                :disabled="newMemberLoading"
-                                class="px-4 py-2 text-xs font-semibold text-white bg-[#1B6B4A] hover:bg-[#155A3E] rounded-lg disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
-                            >
-                                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-                                </svg>
+                            <button type="button" @click="showCreateMemberModal = false" class="px-4 py-2 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg cursor-pointer">Annuler</button>
+                            <button type="submit" :disabled="newMemberLoading" class="px-4 py-2 text-xs font-semibold text-white bg-[#1B6B4A] hover:bg-[#155A3E] rounded-lg disabled:opacity-50 flex items-center gap-1.5 cursor-pointer">
+                                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
                                 <span>{{ newMemberLoading ? 'Enregistrement...' : 'Enregistrer le membre' }}</span>
                             </button>
                         </div>
@@ -611,6 +611,10 @@ const props = defineProps({
         default: () => [],
     },
     modelesCautions: {
+        type: Array,
+        default: () => [],
+    },
+    typesPieces: {
         type: Array,
         default: () => [],
     },
@@ -891,18 +895,31 @@ function submit() {
 // Modal Création Membre en direct (Demande 9)
 const showCreateMemberModal = ref(false)
 const newMemberLoading = ref(false)
+const typesPiecesList = computed(() => (props.typesPieces && props.typesPieces.length > 0)
+    ? props.typesPieces
+    : [{ code_piece: 'CNI', nom_piece: "Carte Nationale d'Identité" }]
+)
+const defaultStatutId = computed(() => {
+    const actif = (props.statutsDisponibles || []).find(s => String(s.code_statut).toLowerCase() === 'actif')
+    return actif?.id ?? props.statutsDisponibles?.[0]?.id ?? null
+})
 const newMemberForm = ref({
     nom: '',
     prenom: '',
     telephone: '',
     email: '',
     adresse: '',
+    type_piece_identite: typesPiecesList.value[0]?.code_piece || 'CNI',
+    numero_piece_identite: '',
     date_adhesion: new Date().toISOString().split('T')[0],
-    statut: 'actif',
+    statut_id: defaultStatutId.value,
+    password: '',
 })
 
+const newMemberError = ref('')
 async function submitCreateMember() {
     newMemberLoading.value = true
+    newMemberError.value = ''
     try {
         const res = await fetch('/members', {
             method: 'POST',
@@ -910,19 +927,27 @@ async function submitCreateMember() {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
+                'X-XSRF-TOKEN': decodeURIComponent((document.cookie.match(/XSRF-TOKEN=([^;]+)/)||[])[1] || ''),
             },
+            credentials: 'same-origin',
             body: JSON.stringify(newMemberForm.value),
         })
 
-        const data = await res.json()
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+            const errs = data?.errors ? Object.values(data.errors).flat().join(' ') : (data?.message || 'Erreur lors de la création du membre.')
+            newMemberError.value = errs
+            return
+        }
         if (data && data.member) {
+            const statut = (props.statutsDisponibles || []).find(s => Number(s.id) === Number(data.member.statut_id))
             const newMember = {
                 id: data.member.id,
                 nom: `${data.member.prenom} ${data.member.nom}`,
                 telephone: data.member.telephone,
                 statut_id: data.member.statut_id || null,
-                statut_code: 'actif',
-                statut_nom: 'Actif',
+                statut_code: statut?.code_statut || 'actif',
+                statut_nom: statut?.description_statut || statut?.code_statut || 'Actif',
                 dans_cycle: false,
             }
             availableMembersList.value.unshift(newMember)
@@ -934,17 +959,46 @@ async function submitCreateMember() {
                 telephone: '',
                 email: '',
                 adresse: '',
+                type_piece_identite: typesPiecesList.value[0]?.code_piece || 'CNI',
+                numero_piece_identite: '',
                 date_adhesion: new Date().toISOString().split('T')[0],
-                statut: 'actif',
+                statut_id: defaultStatutId.value,
+                password: '',
             }
         }
     } catch (e) {
-        alert("Erreur lors de la création du membre.")
+        newMemberError.value = "Erreur lors de la création du membre."
     } finally {
         newMemberLoading.value = false
     }
 }
 
+const dateDebutPicker = ref(null)
+const dateDebutDisplay = ref(formatDateInput(form.date_debut))
+watch(() => form.date_debut, (v) => { dateDebutDisplay.value = formatDateInput(v) })
+function formatDateInput(value) {
+    if (!value) return ''
+    const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/)
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`
+    const dmy = String(value).match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+    if (dmy) return String(value)
+    return String(value)
+}
+function onDateDebutInput(value) {
+    const digits = String(value).replace(/\D/g, '').slice(0, 8)
+    let formatted = digits
+    if (digits.length > 4) formatted = `${digits.slice(0,2)}/${digits.slice(2,4)}/${digits.slice(4)}`
+    else if (digits.length > 2) formatted = `${digits.slice(0,2)}/${digits.slice(2)}`
+    dateDebutDisplay.value = formatted
+    const m = formatted.match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+    if (m) {
+        const iso = `${m[3]}-${m[2]}-${m[1]}`
+        const dt = new Date(`${iso}T00:00:00`)
+        if (!isNaN(dt.getTime()) && dt.getFullYear() === Number(m[3]) && dt.getMonth() + 1 === Number(m[2]) && dt.getDate() === Number(m[1])) form.date_debut = iso
+    } else if (!digits) { form.date_debut = '' }
+}
+function normalizeDateDebut() { dateDebutDisplay.value = formatDateInput(form.date_debut) }
+function openDateDebutPicker() { const el = dateDebutPicker.value; if (!el) return; if (typeof el.showPicker === 'function') el.showPicker(); else el.click() }
 function formatMoney(amount) {
     if (amount === undefined || amount === null) return '0'
     return amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')

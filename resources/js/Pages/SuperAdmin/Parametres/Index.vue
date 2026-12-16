@@ -131,12 +131,19 @@
 
             </div>
         </div>
+        <ConfirmModal :show="confirmState.show" :title="confirmState.title" :message="confirmState.message" :confirm-text="confirmState.confirmText" :is-danger="confirmState.isDanger" @confirm="confirmAction" @cancel="confirmState.show = false" />
     </SuperAdminLayout>
 </template>
 
 <script setup>
 import { router } from '@inertiajs/vue3'
+import { ref } from 'vue'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
+
+const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
+function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
+function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
 
 defineProps({
     roles: Array,
@@ -148,9 +155,13 @@ defineProps({
 })
 
 function toggle(type, item) {
-    const label = item.code_periodicite || item.code_statut || item.id
-    if (confirm(`Changer le statut de « ${label} » ?`)) {
-        router.post(`/super-admin/parametres/${type}/${item.id}/toggle`, {}, { preserveScroll: true })
-    }
+    const label = item.code_periodicite || item.code_statut || item.nom_statut || item.nom_devise || item.nom || item.id
+    askConfirm({
+        title: 'Changer le statut',
+        message: `Changer le statut de « ${label} » ?`,
+        confirmText: 'Confirmer',
+        isDanger: false,
+        action: () => router.post(`/super-admin/parametres/${type}/${item.id}/toggle`, {}, { preserveScroll: true }),
+    })
 }
 </script>

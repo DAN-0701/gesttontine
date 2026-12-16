@@ -19,9 +19,11 @@ use Modules\Association\Models\ModeleCaution;
 use Modules\Association\Models\MoyenPaiement;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\StatutMembre;
+use Modules\Association\Models\TypePieceIdentite;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Models\Penalites;
+use Modules\Cotisation\Services\PenaliteService;
 use Modules\Cycle\Models\Cycle;
 use Modules\Cycle\Models\CycleMembers;
 use Modules\Cycle\Models\Tours;
@@ -600,12 +602,19 @@ class CycleController extends Controller
         $statuts = $this->statutsMembresDisponibles($assocId);
         $aboInfo = $this->getAbonnementInfo($assocId);
         $deviseActive = Devise::activePourAssociation($assocId);
+        $typesPieces = TypePieceIdentite::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->where('association_id', $assocId)->orWhereNull('association_id');
+            })
+            ->where('statut', true)
+            ->get();
 
         return Inertia::render('Cycles/Create', [
             'membresDisponibles' => $this->membresDisponiblesPourCycle(),
             'membresDuCycle' => [],
             'statutsDisponibles' => $statuts,
             'statutsAutorisesDefaut' => $this->statutsAutorisesDefaut($statuts),
+            'typesPieces' => $typesPieces,
             'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
             'abonnementActifNom' => $aboInfo['abonnement_nom'],
             'deviseActive' => $this->formatDevise($deviseActive),
@@ -958,12 +967,20 @@ class CycleController extends Controller
             $cycle->devise_id = $deviseActive?->id;
         }
 
+        $typesPieces = TypePieceIdentite::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->where('association_id', $assocId)->orWhereNull('association_id');
+            })
+            ->where('statut', true)
+            ->get();
+
         return [
             'cycle' => $cycle,
             'membresDuCycle' => $membresDuCycle,
             'membresDisponibles' => $this->membresDisponiblesPourCycle($membresIds),
             'statutsDisponibles' => $statuts,
             'statutsAutorisesDefaut' => $statutsCycle,
+            'typesPieces' => $typesPieces,
             'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
             'abonnementActifNom' => $aboInfo['abonnement_nom'],
             'deviseActive' => $deviseCycle,
@@ -1130,9 +1147,9 @@ class CycleController extends Controller
 
                 // Réordonner les rangs des membres restants
                 $restants = CycleMembers::where('cycle_id', $cycle->id)->orderBy('rang')->get();
-                if ($restants->count() === 0) {
+                if ($restants->count() < 2) {
                     DB::rollBack();
-                    $msg = 'Impossible de démarrer le cycle : aucun membre restant n\'a réglé sa caution.';
+                    $msg = 'Impossible de démarrer le cycle : il faut au minimum 2 membres après retrait des cautions non réglées (restants : '.$restants->count().').';
 
                     return $request->wantsJson()
                         ? response()->json(['error' => $msg], 422)
@@ -1727,7 +1744,19 @@ class CycleController extends Controller
 
         foreach ($cyclesADemarrer as $cycle) {
             $participants = CycleMembers::where('cycle_id', $cycle->id)->orderBy('rang')->get();
-            if ($participants->count() == 0) {
+            if ($participants->count() < 2) {
+                $notifType = 'demarrage_bloque_min_membres_'.$cycle->id;
+                if (! Notification::where('type', $notifType)->exists()) {
+                    Notification::create([
+                        'association_id' => $cycle->association_id,
+                        'type' => $notifType,
+                        'titre' => "Démarrage bloqué : {$cycle->libelle}",
+                        'message' => "Le cycle « {$cycle->libelle} » ne peut pas démarrer car il faut au minimum 2 membres (actuellement {$participants->count()}).",
+                        'cycle_id' => $cycle->id,
+                        'lue' => false,
+                    ]);
+                }
+
                 continue;
             }
 
@@ -1815,12 +1844,26 @@ class CycleController extends Controller
         $toursEchus = Tours::where('statut', 'ouvert')
             ->whereNotNull('date_prevue')
             ->where('date_prevue', '<=', $today)
-            ->with('cycle')
+            ->with(['cycle.devise', 'cotisations.membre'])
             ->get();
 
         $count = 0;
+        $penaliteService = new PenaliteService;
 
         foreach ($toursEchus as $tour) {
+            $cycle = $tour->cycle;
+
+            // Avant clôture : marquer les impayés en retard et appliquer les pénalités automatiques.
+            foreach ($tour->cotisations as $cotisation) {
+                $reste = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
+                if ($reste > 0 && ! in_array($cotisation->statut, ['paye', 'payee', 'couverte_par_caution'])) {
+                    $cotisation->update(['statut' => 'en_retard']);
+                    if ($cycle) {
+                        $penaliteService->appliquerRetard($cotisation, $cycle, $tour);
+                    }
+                }
+            }
+
             // Clôturer le tour courant
             $tour->update(['statut' => 'ferme']);
 

@@ -31,10 +31,18 @@
         </div>
 
         <!-- 1. Top Navbar Identique à celle de l'Admin Association avec Recherche, Notifications et Profil -->
-        <header class="h-16 bg-white border-b border-gray-200 px-6 flex items-center justify-between">
+        <header class="h-16 bg-white border-b border-gray-200 px-4 sm:px-6 flex items-center justify-between gap-3">
             <!-- Logo / Brand Super Admin -->
-            <div class="flex items-center gap-6">
-                <Link href="/super-admin/dashboard" class="flex items-center gap-2 text-xl font-black text-[#1B6B4A]">
+            <div class="flex items-center gap-3 sm:gap-6 min-w-0">
+                <button
+                    type="button"
+                    class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 bg-gray-50 text-gray-600 hover:bg-white hover:text-[#1B6B4A]"
+                    aria-label="Ouvrir le menu"
+                    @click="showSidebar = true"
+                >
+                    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" /></svg>
+                </button>
+                <Link href="/super-admin/dashboard" class="flex items-center gap-2 text-lg sm:text-xl font-black text-[#1B6B4A] min-w-0">
                     <div class="w-8 h-8 rounded-lg bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-xs shadow-xs">
                         SA
                     </div>
@@ -45,7 +53,7 @@
                 </Link>
 
                 <!-- Champ de recherche menus Navbar -->
-                <div class="relative w-72 md:w-96">
+                <div class="relative hidden md:block w-72 md:w-96">
                     <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
                         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -175,9 +183,20 @@
         </div>
 
         <!-- Main Body: Sidebar + Content -->
-        <div class="flex flex-1">
-            <aside class="w-64 bg-[#EAEBE6] border-r border-gray-300 flex flex-col justify-between p-4 shrink-0">
-                <nav class="space-y-1">
+        <div class="flex flex-1 min-w-0">
+            <div v-if="showSidebar" class="fixed inset-0 bg-black/40 z-40 lg:hidden" @click="showSidebar = false"></div>
+            <aside :class="[
+                'w-64 bg-[#EAEBE6] border-r border-gray-300 flex flex-col p-4 shrink-0',
+                'fixed inset-y-0 left-0 z-50 transform transition-transform duration-200 lg:static lg:translate-x-0 lg:z-auto',
+                showSidebar ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+            ]">
+                <div class="lg:hidden flex items-center justify-between mb-3 pb-3 border-b border-gray-300 shrink-0">
+                    <span class="text-xs font-bold text-gray-600 uppercase tracking-wider">Menu</span>
+                    <button type="button" class="p-1.5 rounded-lg text-gray-500 hover:bg-[#DFE1DC]" aria-label="Fermer le menu" @click="showSidebar = false">
+                        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+                    </button>
+                </div>
+                <nav class="space-y-1 flex-1 overflow-y-auto">
                     <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wider px-3 mb-2">Supervision SaaS</p>
 
                     <Link
@@ -207,7 +226,7 @@
                 </div>
             </aside>
 
-            <main class="flex-1 p-8 overflow-y-auto">
+            <main class="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto min-w-0">
                 <div v-if="$page.props.flash?.success" class="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
                     {{ $page.props.flash.success }}
                 </div>
@@ -307,6 +326,7 @@ function isActive(href) {
 }
 
 const openGroups = ref({})
+const showSidebar = ref(false)
 
 const activeGroupKey = computed(() =>
     menuGroups.find((group) => group.items.some((item) => isActive(item.href)))?.key ?? null
@@ -323,6 +343,7 @@ function toggleGroup(key) {
 watch(
     () => [page.url, activeGroupKey.value],
     () => {
+        showSidebar.value = false
         const key = activeGroupKey.value
         if (key && !openGroups.value[key]) {
             openGroups.value = { ...openGroups.value, [key]: true }

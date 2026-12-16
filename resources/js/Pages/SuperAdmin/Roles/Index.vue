@@ -223,6 +223,8 @@
                 </div>
             </div>
         </div>
+        <ConfirmModal :show="confirmState.show" :title="confirmState.title" :message="confirmState.message" :confirm-text="confirmState.confirmText" :is-danger="confirmState.isDanger" @confirm="confirmAction" @cancel="confirmState.show = false" />
+
     </SuperAdminLayout>
 </template>
 
@@ -231,6 +233,7 @@ import { ref, computed } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import { Shield, Plus, Pencil, Ban, CheckCircle2, ChevronDown, Save, X, Trash2 } from 'lucide-vue-next'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
 import { groupPermissionsList } from '@/utils/permissions'
 
 const props = defineProps({
@@ -239,6 +242,9 @@ const props = defineProps({
 })
 
 const showModal = ref(false)
+const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
+function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
+function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
 const editingRole = ref(null)
 const expandedGroups = ref({})
 const expandedCards = ref({})
@@ -324,8 +330,12 @@ function toggleRole(role) {
 }
 
 function supprimerRole(role) {
-    if (confirm(`Supprimer le rôle global « ${role.nom} » ? (suppression logique)`)) {
-        router.post(`/super-admin/roles/${role.id}/supprimer`, {}, { preserveScroll: true })
-    }
+    askConfirm({
+        title: 'Supprimer le rôle',
+        message: `Supprimer le rôle global « ${role.nom} » ? (suppression logique)`,
+        confirmText: 'Supprimer',
+        isDanger: true,
+        action: () => router.post(`/super-admin/roles/${role.id}/supprimer`, {}, { preserveScroll: true }),
+    })
 }
 </script>

@@ -137,6 +137,8 @@
                 </div>
             </div>
         </div>
+        <ConfirmModal :show="confirmState.show" :title="confirmState.title" :message="confirmState.message" :confirm-text="confirmState.confirmText" :is-danger="confirmState.isDanger" @confirm="confirmAction" @cancel="confirmState.show = false" />
+
     </SuperAdminLayout>
 </template>
 
@@ -144,6 +146,7 @@
 import { ref } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
 import { formatDateFr, formatDateTimeFr } from '@/utils/date'
 
 defineProps({
@@ -152,6 +155,9 @@ defineProps({
 })
 
 const showModal = ref(false)
+const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
+function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
+function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
 const edite = ref(null)
 
 const form = useForm({
@@ -195,20 +201,32 @@ function submit() {
 }
 
 function toggleStatut(u) {
-    if (confirm(`Changer le statut de ${u.name} ?`)) {
-        router.post(`/super-admin/super-admins/${u.id}/toggle`, {}, { preserveScroll: true })
-    }
+    askConfirm({
+        title: 'Changer le statut',
+        message: `Changer le statut de ${u.name} ?`,
+        confirmText: 'Confirmer',
+        isDanger: false,
+        action: () => router.post(`/super-admin/super-admins/${u.id}/toggle`, {}, { preserveScroll: true }),
+    })
 }
 
 function supprimer(u) {
-    if (confirm(`Supprimer définitivement le compte de ${u.name} ? (suppression logique)`)) {
-        router.post(`/super-admin/super-admins/${u.id}/supprimer`, {}, { preserveScroll: true })
-    }
+    askConfirm({
+        title: 'Supprimer le compte',
+        message: `Supprimer définitivement le compte de ${u.name} ? (suppression logique)`,
+        confirmText: 'Supprimer',
+        isDanger: true,
+        action: () => router.post(`/super-admin/super-admins/${u.id}/supprimer`, {}, { preserveScroll: true }),
+    })
 }
 
 function restaurer(u) {
-    if (confirm(`Restaurer le compte de ${u.name} ?`)) {
-        router.post(`/super-admin/super-admins/${u.id}/restaurer`, {}, { preserveScroll: true })
-    }
+    askConfirm({
+        title: 'Restaurer le compte',
+        message: `Restaurer le compte de ${u.name} ?`,
+        confirmText: 'Restaurer',
+        isDanger: false,
+        action: () => router.post(`/super-admin/super-admins/${u.id}/restaurer`, {}, { preserveScroll: true }),
+    })
 }
 </script>

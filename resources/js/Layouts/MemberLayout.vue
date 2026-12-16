@@ -3,7 +3,15 @@
         <!-- 1. Top Navbar (Identique aux autres espaces : Recherche + Notifications + ProfileDropdown) -->
         <header class="h-16 bg-white border-b border-gray-200 px-6 flex items-center justify-between sticky top-0 z-40">
             <!-- Logo / Brand & Champ de recherche -->
-            <div class="flex items-center gap-6">
+            <div class="flex items-center gap-3 sm:gap-6 min-w-0">
+                <button
+                    type="button"
+                    class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 bg-gray-50 text-gray-600 hover:bg-white hover:text-[#1B6B4A]"
+                    aria-label="Ouvrir le menu"
+                    @click="showSidebar = true"
+                >
+                    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" /></svg>
+                </button>
                 <Link href="/membre/dashboard" class="flex items-center gap-2 text-xl font-bold text-[#1B6B4A]">
                     <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -135,9 +143,20 @@
         </header>
 
         <!-- Main Body: Sidebar + Content -->
-        <div class="flex flex-1">
-            <aside class="w-64 bg-[#EAEBE6] border-r border-gray-300 flex flex-col justify-between p-4 shrink-0">
-                <nav class="space-y-1.5">
+        <div class="flex flex-1 min-w-0">
+            <div v-if="showSidebar" class="fixed inset-0 bg-black/40 z-40 lg:hidden" @click="showSidebar = false"></div>
+            <aside :class="[
+                'w-64 bg-[#EAEBE6] border-r border-gray-300 flex flex-col p-4 shrink-0',
+                'fixed inset-y-0 left-0 z-50 transform transition-transform duration-200 lg:static lg:translate-x-0 lg:z-auto',
+                showSidebar ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+            ]">
+                <div class="lg:hidden flex items-center justify-between mb-3 pb-3 border-b border-gray-300 shrink-0">
+                    <span class="text-xs font-bold text-gray-600 uppercase tracking-wider">Menu</span>
+                    <button type="button" class="p-1.5 rounded-lg text-gray-500 hover:bg-[#DFE1DC]" aria-label="Fermer le menu" @click="showSidebar = false">
+                        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+                    </button>
+                </div>
+                <nav class="space-y-1.5 flex-1 overflow-y-auto">
                     <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wider px-3 mb-2">Mon Espace</p>
 
                     <Link
@@ -156,12 +175,12 @@
                     </Link>
                 </nav>
 
-                <div class="pt-4 border-t border-gray-300 text-center">
+                <div class="pt-4 border-t border-gray-300 text-center shrink-0 mt-4">
                     <p class="text-[11px] text-gray-500">GestTontine Espace Participant</p>
                 </div>
             </aside>
 
-            <main class="flex-1 p-8 overflow-y-auto">
+            <main class="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto min-w-0">
                 <div v-if="$page.props.flash?.success" class="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
                     {{ $page.props.flash.success }}
                 </div>
@@ -176,7 +195,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
 import { LayoutDashboard, RefreshCw, Receipt, ShieldCheck, AlertTriangle, Bell, X } from 'lucide-vue-next'
 import ProfileDropdown from '@/Components/ProfileDropdown.vue'
@@ -201,6 +220,7 @@ function isActive(href) {
 
 const navSearch = ref('')
 const showSearchDropdown = ref(false)
+const showSidebar = ref(false)
 const showNotifsDropdown = ref(false)
 const notifications = ref([])
 const notifNonLues = ref(0)
@@ -215,6 +235,7 @@ const filteredNavItems = computed(() => {
 function selectMenuItem(item) {
     navSearch.value = ''
     showSearchDropdown.value = false
+    showSidebar.value = false
     router.visit(item.href)
 }
 
@@ -312,6 +333,7 @@ function handleClickOutside(e) {
 }
 
 let notifInterval = null
+watch(() => page.url, () => { showSidebar.value = false; showNotifsDropdown.value = false; showSearchDropdown.value = false })
 onMounted(() => {
     fetchNotifications()
     notifInterval = setInterval(fetchNotifications, 60000)

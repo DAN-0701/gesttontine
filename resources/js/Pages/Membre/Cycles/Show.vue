@@ -98,10 +98,10 @@
                                     >
                                         <span>{{ getCotisationStatusText(m, t) }}</span>
                                         <span
-                                            v-if="getCotisationReste(m, t) > 0 && t.statut === 'ouvert'"
+                                            v-if="getCotisationReste(m, t) > 0"
                                             class="text-[10px] font-normal opacity-90 mt-0.5"
                                         >
-                                            {{ formatMontant(getCotisationReste(m, t)) }}
+                                            Reste: {{ formatMontant(getCotisationReste(m, t)) }} {{ cycle?.devise_symbole || cycle?.devise?.symbole || 'FCFA' }}
                                         </span>
 
                                         <!-- Bouton Payer uniquement sur ma propre ligne -->
@@ -133,10 +133,10 @@
             <!-- MODAL DE PAIEMENT EN LIGNE (Design uniforme Admin / Membre avec pied fixe) -->
             <div
                 v-if="showPaymentModal"
-                class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in duration-150"
+                class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-xs animate-in fade-in duration-150"
                 @click.self="showPaymentModal = false"
             >
-                <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+                <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[calc(100dvh-1.5rem)] sm:max-h-[90vh] flex flex-col overflow-hidden my-auto">
                     <!-- En-tête fixe -->
                     <div class="px-6 pt-5 pb-3 border-b border-gray-100 flex items-center justify-between shrink-0">
                         <div>
@@ -157,7 +157,7 @@
                     </div>
 
                     <!-- Corps scrollable -->
-                    <div class="px-6 py-4 overflow-y-auto flex-1 space-y-4">
+                    <div class="px-4 sm:px-6 py-4 overflow-y-auto flex-1 min-h-0 space-y-4">
                         <!-- Encarts montants (identiques au modal Admin) -->
                         <div class="grid grid-cols-2 gap-3">
                             <div class="bg-gray-50 p-3 rounded-xl border border-gray-100">
@@ -259,7 +259,7 @@
                     </div>
 
                     <!-- Pied fixe (toujours visible à l'écran) -->
-                    <div class="px-6 py-4 border-t border-gray-100 bg-white flex items-center gap-3 shrink-0">
+                    <div class="px-4 sm:px-6 py-3 sm:py-4 border-t border-gray-100 bg-white flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 shrink-0">
                         <button
                             type="button"
                             @click="confirmerPaiement"
@@ -279,7 +279,7 @@
                         <button
                             type="button"
                             @click="showPaymentModal = false"
-                            class="px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-semibold rounded-lg cursor-pointer"
+                            class="w-full sm:w-auto px-4 py-2.5 border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-semibold rounded-lg cursor-pointer"
                         >
                             Fermer
                         </button>
@@ -350,20 +350,33 @@ function getCotisationReste(membre, tour) {
 
 function getCotisationStatusText(membre, tour) {
     const c = getCotisation(membre, tour)
-    if (!c) return (tour.is_retard_applicable && tour.statut === 'ouvert') ? 'En retard' : 'En attente'
-    if (c.statut === 'couverte_par_caution') return 'Couvert (Caution)'
-    if (c.statut === 'paye' || c.statut === 'payee') return 'Payé'
-    if (c.statut === 'partielle' || c.statut === 'partiel') return 'Partiel'
-    if (c.reste_du > 0 && tour.statut === 'ouvert' && tour.is_retard_applicable) return 'En retard'
-    return 'En attente'
+    const reste = getCotisationReste(membre, tour)
+    const tourTermine = ['termine', 'ferme', 'cloture', 'cloturé'].includes(String(tour.statut || '').toLowerCase())
+
+    if (c && c.statut === 'couverte_par_caution') return 'Couvert (Caution)'
+    if (c && (c.statut === 'paye' || c.statut === 'payee')) return 'Payé'
+    if (c && (c.statut === 'partielle' || c.statut === 'partiel')) {
+        return (tourTermine || tour.is_retard_applicable) ? 'Partiel (en retard)' : 'Partiel'
+    }
+    if (reste > 0 && (tourTermine || (tour.statut === 'ouvert' && tour.is_retard_applicable))) {
+        return 'Impayé'
+    }
+    if (!c) return (tour.statut === 'ouvert' && tour.is_retard_applicable) ? 'En retard' : 'En attente'
+    if (tour.statut === 'ouvert') return 'En attente'
+    return 'Non payé'
 }
 
 function getCotisationClass(membre, tour) {
     const c = getCotisation(membre, tour)
+    const reste = getCotisationReste(membre, tour)
+    const tourTermine = ['termine', 'ferme', 'cloture', 'cloturé'].includes(String(tour.statut || '').toLowerCase())
+
     if (c && c.statut === 'couverte_par_caution') return 'bg-purple-50 text-purple-800 border border-purple-200'
     if (c && (c.statut === 'paye' || c.statut === 'payee')) return 'bg-[#E2F2E9] text-[#1B6B4A]'
+    if (reste > 0 && (tourTermine || (tour.statut === 'ouvert' && tour.is_retard_applicable))) {
+        return 'bg-red-50 text-red-700 border border-red-200'
+    }
     if (c && (c.statut === 'partielle' || c.statut === 'partiel')) return 'bg-blue-50 text-blue-700 border border-blue-200'
-    if (tour.statut === 'ouvert' && tour.is_retard_applicable && getCotisationReste(membre, tour) > 0) return 'bg-red-50 text-red-700 border border-red-200'
     if (tour.statut === 'ouvert') return 'bg-amber-50 text-amber-800 border border-amber-200'
     return 'bg-[#F0F0EC] text-gray-600'
 }

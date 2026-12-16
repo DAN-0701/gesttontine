@@ -221,6 +221,7 @@
             />
 
             <!-- Confirmation Modal Card (Demande 4) -->
+            <AlertModal :show="alertState.show" :title="alertState.title" :message="alertState.message" :is-danger="alertState.isDanger" @close="alertState.show = false" />
             <ConfirmModal
                 :show="confirmData.show"
                 :title="confirmData.title"
@@ -289,6 +290,7 @@ import { ref, computed } from 'vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
+import AlertModal from '@/Components/AlertModal.vue'
 import Pagination from '@/Components/Pagination.vue'
 import { formatDateFr } from '@/utils/date'
 
@@ -367,6 +369,9 @@ const canCloseCycle = computed(() => {
 })
 
 // Confirmation Card (Demande 4)
+const alertState = ref({ show:false, title:'Information', message:'', isDanger:false })
+function showAlert(message, {title='Information', isDanger=false}={}){ alertState.value={show:true,title,message,isDanger} }
+
 const confirmData = ref({
     show: false,
     title: '',
@@ -408,7 +413,7 @@ async function askDemarrerCycle(cycle) {
         } else if (data.redirect) {
             router.visit(data.redirect)
         } else if (data.error) {
-            alert(data.error)
+            showAlert(data.error, { title: 'Action impossible', isDanger: true })
         } else {
             router.reload()
         }

@@ -208,18 +208,21 @@
         ? \Carbon\Carbon::parse($paiement->date_paiement)->format('d/m/Y')
         : '—';
     $montant = (float) $paiement->montant;
-    $deviseSymbole = $cycle?->devise_symbole_affiche ?: 'FCFA';
+    $deviseSymbole = $cycle?->devise_symbole_affiche ?: ($cycle?->devise?->symbole ?: 'FCFA');
     $montantFormate = number_format($montant, 0, ',', ' ') . ' ' . $deviseSymbole;
     $nomMembre = $membre ? trim(($membre->prenom ?? '') . ' ' . ($membre->nom ?? '')) : '—';
     $mode = $paiement->mode ?: ($paiement->moyenPaiement?->nom_paiement ?? '—');
     $enregistrePar = $paiement->enregistrePar?->name ?? 'Paiement en ligne';
     $initiales = mb_substr($association?->nom ?? 'A', 0, 2);
     $logoUrl = $association?->logo_url;
-    $libelleType = [
-        'normal' => 'Paiement de cotisation',
-        'anticipe_partiel' => 'Paiement anticipé (partiel)',
-        'anticipe_total' => 'Paiement anticipé (total)',
-    ][$paiement->type_paiement] ?? 'Paiement de cotisation';
+
+    $montantAttendu = (float) ($montantAttendu ?? ($cotisation?->montant_attendu ?? 0));
+    $totalPayeCotisation = (float) ($totalPayeCotisation ?? ($cotisation?->montant_paye ?? $montant));
+    $resteDu = max(0, (float) ($resteDu ?? ($montantAttendu - $totalPayeCotisation)));
+    $estSolde = $resteDu <= 0.00001;
+    $libelleType = $estSolde ? 'Paiement de cotisation (total)' : 'Paiement de cotisation (partiel)';
+    $statutPaiement = $statutPaiement ?? ($estSolde ? 'Soldé (total)' : 'Partiel');
+    $paiementsCotisation = collect($paiementsCotisation ?? [])->sortBy([['date_paiement', 'asc'], ['id', 'asc']])->values();
 @endphp
 
 <div class="toolbar">
@@ -304,9 +307,60 @@
         </table>
 
         <div class="total-row">
-            <div class="label">Montant total réglé</div>
+            <div class="label">Montant de ce paiement</div>
             <div class="value">{{ $montantFormate }}</div>
         </div>
+
+        <div class="meta-grid" style="margin-top:14px;">
+            <div class="box">
+                <h3>Situation de la cotisation</h3>
+                <p><span class="k">Montant attendu :</span> <strong>{{ number_format($montantAttendu, 0, ',', ' ') }} {{ $deviseSymbole }}</strong></p>
+                <p><span class="k">Total payé :</span> <strong>{{ number_format($totalPayeCotisation, 0, ',', ' ') }} {{ $deviseSymbole }}</strong></p>
+                <p><span class="k">Reste à payer :</span> <strong>{{ number_format($resteDu, 0, ',', ' ') }} {{ $deviseSymbole }}</strong></p>
+            </div>
+            <div class="box">
+                <h3>Statut du paiement</h3>
+                <p><span class="k">Type :</span> <strong>{{ $libelleType }}</strong></p>
+                <p><span class="k">Statut cotisation :</span> <strong>{{ $statutPaiement }}</strong></p>
+                <p><span class="k">Nombre de paiements :</span> <strong>{{ $paiementsCotisation->count() }}</strong></p>
+            </div>
+        </div>
+
+        @if($paiementsCotisation->count() > 0)
+        <div style="margin-top:10px;">
+            <h3 style="margin:0 0 8px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#1B6B4A;">Historique des paiements de cette cotisation</h3>
+            <table class="detail">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Date</th>
+                        <th>Référence</th>
+                        <th>Mode</th>
+                        <th>Statut</th>
+                        <th style="text-align:right;">Montant</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($paiementsCotisation as $idx => $p)
+                        @php
+                            $pRef = $p->reference ?: ('REC-' . str_pad((string) $p->id, 6, '0', STR_PAD_LEFT));
+                            $pDate = $p->date_paiement ? \Carbon\Carbon::parse($p->date_paiement)->format('d/m/Y') : '-';
+                            $pMode = $p->mode ?: ($p->moyenPaiement?->nom_paiement ?? '-');
+                            $isCurrent = (int) $p->id === (int) $paiement->id;
+                        @endphp
+                        <tr style="{{ $isCurrent ? 'background:#f0fdf7;' : '' }}">
+                            <td>{{ $idx + 1 }}</td>
+                            <td>{{ $pDate }}</td>
+                            <td>{{ $pRef }} @if($isCurrent)<span style="color:#1B6B4A;font-weight:700;">(ce reçu)</span>@endif</td>
+                            <td>{{ $pMode }}</td>
+                            <td>{{ $p->annule ? 'Annulé' : 'Validé' }}</td>
+                            <td class="amount" style="text-align:right;">{{ number_format((float) $p->montant, 0, ',', ' ') }} {{ $deviseSymbole }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+        @endif
 
         @if($paiement->commentaire)
             <div class="note"><strong>Observation :</strong> {{ $paiement->commentaire }}</div>

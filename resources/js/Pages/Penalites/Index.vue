@@ -273,6 +273,7 @@
                 </div>
             </div>
         </div>
+        <ConfirmModal :show="confirmState.show" :title="confirmState.title" :message="confirmState.message" :confirm-text="confirmState.confirmText" :is-danger="confirmState.isDanger" @confirm="confirmAction" @cancel="confirmState.show = false" />
     </AppLayout>
 </template>
 
@@ -281,6 +282,7 @@ import { computed, ref, watch } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import Pagination from '@/Components/Pagination.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
 
 const props = defineProps({
     penalites: { type: [Array, Object], default: () => [] },
@@ -296,6 +298,10 @@ const props = defineProps({
 const penalitesList = computed(() =>
     Array.isArray(props.penalites) ? props.penalites : (props.penalites?.data || [])
 )
+
+const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
+function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
+function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
 
 const filtres = [
     { value: 'tous', label: 'Toutes' },
@@ -402,8 +408,7 @@ function submitApply() {
 }
 
 function payer(penalite) {
-    if (!window.confirm('Confirmer le règlement de cette pénalité ?')) return
-    router.post(`/penalites/${penalite.id}/payer`, {}, { preserveScroll: true })
+    askConfirm({ title:'Confirmer le règlement', message:'Confirmer le règlement de cette pénalité ?', confirmText:'Confirmer', isDanger:false, action: () => router.post(`/penalites/${penalite.id}/payer`, {}, { preserveScroll: true }) })
 }
 
 function openCancel(penalite) {

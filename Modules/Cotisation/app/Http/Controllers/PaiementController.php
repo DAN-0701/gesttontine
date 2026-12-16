@@ -422,7 +422,9 @@ class PaiementController extends Controller
     {
         $paiement->load([
             'cotisation.membre',
-            'cotisation.tour.cycle',
+            'cotisation.tour.cycle.devise',
+            'cotisation.paiements' => fn ($q) => $q->where('annule', false)->orderBy('date_paiement')->orderBy('id'),
+            'cotisation.paiements.moyenPaiement',
             'moyenPaiement',
             'enregistrePar',
             'association',
@@ -456,6 +458,11 @@ class PaiementController extends Controller
             ? Charte::where('association_id', $assocId)->first()
             : null;
 
+        $paiementsCotisation = $cotisation?->paiements ?? collect();
+        $totalPayeCotisation = $paiementsCotisation->sum('montant');
+        $montantAttendu = (float) ($cotisation?->montant_attendu ?? 0);
+        $resteDu = max(0, $montantAttendu - (float) $totalPayeCotisation);
+
         return view('recu.paiement', [
             'paiement' => $paiement,
             'cotisation' => $cotisation,
@@ -464,6 +471,10 @@ class PaiementController extends Controller
             'association' => $association,
             'charte' => $charte,
             'autoPrint' => $request->boolean('print'),
+            'paiementsCotisation' => $paiementsCotisation,
+            'totalPayeCotisation' => $totalPayeCotisation,
+            'montantAttendu' => $montantAttendu,
+            'resteDu' => $resteDu,
         ]);
     }
 

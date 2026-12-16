@@ -225,15 +225,16 @@
                                     >
                                         <span>{{ getCotisationStatusText(m, t) }}</span>
                                         <span
-                                            v-if="getCotisationReste(m, t) > 0 && t.statut === 'ouvert'"
+                                            v-if="getCotisationReste(m, t) > 0"
                                             class="text-[10px] font-normal opacity-90 mt-0.5"
                                         >
-                                            {{ formatMoney(getCotisationReste(m, t)) }}
+                                            Reste: {{ formatMoney(getCotisationReste(m, t)) }} {{ currencyLabel }}
                                         </span>
 
-                                        <!-- Boutons Payer (bloqué si soldé) + Annuler à côté -->
-                                        <div v-if="t.statut === 'ouvert'" class="mt-1.5 flex items-center justify-center gap-1 flex-wrap">
+                                        <!-- Boutons Payer (tour ouvert) / Annuler (paiements existants) -->
+                                        <div v-if="t.statut === 'ouvert' || (canCancel && getActivePayments(m, t).length > 0)" class="mt-1.5 flex items-center justify-center gap-1 flex-wrap">
                                             <button
+                                                v-if="t.statut === 'ouvert'"
                                                 type="button"
                                                 :disabled="!canRecordPayment || getCotisationReste(m, t) <= 0"
                                                 @click="canRecordPayment && getCotisationReste(m, t) > 0 && handleCellClick(m, t)"
@@ -525,6 +526,7 @@
             </div>
 
             <!-- Confirmation Modal Card (Demande 4) -->
+            <AlertModal :show="alertState.show" :title="alertState.title" :message="alertState.message" :is-danger="alertState.isDanger" @close="alertState.show = false" />
             <ConfirmModal
                 :show="confirmData.show"
                 :title="confirmData.title"
@@ -662,6 +664,7 @@ import { ref, computed } from 'vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
+import AlertModal from '@/Components/AlertModal.vue'
 import { formatDateFr } from '@/utils/date'
 
 const props = defineProps({
@@ -999,7 +1002,7 @@ function handleCellClick(membre, tour) {
 function submitPayment() {
     if (paymentForm.value.mode_anticipation === 'un_tour') {
         if (!activeCotisation.value?.id) {
-            alert("Cotisation introuvable pour ce membre sur ce tour.")
+            showAlert("Cotisation introuvable pour ce membre sur ce tour.", { title: 'Paiement impossible', isDanger: true })
             return
         }
 
@@ -1040,6 +1043,9 @@ function submitPayment() {
 }
 
 // Clôturer Tour avec Modal Card (Demande 4)
+const alertState = ref({ show:false, title:'Information', message:'', isDanger:false })
+function showAlert(message, {title='Information', isDanger=false}={}){ alertState.value={show:true,title,message,isDanger} }
+
 const confirmData = ref({
     show: false,
     title: '',
@@ -1157,9 +1163,7 @@ function swapMemberRang(membre, direction) {
 }
 
 function relancerCycle() {
-    if (confirm('Relancer ce cycle terminé ? Vous pourrez vérifier les montants et la devise active avant de créer la nouvelle édition.')) {
-        router.get(`/cycles/${props.cycle.id}/relancer-form`)
-    }
+    confirmData.value = { show:true, title:'Relancer le cycle', message:"Relancer ce cycle terminé ? Vous pourrez vérifier les montants et la devise active avant de créer la nouvelle édition.", confirmText:'Relancer', isDanger:false, action: () => router.post(`/cycles/${props.cycle.id}/relancer`) }
 }
 
 function formatMoney(amount) {

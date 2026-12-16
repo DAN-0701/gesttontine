@@ -202,6 +202,7 @@
                 </div>
             </div>
         </div>
+        <ConfirmModal :show="confirmState.show" :title="confirmState.title" :message="confirmState.message" :confirm-text="confirmState.confirmText" :is-danger="confirmState.isDanger" @confirm="confirmAction" @cancel="confirmState.show = false" />
     </AppLayout>
 </template>
 
@@ -209,6 +210,7 @@
 import { computed, ref } from 'vue'
 import { router, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
 
 const props = defineProps({
     parametres: { type: Array, default: () => [] },
@@ -222,6 +224,9 @@ const tabs = [
 
 const activeTab = ref('action')
 const showModal = ref(false)
+const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
+function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
+function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
 const editing = ref(null)
 
 const form = useForm({
@@ -290,7 +295,13 @@ function toggle(parametre) {
 }
 
 function supprimer(parametre) {
-    if (!window.confirm(`Supprimer le paramètre « ${parametre.nom} » ?`)) return
-    router.post(`/administration/parametres-penalites/${parametre.id}/supprimer`, {}, { preserveScroll: true })
+    const label = parametre.nom || 'cet élément'
+    askConfirm({
+        title: 'Confirmer la suppression',
+        message: `Supprimer « ${label} » ?`,
+        confirmText: 'Supprimer',
+        isDanger: true,
+        action: () => router.post(`/administration/parametres-penalites/${parametre.id}/supprimer`, {}, { preserveScroll: true }),
+    })
 }
 </script>

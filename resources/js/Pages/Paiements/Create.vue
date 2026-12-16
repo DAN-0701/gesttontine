@@ -111,6 +111,7 @@
                     </button>
                 </div>
             </form>
+            <AlertModal :show="alertState.show" :title="alertState.title" :message="alertState.message" :is-danger="alertState.isDanger" @close="alertState.show = false" />
         </div>
     </AppLayout>
 </template>
@@ -119,6 +120,7 @@
 import { computed } from 'vue'
 import { useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import AlertModal from '@/Components/AlertModal.vue'
 
 const props = defineProps({
     cotisation: Object,
@@ -141,6 +143,9 @@ const moyensList = computed(() => {
     ]
 })
 
+const alertState = ref({ show:false, title:'Information', message:'', isDanger:false })
+function showAlert(message, {title='Information', isDanger=false}={}){ alertState.value={show:true,title,message,isDanger} }
+
 const form = useForm({
     cotisation_id: props.cotisation?.id || null,
     montant: props.cotisation?.reste_du || 10000,
@@ -155,7 +160,7 @@ function submit() {
     if (props.cotisation?.id) {
         form.post(`/cotisations/${props.cotisation.id}/paiement`)
     } else {
-        alert('Paiement enregistré !')
+        showAlert('Paiement enregistré.', { title: 'Paiement' })
     }
 }
 

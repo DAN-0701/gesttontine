@@ -157,6 +157,8 @@ class PenaliteController extends Controller
         $validated = $request->validate([
             'membre_id' => 'required|integer|exists:members,id',
             'regle_penalite_id' => 'required|integer|exists:regles_penalites,id',
+            'cycle_id' => 'nullable|integer|exists:cycles,id',
+            'tour_id' => 'nullable|integer|exists:tours,id',
             'cotisation_id' => 'nullable|integer|exists:cotisations,id',
             'montant' => 'nullable|numeric|min:0',
             'date_application' => 'nullable|date',

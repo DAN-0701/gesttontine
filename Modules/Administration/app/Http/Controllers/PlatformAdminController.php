@@ -187,9 +187,15 @@ class PlatformAdminController extends Controller
     {
         $this->checkSuperAdmin();
 
-        $cle->update(['statut' => 'revoque']);
+        if ($cle->statut === 'revoquee') {
+            return back()->with('success', 'Cette clé est déjà révoquée.');
+        }
 
-        $this->journaliser('revocation_cle', $cle->id, ['statut' => 'revoque'], 'CleAcces');
+        $cle->update([
+            'statut' => 'revoquee',
+        ]);
+
+        $this->journaliser('revocation_cle', $cle->id, ['statut' => 'revoquee'], 'CleAcces');
 
         return back()->with('success', 'Clé d\'accès révoquée avec succès.');
     }
@@ -1248,7 +1254,7 @@ class PlatformAdminController extends Controller
             MailNotification::route('mail', $validated['email'])
                 ->notify(new SubscriptionAccessKeyNotification($cle->cle));
         } catch (\Throwable $e) {
-            Log::info("Clé souscription entreprise pour {$validated['email']} : {$cle->cle}");
+            Log::warning("Échec d'envoi de la clé de souscription pour {$validated['email']} : {$e->getMessage()}");
         }
 
         Notification::create([
@@ -1272,7 +1278,7 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', "Souscription enregistrée. Clé {$cle->cle} générée et envoyée à {$validated['email']}.");
+        return back()->with('success', "Souscription enregistrée. La clé d'activation a été envoyée à {$validated['email']}.");
     }
 
     public function renvoyerCleSouscription(Request $request, SouscriptionAbonnement $souscription)
@@ -1288,13 +1294,15 @@ class PlatformAdminController extends Controller
             MailNotification::route('mail', $souscription->email)
                 ->notify(new SubscriptionAccessKeyNotification($souscription->cleAcces->cle));
         } catch (\Throwable $e) {
-            Log::info("Renvoi clé pour {$souscription->email} : {$souscription->cleAcces->cle}");
+            Log::warning("Échec du renvoi de clé pour {$souscription->email} : {$e->getMessage()}");
+
+            return back()->with('error', "Impossible d'envoyer la clé à {$souscription->email}. Vérifiez la configuration email puis réessayez.");
         }
 
         Notification::create([
             'type' => 'cle_envoyee',
             'titre' => 'Clé d\'activation renvoyée',
-            'message' => "La clé {$souscription->cleAcces->cle} a été renvoyée à {$souscription->email}.",
+            'message' => "La clé d'activation a été renvoyée à {$souscription->email}.",
             'lue' => false,
         ]);
 
@@ -1311,7 +1319,7 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', "Clé {$souscription->cleAcces->cle} renvoyée à {$souscription->email}.");
+        return back()->with('success', "La clé d'activation a été renvoyée à {$souscription->email}.");
     }
 
     public function regenererCleSouscription(Request $request, SouscriptionAbonnement $souscription)
@@ -1346,7 +1354,7 @@ class PlatformAdminController extends Controller
         Notification::create([
             'type' => 'cle_generee',
             'titre' => 'Nouvelle clé régénérée',
-            'message' => "La clé {$nouvelleCle->cle} a été régénérée pour {$souscription->email}.",
+            'message' => "Une nouvelle clé d'activation a été régénérée pour {$souscription->email}.",
             'lue' => false,
         ]);
 
@@ -1363,10 +1371,12 @@ class PlatformAdminController extends Controller
             MailNotification::route('mail', $souscription->email)
                 ->notify(new SubscriptionAccessKeyNotification($nouvelleCle->cle));
         } catch (\Throwable $e) {
-            Log::info("Clé régénérée pour {$souscription->email} : {$nouvelleCle->cle}");
+            Log::warning("Échec d'envoi de la nouvelle clé pour {$souscription->email} : {$e->getMessage()}");
+
+            return back()->with('error', "La nouvelle clé a été générée, mais son envoi à {$souscription->email} a échoué. Vérifiez la configuration email puis utilisez \"Renvoyer la clé\".");
         }
 
-        return back()->with('success', "Nouvelle clé {$nouvelleCle->cle} générée et envoyée à {$souscription->email}.");
+        return back()->with('success', "Une nouvelle clé d'activation a été générée et envoyée à {$souscription->email}.");
     }
 
     /**
@@ -1381,12 +1391,12 @@ class PlatformAdminController extends Controller
             ->orderBy('nom')
             ->get()
             ->map(fn (Association $a) => [
-                'id'            => $a->id,
-                'nom'           => $a->nom,
-                'statut'        => $a->statut,
+                'id' => $a->id,
+                'nom' => $a->nom,
+                'statut' => $a->statut,
                 'membres_count' => $a->members_count ?? 0,
-                'cycles_count'  => $a->cycles_count ?? 0,
-                'users_count'   => $a->users_count ?? 0,
+                'cycles_count' => $a->cycles_count ?? 0,
+                'users_count' => $a->users_count ?? 0,
             ]);
 
         $activeId = $request->session()->get('active_association_id')
@@ -1394,7 +1404,7 @@ class PlatformAdminController extends Controller
             : null;
 
         return Inertia::render('SuperAdmin/AdministrationAssociation/Index', [
-            'associations'        => $associations,
+            'associations' => $associations,
             'activeAssociationId' => $activeId,
         ]);
     }
@@ -1410,7 +1420,7 @@ class PlatformAdminController extends Controller
             'association_id' => 'required|integer|exists:associations,id',
         ], [
             'association_id.required' => 'Veuillez sélectionner une association.',
-            'association_id.exists'   => 'L\'association sélectionnée est introuvable.',
+            'association_id.exists' => 'L\'association sélectionnée est introuvable.',
         ]);
 
         $association = Association::findOrFail((int) $validated['association_id']);
@@ -1418,18 +1428,18 @@ class PlatformAdminController extends Controller
         $request->session()->put('active_association_id', $association->id);
 
         AuditLog::create([
-            'association_id'    => $association->id,
-            'user_id'           => Auth::id(),
-            'action'            => 'administration_association_entree',
-            'model_type'        => 'AdministrationAssociation',
-            'model_id'          => $association->id,
+            'association_id' => $association->id,
+            'user_id' => Auth::id(),
+            'action' => 'administration_association_entree',
+            'model_type' => 'AdministrationAssociation',
+            'model_id' => $association->id,
             'nouvelles_valeurs' => [
-                'utilisateur_id'  => Auth::id(),
+                'utilisateur_id' => Auth::id(),
                 'utilisateur_nom' => Auth::user()?->name,
-                'role'            => 'Super Administrateur',
-                'association_id'  => $association->id,
+                'role' => 'Super Administrateur',
+                'association_id' => $association->id,
                 'association_nom' => $association->nom,
-                'horodatage'      => now()->toIso8601String(),
+                'horodatage' => now()->toIso8601String(),
             ],
             'ip_address' => $request->ip(),
         ]);
@@ -1453,18 +1463,18 @@ class PlatformAdminController extends Controller
             $association = Association::find((int) $assocId);
 
             AuditLog::create([
-                'association_id'    => (int) $assocId,
-                'user_id'           => Auth::id(),
-                'action'            => 'administration_association_sortie',
-                'model_type'        => 'AdministrationAssociation',
-                'model_id'          => (int) $assocId,
+                'association_id' => (int) $assocId,
+                'user_id' => Auth::id(),
+                'action' => 'administration_association_sortie',
+                'model_type' => 'AdministrationAssociation',
+                'model_id' => (int) $assocId,
                 'nouvelles_valeurs' => [
-                    'utilisateur_id'  => Auth::id(),
+                    'utilisateur_id' => Auth::id(),
                     'utilisateur_nom' => Auth::user()?->name,
-                    'role'            => 'Super Administrateur',
-                    'association_id'  => (int) $assocId,
+                    'role' => 'Super Administrateur',
+                    'association_id' => (int) $assocId,
                     'association_nom' => $association?->nom,
-                    'horodatage'      => now()->toIso8601String(),
+                    'horodatage' => now()->toIso8601String(),
                 ],
                 'ip_address' => $request->ip(),
             ]);

@@ -93,7 +93,7 @@ const NAME_RULES = [
     ['utilisateurs', /utilisateur/],
     ['administration', /role|charte|abonnement|journal/],
     ['parametrage', /statut|type_piece|periodicite|devise/],
-    ['general', /consulter/],
+    ['general', /^(consulter$|consulter_|voir_)/],
 ]
 
 export function groupKeyForPermission(permission) {

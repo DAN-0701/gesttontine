@@ -223,6 +223,16 @@ class TourService
      */
     public function cloturerTour(Cycle $cycle, Tours $tour, ?string $motifForce = null, ?int $userId = null): void
     {
+        $tour->loadMissing(['cotisations.membre', 'cycle.devise']);
+
+        foreach ($tour->cotisations as $cotisation) {
+            $reste = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
+            if ($reste > 0 && ! in_array($cotisation->statut, ['paye', 'payee', 'couverte_par_caution'])) {
+                $cotisation->update(['statut' => 'en_retard']);
+                (new PenaliteService)->appliquerRetard($cotisation, $cycle, $tour);
+            }
+        }
+
         $tour->update([
             'statut' => $motifForce ? 'cloture_forcee' : 'cloture',
             'cloture_le' => now(),

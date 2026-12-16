@@ -174,6 +174,8 @@
                     />
                 </div>
             </div>
+            <ConfirmModal :show="confirmState.show" :title="confirmState.title" :message="confirmState.message" :confirm-text="confirmState.confirmText" :is-danger="confirmState.isDanger" @confirm="confirmAction" @cancel="confirmState.show = false" />
+            <AlertModal :show="alertState.show" :title="alertState.title" :message="alertState.message" :is-danger="alertState.isDanger" @close="alertState.show = false" />
         </div>
     </AppLayout>
 </template>
@@ -182,6 +184,8 @@
 import { computed, ref } from 'vue'
 import { router } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import AlertModal from '@/Components/AlertModal.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
 import Pagination from '@/Components/Pagination.vue'
 import { formatDateFr } from '@/utils/date'
 
@@ -206,6 +210,11 @@ function changePerPage(value) {
 }
 
 const enCours = ref(false)
+const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
+const alertState = ref({ show:false,title:'Information',message:'',isDanger:false })
+function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
+function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
+function showAlert(message,{title='Information',isDanger=false}={}){ alertState.value={show:true,title,message,isDanger} }
 const errorMessage = ref('')
 
 const estSuspendue = computed(() => props.association?.statut === 'suspendue')
@@ -236,12 +245,17 @@ function libelleType(type) {
     })[type] || 'Souscription'
 }
 
-async function choisirFormule(plan) {
-    const confirme = window.confirm(
-        `Confirmer ${libelleAction(plan).toLowerCase()} (${plan.nom}) ? Vous serez redirigé vers le paiement sécurisé.`
-    )
-    if (!confirme) return
+function choisirFormule(plan) {
+    askConfirm({
+        title: 'Confirmer la souscription',
+        message: `Confirmer ${libelleAction(plan).toLowerCase()} (${plan.nom}) ? Vous serez redirigé vers le paiement sécurisé.`,
+        confirmText: 'Continuer',
+        isDanger: false,
+        action: () => lancerSouscription(plan),
+    })
+}
 
+async function lancerSouscription(plan) {
     enCours.value = true
     errorMessage.value = ''
 

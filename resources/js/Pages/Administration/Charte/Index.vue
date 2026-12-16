@@ -41,8 +41,8 @@
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <p class="text-[11px] uppercase text-gray-400 font-bold">Charte de l'association</p>
                             <a
-                                v-if="charte?.doc_charte"
-                                :href="`/storage/${charte.doc_charte}`"
+                                v-if="charte?.doc_charte_url || charte?.doc_charte"
+                                :href="charte?.doc_charte_url || `/storage/${charte.doc_charte}`"
                                 target="_blank"
                                 class="text-xs font-bold text-[#1B6B4A] hover:underline"
                             >
@@ -58,8 +58,8 @@
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <p class="text-[11px] uppercase text-gray-400 font-bold">Organigramme de l'association</p>
                             <a
-                                v-if="charte?.doc_organigramme"
-                                :href="`/storage/${charte.doc_organigramme}`"
+                                v-if="charte?.doc_organigramme_url || charte?.doc_organigramme"
+                                :href="charte?.doc_organigramme_url || `/storage/${charte.doc_organigramme}`"
                                 target="_blank"
                                 class="text-xs font-bold text-[#1B6B4A] hover:underline"
                             >
@@ -252,6 +252,15 @@
                     </form>
                 </div>
             </section>
+            <ConfirmModal
+                :show="confirmState.show"
+                :title="confirmState.title"
+                :message="confirmState.message"
+                :confirm-text="confirmState.confirmText"
+                :is-danger="confirmState.isDanger"
+                @confirm="confirmAction"
+                @cancel="confirmState.show = false"
+            />
         </div>
     </AppLayout>
 </template>
@@ -260,6 +269,7 @@
 import { computed, ref } from 'vue'
 import { useForm, router } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
 
 const props = defineProps({
     charte: Object,
@@ -307,18 +317,25 @@ function saveLogo() {
 }
 
 const logoProcessing = ref(false)
+const confirmState = ref({ show: false, title: '', message: '', confirmText: 'Confirmer', isDanger: false, action: null })
+function askConfirm({ title, message, confirmText = 'Confirmer', isDanger = false, action }) { confirmState.value = { show: true, title, message, confirmText, isDanger, action } }
+function confirmAction() { const action = confirmState.value.action; confirmState.value.show = false; if (action) action() }
 
 function removeLogo() {
-    if (!confirm("Supprimer définitivement le logo de l'association ?")) return
-
-    router.delete('/administration/charte/logo', {
-        preserveScroll: true,
-        onStart: () => { logoProcessing.value = true },
-        onFinish: () => { logoProcessing.value = false },
-        onSuccess: () => {
-            logoPreview.value = null
-            logo.reset()
-        },
+    askConfirm({
+        title: "Supprimer le logo",
+        message: "Supprimer définitivement le logo de l'association ?",
+        confirmText: 'Supprimer',
+        isDanger: true,
+        action: () => router.delete('/administration/charte/logo', {
+            preserveScroll: true,
+            onStart: () => { logoProcessing.value = true },
+            onFinish: () => { logoProcessing.value = false },
+            onSuccess: () => {
+                logoPreview.value = null
+                logo.reset()
+            },
+        }),
     })
 }
 

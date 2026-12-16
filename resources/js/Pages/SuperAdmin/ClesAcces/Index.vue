@@ -102,6 +102,16 @@
                     />
                 </div>
             </div>
+
+            <ConfirmModal
+                :show="confirmState.show"
+                :title="confirmState.title"
+                :message="confirmState.message"
+                :confirm-text="confirmState.confirmText"
+                :is-danger="confirmState.isDanger"
+                @confirm="confirmAction"
+                @cancel="confirmState.show = false"
+            />
         </div>
     </SuperAdminLayout>
 </template>
@@ -111,6 +121,7 @@ import { ref, reactive } from 'vue'
 import { router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 import Pagination from '@/Components/Pagination.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
 import { formatDateFr } from '@/utils/date'
 
 defineProps({
@@ -120,10 +131,11 @@ defineProps({
 const nombreCles = ref(1)
 const revelees = reactive({})
 const copieId = ref(null)
+const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
 
 function masquerCle(cle) {
     if (!cle) return '—'
-    return '••••-••••-••••'
+    return '•••••-•••••-•••••'
 }
 
 function toggleReveal(cle) {
@@ -162,15 +174,29 @@ function changePerPage(value) {
     })
 }
 
+function askRevoke(cle) {
+    confirmState.value = {
+        show: true,
+        title: 'Révoquer cette clé',
+        message: `Voulez-vous révoquer la clé ${masquerCle(cle.cle)} ? Cette action empêchera son utilisation.`,
+        confirmText: 'Révoquer',
+        isDanger: true,
+        action: () => router.post(`/super-admin/cles-acces/${cle.id}/revoquer`, {}, { preserveScroll: true }),
+    }
+}
+
+function confirmAction() {
+    const action = confirmState.value.action
+    confirmState.value.show = false
+    if (action) action()
+}
+
+function revoquerCle(cle){ askRevoke(cle) }
+
 function genererCles() {
     router.post('/super-admin/cles-acces', {
         nombre: nombreCles.value,
     })
 }
 
-function revoquerCle(cle) {
-    if (confirm(`Confirmer la révocation de la clé ${cle.cle} ?`)) {
-        router.post(`/super-admin/cles-acces/${cle.id}/revoquer`)
-    }
-}
 </script>
