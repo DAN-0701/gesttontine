@@ -105,20 +105,30 @@
                                         </span>
 
                                         <!-- Bouton Payer uniquement sur ma propre ligne -->
-                                        <button
-                                            v-if="m.id === member.id && t.statut === 'ouvert'"
-                                            type="button"
-                                            :disabled="getCotisationReste(m, t) <= 0"
-                                            @click="getCotisationReste(m, t) > 0 && openPayerModal(t.id)"
-                                            :class="[
-                                                'mt-1.5 px-2.5 py-0.5 rounded text-[10px] font-bold transition-colors',
-                                                getCotisationReste(m, t) > 0
-                                                    ? 'bg-[#1B6B4A] text-white hover:bg-[#145338] cursor-pointer'
-                                                    : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                                            ]"
-                                        >
-                                            Payer
-                                        </button>
+                                        <div v-if="m.id === member.id && t.statut === 'ouvert'" class="flex flex-col items-center gap-1 mt-1.5">
+                                            <button
+                                                type="button"
+                                                :disabled="getCotisationReste(m, t) <= 0"
+                                                @click="getCotisationReste(m, t) > 0 && openPayerModal(t.id)"
+                                                :class="[
+                                                    'px-2.5 py-0.5 rounded text-[10px] font-bold transition-colors',
+                                                    getCotisationReste(m, t) > 0
+                                                        ? 'bg-[#1B6B4A] text-white hover:bg-[#145338] cursor-pointer'
+                                                        : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                                                ]"
+                                            >
+                                                Payer
+                                            </button>
+                                            <button
+                                                v-if="getCotisationReste(m, t) > 0 && cautionDisponibleMontant > 0 && !['payee','paye','couverte_par_caution'].includes(getCotisation(m, t)?.statut)"
+                                                type="button"
+                                                @click="payerParCaution(t.id)"
+                                                class="px-2.5 py-0.5 rounded text-[10px] font-bold bg-amber-500 hover:bg-amber-600 text-white cursor-pointer"
+                                                title="Payer ce tour avec ma caution"
+                                            >
+                                                Payer par caution
+                                            </button>
+                                        </div>
                                     </div>
                                 </td>
                             </tr>
@@ -179,13 +189,20 @@
                             <label class="block text-xs font-semibold text-gray-900 mb-1">1. Moyen de paiement *</label>
                             <select
                                 v-model="paymentForm.moyen_paiement_id"
+                                @change="onMoyenChange"
                                 class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                             >
+                                <option v-if="paymentTypeObjet === 'cotisation'" value="caution" :disabled="cautionDisponibleMontant <= 0">
+                                    Caution (solde: {{ formatMontant(cautionDisponibleMontant) }} {{ deviseLabel }}){{ cautionDisponibleMontant <= 0 ? ' - indisponible' : '' }}
+                                </option>
                                 <option v-for="mp in moyensEnLigneList" :key="mp.id" :value="mp.id">
                                     {{ mp.nom_paiement }} (En ligne / Mobile)
                                 </option>
                             </select>
-                            <p v-if="moyensEnLigneList.length === 0" class="text-[11px] text-red-600 mt-1">
+                            <p v-if="isCautionMode" class="text-[11px] text-amber-700 mt-1">
+                                Le montant sera prélevé sur votre caution (plafonné au solde disponible). Aucune reconstitution n'est imposée.
+                            </p>
+                            <p v-else-if="moyensEnLigneList.length === 0" class="text-[11px] text-red-600 mt-1">
                                 <template v-if="!supporteCinetpay">
                                     Les paiements en ligne ne sont pas disponibles dans la devise de ce cycle ({{ deviseLabel }}). Contactez le gestionnaire pour un paiement manuel.
                                 </template>
@@ -292,7 +309,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { Link } from '@inertiajs/vue3'
+import { Link, router } from '@inertiajs/vue3'
 import MemberLayout from '@/Layouts/MemberLayout.vue'
 
 const props = defineProps({
@@ -326,6 +343,24 @@ const cautionRestante = computed(() => {
     const paye = Number(props.cautionCycle?.montant_initial || 0)
     return Math.max(0, req - paye)
 })
+
+const cautionDisponibleMontant = computed(() => {
+    const c = props.cautionCycle
+    if (!c) return 0
+    if (!['active', 'partiellement_utilisee'].includes(c.statut)) return 0
+    return Number(c.montant_restant || 0)
+})
+
+function payerParCaution(tourId) {
+    const c = (props.mesCotisations || []).find(x => x.tour_id === tourId)
+    if (!c) {
+        paymentError.value = "Cotisation introuvable pour ce tour."
+        showPaymentModal.value = false
+        return
+    }
+    if (!confirm(`Utiliser votre caution pour payer ce tour ? (solde caution : ${formatMontant(cautionDisponibleMontant.value)} ${deviseLabel.value})`)) return
+    router.post(`/membre/cotisations/${c.id}/utiliser-caution`, {}, { preserveScroll: true })
+}
 
 const paymentForm = ref({
     mode_paiement: 'un_tour',
@@ -455,6 +490,12 @@ const montantSaisi = computed(() => {
     return Number.isFinite(valeur) && valeur > 0 ? valeur : 0
 })
 
+const isCautionMode = computed(() => paymentTypeObjet.value === 'cotisation' && paymentForm.value.moyen_paiement_id === 'caution')
+
+function onMoyenChange() {
+    // no-op, computed handles mode
+}
+
 const resteApresPaiement = computed(() => Math.max(0, montantMax.value - montantSaisi.value))
 
 // Toute modification de la sélection remet le montant au maximum disponible.
@@ -466,6 +507,34 @@ watch(
 )
 
 async function confirmerPaiement() {
+    if (isCautionMode.value) {
+        if (cautionDisponibleMontant.value <= 0) {
+            paymentError.value = 'Aucune caution disponible.'
+            return
+        }
+        const tourIds = paymentForm.value.mode_paiement === 'tout_cycle'
+            ? toursNonRegles.value.map(c => c.tour_id)
+            : (paymentForm.value.mode_paiement === 'plusieurs_tours'
+                ? paymentForm.value.tour_ids
+                : [ (toursNonRegles.value.find(c => paymentForm.value.tour_ids.includes(c.tour_id)) || toursNonRegles.value[0])?.tour_id ].filter(Boolean))
+        if (!tourIds.length) {
+            paymentError.value = 'Sélectionnez au moins un tour à régler.'
+            return
+        }
+        paymentLoading.value = true
+        paymentError.value = ''
+        router.post('/membre/paiements/caution', {
+            cycle_id: props.cycle.id,
+            tour_ids: tourIds,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => { showPaymentModal.value = false },
+            onError: (errors) => { paymentError.value = Object.values(errors || {})[0] || 'Erreur lors du paiement par caution.' },
+            onFinish: () => { paymentLoading.value = false },
+        })
+        return
+    }
+
     if (!paymentForm.value.moyen_paiement_id) {
         paymentError.value = 'Veuillez sélectionner un moyen de paiement.'
         return

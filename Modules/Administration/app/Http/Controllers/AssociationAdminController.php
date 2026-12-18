@@ -1193,6 +1193,7 @@ class AssociationAdminController extends Controller
             'charte' => $charte,
             'association' => $association,
             'canEdit' => $canEdit,
+            'utilisationAutomatiqueCaution' => (bool) ($association->utilisation_automatique_caution ?? false),
         ]);
     }
 
@@ -1400,6 +1401,37 @@ class AssociationAdminController extends Controller
         );
 
         return back()->with('success', 'Informations administratives enregistrées.');
+    }
+
+    /**
+     * Active ou désactive l'utilisation automatique de la caution pour les impayés.
+     */
+    public function updateCautionAutomatique(Request $request)
+    {
+        $this->checkPermissionOrAdmin('gerer_charte');
+        $assocId = (int) Auth::user()->effectiveAssociationId();
+
+        $validated = $request->validate([
+            'utilisation_automatique_caution' => 'required|boolean',
+        ]);
+
+        $association = $this->associationCourante();
+        $ancienne = (bool) $association->utilisation_automatique_caution;
+        $association->update([
+            'utilisation_automatique_caution' => (bool) $validated['utilisation_automatique_caution'],
+        ]);
+
+        $this->logAudit(
+            'modification_parametre_caution_automatique',
+            'Association',
+            $assocId,
+            ['utilisation_automatique_caution' => $ancienne],
+            ['utilisation_automatique_caution' => (bool) $association->utilisation_automatique_caution]
+        );
+
+        return back()->with('success', $association->utilisation_automatique_caution
+            ? 'Utilisation automatique de la caution activée.'
+            : 'Utilisation automatique de la caution désactivée.');
     }
 
     /**

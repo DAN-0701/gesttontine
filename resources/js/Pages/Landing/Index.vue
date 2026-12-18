@@ -20,13 +20,19 @@
             <div class="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
                 <!-- Logo -->
                 <a href="#accueil" @click.prevent="scrollToSection('accueil')" class="flex items-center gap-3 group">
-                    <div class="w-10 h-10 rounded-xl bg-[#1B6B4A] flex items-center justify-center text-white shadow-md group-hover:scale-105 transition-transform">
+                    <img
+                        v-if="appLogo"
+                        :src="appLogo"
+                        :alt="appName"
+                        class="w-10 h-10 rounded-xl object-contain bg-white border border-gray-100 shadow-md group-hover:scale-105 transition-transform"
+                    />
+                    <div v-else class="w-10 h-10 rounded-xl bg-[#1B6B4A] flex items-center justify-center text-white shadow-md group-hover:scale-105 transition-transform">
                         <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
                     </div>
                     <div>
-                        <span class="text-2xl font-black text-[#1B6B4A] tracking-tight">GestTontine</span>
+                        <span class="text-2xl font-black text-[#1B6B4A] tracking-tight">{{ appName }}</span>
                         <span class="text-xs text-gray-500 block font-medium">Plateforme Multi-Associations</span>
                     </div>
                 </a>
@@ -114,7 +120,7 @@
                     <div class="reveal-item is-visible">
                         <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B6B4A]/10 text-[#1B6B4A] text-xs font-bold uppercase tracking-wider mb-6">
                             <Sparkles class="w-3.5 h-3.5" />
-                            <span>Plateforme SaaS Multi-Associations</span>
+                            <span>Plateforme Multi-Associations</span>
                             <span class="w-1.5 h-1.5 rounded-full bg-[#1B6B4A] animate-ping"></span>
                         </div>
                         <h1 class="text-4xl sm:text-5xl lg:text-6xl font-black text-gray-900 leading-tight mb-6">
@@ -291,7 +297,7 @@
         <section id="abonnements" class="py-24 bg-[#F5F5F0]">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                 <div class="text-center max-w-2xl mx-auto mb-14 reveal-on-scroll">
-                    <span class="inline-block px-3 py-1 rounded-full bg-[#1B6B4A]/10 text-[#1B6B4A] text-xs font-bold uppercase tracking-wider mb-3">Tarifs SaaS</span>
+                    <span class="inline-block px-3 py-1 rounded-full bg-[#1B6B4A]/10 text-[#1B6B4A] text-xs font-bold uppercase tracking-wider mb-3">Tarifs</span>
                     <h2 class="text-3xl sm:text-4xl font-black text-gray-900 mb-4">Nos abonnements</h2>
                     <p class="text-gray-600 text-base">Choisissez votre formule, réglez en ligne et recevez immédiatement votre clé d'accès par email pour créer votre association.</p>
                 </div>
@@ -548,7 +554,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Link } from '@inertiajs/vue3'
+import { Link, usePage } from '@inertiajs/vue3'
 import {
     ArrowRight,
     ArrowUp,
@@ -573,6 +579,10 @@ defineProps({
         default: () => [],
     },
 })
+
+const page = usePage()
+const appName = computed(() => page.props.appName || 'GestTontine')
+const appLogo = computed(() => page.props.appLogo || null)
 
 const navItems = [
     { id: 'accueil', label: 'Accueil' },
@@ -628,7 +638,7 @@ const featureTabs = [
         title: 'Multi-Associations',
         icon: Building2,
         image: '/images/landing/hero-tontine.jpg',
-        badge: 'Étanchéité SaaS',
+        badge: 'Étanchéité',
         heading: 'Un espace privé, autonome et audité',
         description: 'Votre association dispose de ses propres rôles, permissions granulaires, devises autorisées et d\'un journal d\'audit complet de chaque opération.',
         points: [

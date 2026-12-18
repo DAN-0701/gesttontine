@@ -1,7 +1,7 @@
 <template>
     <AppLayout>
         <div class="max-w-6xl mx-auto space-y-6">
-            <!-- Header avec Sélecteur de cycle (Demande 8) -->
+            <!-- Header avec Sélecteur de cycle -->
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
                     <h1 class="text-2xl font-bold text-gray-900">Tableau de bord</h1>
@@ -10,7 +10,6 @@
                     </p>
                 </div>
 
-                <!-- Sélecteur de cycle (Demande 8: choisir le cycle qu'on veut observer) -->
                 <div v-if="canViewCycles && availableCycles && availableCycles.length > 0" class="flex items-center gap-2">
                     <label class="text-xs font-semibold text-gray-700 whitespace-nowrap">Cycle observé :</label>
                     <select
@@ -29,7 +28,6 @@
                 </div>
             </div>
 
-            <!-- Si un cycle est chargé et que l'utilisateur peut consulter les cycles -->
             <div v-if="canViewCycles && cycle" class="space-y-6">
                 <!-- Info barre sous le header -->
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-gray-100 shadow-2xs">
@@ -76,16 +74,78 @@
                             class="inline-flex items-center gap-2 px-4 py-2 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer self-start sm:self-auto"
                         >
                             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
                             </svg>
                             <span>Ouvrir le tableau matriciel</span>
                         </Link>
                     </div>
                 </div>
 
+                <!-- Filtres des graphiques du cycle -->
+                <div class="bg-white p-4 rounded-xl border border-gray-100 shadow-2xs flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
+                    <div>
+                        <p class="text-sm font-bold text-gray-900">Analyse du cycle</p>
+                        <p class="text-xs text-gray-500 mt-0.5">Les deux graphiques ci-dessous suivent ces filtres.</p>
+                    </div>
+
+                    <div class="flex flex-wrap items-end gap-3">
+                        <label v-if="toursDisponibles.length" class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                            Tour
+                            <select
+                                v-model="tourSelectionne"
+                                class="px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none cursor-pointer"
+                                @change="appliquerFiltresStatistiques"
+                            >
+                                <option value="tous">Tous les tours</option>
+                                <option v-for="tour in toursDisponibles" :key="tour.id" :value="tour.id">
+                                    Tour {{ tour.numero }}
+                                </option>
+                            </select>
+                        </label>
+
+                        <label class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                            Période
+                            <select
+                                v-model="filtreStat.periode"
+                                class="px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none cursor-pointer"
+                                @change="appliquerFiltresStatistiques"
+                            >
+                                <option value="toutes">Cycle entier</option>
+                                <option value="personnalise">Période personnalisée</option>
+                            </select>
+                        </label>
+
+                        <template v-if="filtreStat.periode === 'personnalise'">
+                            <label class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                                Du
+                                <input
+                                    v-model="filtreStat.date_debut"
+                                    type="date"
+                                    class="px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
+                                >
+                            </label>
+                            <label class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                                Au
+                                <input
+                                    v-model="filtreStat.date_fin"
+                                    type="date"
+                                    class="px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
+                                >
+                            </label>
+                        </template>
+
+                        <button
+                            type="button"
+                            class="px-4 py-2 text-xs font-bold rounded-xl bg-[#1B6B4A] hover:bg-[#155A3E] text-white shadow-sm transition-colors cursor-pointer"
+                            @click="appliquerFiltresStatistiques"
+                        >
+                            Actualiser
+                        </button>
+                    </div>
+                </div>
+
                 <!-- Top Metric Cards -->
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <!-- Encaissé sur ce tour -->
                     <div class="bg-white p-5 rounded-xl border border-gray-100 shadow-sm">
                         <div class="flex items-center justify-between">
                             <p class="text-xs font-medium text-gray-500">Encaissé sur ce tour</p>
@@ -107,7 +167,6 @@
                         </p>
                     </div>
 
-                    <!-- Cotisations en retard (avec tolérance Demande 6) -->
                     <div class="bg-white p-5 rounded-xl border border-gray-100 shadow-sm">
                         <div class="flex items-center justify-between">
                             <p class="text-xs font-medium text-gray-500">Cotisations en retard</p>
@@ -124,7 +183,6 @@
                         </p>
                     </div>
 
-                    <!-- Pénalités dues -->
                     <div class="bg-white p-5 rounded-xl border border-gray-100 shadow-sm">
                         <div class="flex items-center justify-between">
                             <p class="text-xs font-medium text-gray-500">Pénalités dues</p>
@@ -141,7 +199,6 @@
                         </p>
                     </div>
 
-                    <!-- Cagnotte prévue -->
                     <div class="bg-white p-5 rounded-xl border border-gray-100 shadow-sm">
                         <div class="flex items-center justify-between">
                             <p class="text-xs font-medium text-gray-500">Cagnotte prévue</p>
@@ -159,9 +216,54 @@
                     </div>
                 </div>
 
+                <!-- Deux graphiques statistiques du cycle -->
+                <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-2xl border border-gray-100 p-6 shadow-sm space-y-4">
+                        <div>
+                            <h3 class="text-base font-bold text-gray-900">Cotisations attendues / collectées par tour</h3>
+                            <p class="text-xs text-gray-500 mt-1">
+                                Attendu : échéance des tours · Collecté : paiements validés (hors caution).
+                            </p>
+                        </div>
+
+                        <ChartBars
+                            v-if="cotisationsParTour.length"
+                            :items="cotisationsParTour"
+                            :series="[
+                                { key: 'value', label: `Attendu (${deviseLabel})`, color: '#F59E0B' },
+                                { key: 'collecte', label: `Collecté (${deviseLabel})`, color: '#1B6B4A' },
+                            ]"
+                            :unit="deviseLabel"
+                            aria-label="Cotisations attendues et collectées par tour"
+                        />
+                        <div v-else class="rounded-xl border border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center text-sm text-gray-500">
+                            Aucun tour sur cette période.
+                        </div>
+
+                        <div class="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-gray-500 border-t border-gray-100 pt-3">
+                            <span>Total attendu : <b class="text-gray-900">{{ formatMoney(totalAttenduStats) }} {{ deviseLabel }}</b></span>
+                            <span>Total collecté : <b class="text-gray-900">{{ formatMoney(totalCollecteStats) }} {{ deviseLabel }}</b></span>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl border border-gray-100 p-6 shadow-sm space-y-4">
+                        <div>
+                            <h3 class="text-base font-bold text-gray-900">Répartition des paiements par mode</h3>
+                            <p class="text-xs text-gray-500 mt-1">Encaissements non annulés du cycle observé.</p>
+                        </div>
+
+                        <ChartDonut
+                            :items="modesPaiement"
+                            :unit="deviseLabel"
+                            center-label="Encaissé"
+                            aria-label="Répartition des paiements par mode"
+                            empty-message="Aucun paiement validé sur cette période."
+                        />
+                    </div>
+                </div>
+
                 <!-- Lower Section: Bénéficiaire card & Retards à relancer -->
                 <div class="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-                    <!-- Bénéficiaire du tour -->
                     <div class="md:col-span-5 bg-[#1B6B4A] text-white p-6 rounded-2xl flex flex-col justify-between min-h-[220px]">
                         <div>
                             <p class="text-xs font-medium text-emerald-100 uppercase tracking-wider">
@@ -180,7 +282,6 @@
                         </p>
                     </div>
 
-                    <!-- Retards à relancer -->
                     <div class="md:col-span-7 bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
                         <h3 class="text-base font-bold text-gray-900 mb-4">Retards à relancer</h3>
 
@@ -250,32 +351,119 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import ChartBars from '@/Components/ChartBars.vue'
+import ChartDonut from '@/Components/ChartDonut.vue'
 
 const props = defineProps({
-    cycle: Object,
-    availableCycles: {
-        type: Array,
-        default: () => []
-    },
+    cycle: { type: Object, default: null },
+    availableCycles: { type: Array, default: () => [] },
     selectedCycleId: [Number, String],
-    canViewCycles: {
-        type: Boolean,
-        default: true,
+    canViewCycles: { type: Boolean, default: true },
+    canViewCycleParams: { type: Boolean, default: false },
+    toursDisponibles: { type: Array, default: () => [] },
+    filtresStatistiques: { type: Object, default: () => ({}) },
+    statistiquesCotisations: { type: Array, default: () => [] },
+    statistiquesModesPaiement: { type: Array, default: () => [] },
+})
+
+const PALETTE_MODE = ['#1B6B4A', '#0EA5E9', '#F59E0B', '#8B5CF6', '#EF4444', '#64748B']
+
+const filtreStat = ref({
+    tour_id: props.filtresStatistiques.tour_id ?? null,
+    periode: props.filtresStatistiques.periode ?? 'toutes',
+    date_debut: props.filtresStatistiques.date_debut ?? '',
+    date_fin: props.filtresStatistiques.date_fin ?? '',
+})
+
+watch(
+    () => props.filtresStatistiques,
+    (value) => {
+        filtreStat.value = {
+            tour_id: value?.tour_id ?? null,
+            periode: value?.periode ?? 'toutes',
+            date_debut: value?.date_debut ?? '',
+            date_fin: value?.date_fin ?? '',
+        }
     },
-    canViewCycleParams: {
-        type: Boolean,
-        default: false,
+    { deep: true },
+)
+
+const tourSelectionne = computed({
+    get: () => filtreStat.value.tour_id ?? 'tous',
+    set: (value) => {
+        filtreStat.value.tour_id = value === 'tous' ? null : Number(value)
     },
 })
 
+function parametresStatistiques() {
+    const parametres = {
+        cycle_id: props.selectedCycleId,
+        periode_stat: filtreStat.value.periode,
+    }
+
+    if (filtreStat.value.tour_id) {
+        parametres.tour_id = filtreStat.value.tour_id
+    }
+
+    if (filtreStat.value.periode === 'personnalise') {
+        parametres.date_debut_stat = filtreStat.value.date_debut || undefined
+        parametres.date_fin_stat = filtreStat.value.date_fin || undefined
+    }
+
+    return parametres
+}
+
+function appliquerFiltresStatistiques() {
+    router.get('/dashboard', parametresStatistiques(), { preserveState: true, preserveScroll: true })
+}
+
 function onCycleChange(newCycleId) {
-    router.get('/dashboard', { cycle_id: newCycleId }, { preserveState: true })
+    filtreStat.value.tour_id = null
+    router.get('/dashboard', {
+        ...parametresStatistiques(),
+        cycle_id: newCycleId,
+    }, { preserveState: true, preserveScroll: true })
+}
+
+function asArray(value) {
+    return Array.isArray(value) ? value : []
 }
 
 const deviseLabel = computed(() => props.cycle?.devise_symbole || 'FCFA')
+
+const cotisationsParTour = computed(() =>
+    asArray(props.statistiquesCotisations).map((item, index) => {
+        const attendu = Number(item.attendu || 0)
+        const collecte = Number(item.collecte || 0)
+        return {
+            key: item.tour_id ?? index,
+            label: item.label || `Tour ${item.numero}`,
+            value: attendu,
+            collecte,
+            tooltip: `Attendu : ${formatMoney(attendu)} · Collecté : ${formatMoney(collecte)} ${deviseLabel.value}`,
+        }
+    }),
+)
+
+const modesPaiement = computed(() =>
+    asArray(props.statistiquesModesPaiement).map((item, index) => ({
+        label: item.mode || 'Non précisé',
+        value: Number(item.total || 0),
+        color: PALETTE_MODE[index % PALETTE_MODE.length],
+        tooltip: `${Number(item.paiements || 0)} paiement(s)`,
+    })),
+)
+
+const totalAttenduStats = computed(() =>
+    asArray(props.statistiquesCotisations).reduce((sum, item) => sum + Number(item.attendu || 0), 0),
+)
+
+const totalCollecteStats = computed(() =>
+    asArray(props.statistiquesCotisations).reduce((sum, item) => sum + Number(item.collecte || 0), 0),
+)
 
 function getProgressPercentage() {
     if (!props.cycle || !props.cycle.total_attendu || props.cycle.total_attendu === 0) return 0

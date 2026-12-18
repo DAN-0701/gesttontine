@@ -5,6 +5,7 @@ namespace Modules\Cycle\Models;
 use App\Models\Users;
 use App\Traits\BelongsToAssociation;
 use Illuminate\Database\Eloquent\Model;
+use Modules\Association\Models\Association;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\Periodicite;
 use Modules\Members\Models\members;
@@ -43,6 +44,11 @@ class cycle extends Model
     public function createur()
     {
         return $this->belongsTo(Users::class, 'createur_id');
+    }
+
+    public function association()
+    {
+        return $this->belongsTo(Association::class, 'association_id');
     }
 
     public function devise()

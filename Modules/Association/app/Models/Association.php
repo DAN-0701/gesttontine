@@ -25,10 +25,12 @@ class Association extends Model
         'informations_admin',
         'moyen_paiement',
         'statut',
+        'utilisation_automatique_caution',
     ];
 
     protected $casts = [
         'statut' => 'string',
+        'utilisation_automatique_caution' => 'boolean',
     ];
 
     protected $appends = ['logo_url'];

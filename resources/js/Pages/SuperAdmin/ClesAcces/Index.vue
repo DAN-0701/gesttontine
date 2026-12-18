@@ -73,14 +73,24 @@
                                 </td>
                                 <td class="p-3.5 text-gray-500">{{ formatDateFr(c.created_at) }}</td>
                                 <td class="p-3.5 text-right">
-                                    <button
-                                        v-if="c.statut === 'non_utilise'"
-                                        type="button"
-                                        @click="revoquerCle(c)"
-                                        class="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-bold text-[10px]"
-                                    >
-                                        Révoquer
-                                    </button>
+                                    <div class="flex justify-end gap-2">
+                                        <button
+                                            v-if="c.statut !== 'revoque'"
+                                            type="button"
+                                            @click="revoquerCle(c)"
+                                            class="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-bold text-[10px]"
+                                        >
+                                            Révoquer
+                                        </button>
+                                        <button
+                                            v-else
+                                            type="button"
+                                            @click="reactiverCle(c)"
+                                            class="px-2.5 py-1 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 font-bold text-[10px]"
+                                        >
+                                            Réactiver
+                                        </button>
+                                    </div>
                                 </td>
                             </tr>
                         </tbody>
@@ -192,6 +202,17 @@ function confirmAction() {
 }
 
 function revoquerCle(cle){ askRevoke(cle) }
+
+function reactiverCle(cle) {
+    confirmState.value = {
+        show: true,
+        title: 'Réactiver cette clé',
+        message: `Voulez-vous réactiver la clé ${masquerCle(cle.cle)} ? Elle pourra de nouveau être utilisée.`,
+        confirmText: 'Réactiver',
+        isDanger: false,
+        action: () => router.post(`/super-admin/cles-acces/${cle.id}/reactiver`, {}, { preserveScroll: true }),
+    }
+}
 
 function genererCles() {
     router.post('/super-admin/cles-acces', {

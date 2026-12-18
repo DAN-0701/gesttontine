@@ -43,12 +43,13 @@
                     <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" /></svg>
                 </button>
                 <Link href="/super-admin/dashboard" class="flex items-center gap-2 text-lg sm:text-xl font-black text-[#1B6B4A] min-w-0">
-                    <div class="w-8 h-8 rounded-lg bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-xs shadow-xs">
+                    <img v-if="page.props.appLogo" :src="page.props.appLogo" alt="Logo" class="w-8 h-8 rounded-lg object-contain bg-white border border-gray-100" />
+                    <div v-else class="w-8 h-8 rounded-lg bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-xs shadow-xs">
                         SA
                     </div>
                     <div class="flex flex-col">
-                        <span class="leading-tight">GestTontine</span>
-                        <span class="text-[10px] text-gray-500 font-bold uppercase tracking-wider leading-tight">Super Admin SaaS</span>
+                        <span class="leading-tight">{{ page.props.appName || 'GestTontine' }}</span>
+                        <span class="text-[10px] text-gray-500 font-bold uppercase tracking-wider leading-tight">Super Admin</span>
                     </div>
                 </Link>
 
@@ -80,7 +81,7 @@
                             class="w-full text-left px-4 py-2.5 text-xs text-gray-700 hover:bg-[#E8F0EC] hover:text-[#1B6B4A] flex items-center justify-between transition-colors cursor-pointer"
                         >
                             <span class="font-semibold">{{ item.label }}</span>
-                            <span class="text-[10px] text-gray-400">{{ item.category || 'Administration SaaS' }}</span>
+                            <span class="text-[10px] text-gray-400">{{ item.category || 'Administration' }}</span>
                         </button>
                     </div>
                 </div>
@@ -197,7 +198,7 @@
                     </button>
                 </div>
                 <nav class="space-y-1 flex-1 overflow-y-auto">
-                    <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wider px-3 mb-2">Supervision SaaS</p>
+                    <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wider px-3 mb-2">Supervision</p>
 
                     <Link
                         :href="dashboardItem.href"
@@ -222,7 +223,7 @@
                 </nav>
 
                 <div class="pt-4 border-t border-gray-300 text-center">
-                    <p class="text-[11px] text-gray-500 font-medium">Plateforme Globale · SaaS</p>
+                    <p class="text-[11px] text-gray-500 font-medium">Plateforme Globale</p>
                 </div>
             </aside>
 
@@ -246,7 +247,7 @@ import { Link, router, usePage } from '@inertiajs/vue3'
 import {
     LayoutDashboard, Building2, Package, CreditCard, KeyRound,
     Users, UserCheck, RefreshCw, Receipt, Wallet, Coins, IdCard, Settings, ScrollText,
-    ShieldCheck, UserCog
+    ShieldCheck, UserCog, Wrench
 } from 'lucide-vue-next'
 import ProfileDropdown from '@/Components/ProfileDropdown.vue'
 import SidebarMenuGroup from '@/Components/SidebarMenuGroup.vue'
@@ -310,6 +311,7 @@ const menuGroups = [
             { href: '/super-admin/types-pieces', label: 'Types de Pièces', icon: IdCard },
             { href: '/super-admin/roles', label: 'Rôles Utilisateurs', icon: ShieldCheck },
             { href: '/super-admin/parametres', label: 'Paramètres Plateforme', icon: Settings },
+            { href: '/super-admin/configuration-app', label: "Configuration de l'application", icon: Wrench },
         ],
     },
 ]

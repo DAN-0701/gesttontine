@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Middleware;
 use Modules\Association\Models\Association;
+use Modules\Association\Models\ParametrePlateforme;
 
 class HandleInertiaRequests extends Middleware
 {
@@ -83,6 +84,8 @@ class HandleInertiaRequests extends Middleware
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),
             ],
+            'appName' => fn () => ParametrePlateforme::valeur('app_nom', config('app.name', 'Tontine')),
+            'appLogo' => fn () => ($logo = ParametrePlateforme::valeur('app_logo')) ? asset('storage/'.ltrim($logo, '/')) : null,
         ];
     }
 }

@@ -8,6 +8,7 @@ use Modules\Administration\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
 use Modules\Cotisation\Models\Cotisation;
+use Modules\Cotisation\Services\CautionService;
 use Modules\Cotisation\Services\PenaliteService;
 use Modules\Cycle\Models\Cycle;
 use Modules\Cycle\Models\CycleMembers;
@@ -144,7 +145,7 @@ class TourService
 
         // 2. Vérifier les échéances (date_echeance inclut déjà périodicité + délai de tolérance)
         $toursOuverts = Tours::where('statut', 'ouvert')
-            ->with(['cycle.devise', 'cotisations.membre'])
+            ->with(['cycle.devise', 'cycle.association', 'cotisations.membre'])
             ->get();
 
         foreach ($toursOuverts as $tour) {
@@ -171,7 +172,7 @@ class TourService
                         // Appliquer la règle de pénalité dynamique (condition RETARD_COTISATION)
                         (new PenaliteService)->appliquerRetard($cotisation, $cycle, $tour);
 
-                        // Détecter l'impayé et notifier le trésorier + administrateur (sans prélèvement automatique)
+                        // Détecter l'impayé : prélèvement automatique si l'association l'a autorisé, sinon notification.
                         $cautionDispo = Caution::withoutGlobalScopes()
                             ->where('cycle_id', $cycle->id)
                             ->where('member_id', $cotisation->membre_id)
@@ -179,34 +180,50 @@ class TourService
                             ->whereIn('statut', ['active', 'partiellement_utilisee'])
                             ->first();
 
-                        $membreNom = $cotisation->membre ? ($cotisation->membre->prenom.' '.$cotisation->membre->nom) : 'Membre #'.$cotisation->membre_id;
-                        $notifType = 'impaye_tour_'.$tour->id.'_membre_'.$cotisation->membre_id;
-                        $notifExiste = Notification::where('type', $notifType)->exists();
+                        $autoCaution = (bool) ($cycle->association?->utilisation_automatique_caution);
+                        $autoResult = null;
+                        if ($autoCaution && $cautionDispo) {
+                            $autoResult = (new CautionService)->utiliserPourCotisation(
+                                $cotisation,
+                                null,
+                                "Prélèvement automatique de la caution (impayé tour {$tour->numero})",
+                                null
+                            );
+                            if (! ($autoResult['ok'] ?? false)) {
+                                $autoResult = null; // échec => fallback notification
+                            }
+                        }
 
-                        if (! $notifExiste) {
-                            $destinataires = Users::withoutGlobalScopes()
-                                ->where('association_id', $cycle->association_id)
-                                ->where(function ($q) {
-                                    $q->whereIn('role', ['administrateur', 'tresorier'])
-                                        ->orWhereHas('roleModel', fn ($rq) => $rq->whereIn('nom', ['administrateur', 'tresorier']));
-                                })
-                                ->get();
+                        if (! $autoResult) {
+                            $membreNom = $cotisation->membre ? ($cotisation->membre->prenom.' '.$cotisation->membre->nom) : 'Membre #'.$cotisation->membre_id;
+                            $notifType = 'impaye_tour_'.$tour->id.'_membre_'.$cotisation->membre_id;
+                            $notifExiste = Notification::where('type', $notifType)->exists();
 
-                            $msgCaution = $cautionDispo
-                                ? ' Une caution de '.number_format($cautionDispo->montant_restant, 0, ',', ' ')." {$deviseSymbole} est disponible. Souhaitez-vous utiliser cette caution ?"
-                                : ' Aucune caution disponible.';
+                            if (! $notifExiste) {
+                                $destinataires = Users::withoutGlobalScopes()
+                                    ->where('association_id', $cycle->association_id)
+                                    ->where(function ($q) {
+                                        $q->whereIn('role', ['administrateur', 'tresorier'])
+                                            ->orWhereHas('roleModel', fn ($rq) => $rq->whereIn('nom', ['administrateur', 'tresorier']));
+                                    })
+                                    ->get();
 
-                            foreach ($destinataires as $dest) {
-                                Notification::create([
-                                    'association_id' => $cycle->association_id,
-                                    'user_id' => $dest->id,
-                                    'type' => $notifType,
-                                    'titre' => "Impayé détecté — {$cycle->libelle} (Tour {$tour->numero})",
-                                    'message' => "{$membreNom} n'a pas payé sa cotisation ({$reste} {$deviseSymbole} restants).".$msgCaution,
-                                    'cycle_id' => $cycle->id,
-                                    'tour_id' => $tour->id,
-                                    'lue' => false,
-                                ]);
+                                $msgCaution = $cautionDispo
+                                    ? ' Une caution de '.number_format($cautionDispo->montant_restant, 0, ',', ' ')." {$deviseSymbole} est disponible. Souhaitez-vous utiliser cette caution ?"
+                                    : ' Aucune caution disponible.';
+
+                                foreach ($destinataires as $dest) {
+                                    Notification::create([
+                                        'association_id' => $cycle->association_id,
+                                        'user_id' => $dest->id,
+                                        'type' => $notifType,
+                                        'titre' => "Impayé détecté - {$cycle->libelle} (Tour {$tour->numero})",
+                                        'message' => "{$membreNom} n'a pas payé sa cotisation ({$reste} {$deviseSymbole} restants).".$msgCaution,
+                                        'cycle_id' => $cycle->id,
+                                        'tour_id' => $tour->id,
+                                        'lue' => false,
+                                    ]);
+                                }
                             }
                         }
                     }

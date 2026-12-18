@@ -4,18 +4,116 @@
             <div>
                 <h1 class="text-2xl font-black text-gray-900 flex items-center gap-2.5">
                     <LayoutDashboard class="w-6 h-6 text-[#1B6B4A]" />
-                    <span>Tableau de bord Plateforme SaaS</span>
+                    <span>Tableau de bord</span>
                 </h1>
                 <p class="text-xs text-gray-500 mt-1">Supervision globale de l'ensemble des associations, membres, cycles et paiements.</p>
             </div>
 
+            <!-- Filtre de période des graphiques -->
+            <div class="bg-white rounded-2xl border border-gray-200 p-5 shadow-2xs flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+                <div>
+                    <p class="text-sm font-bold text-gray-900">Période d'analyse</p>
+                    <p class="text-xs text-gray-500 mt-0.5">Filtre appliqué aux quatre graphiques ci-dessous.</p>
+                </div>
+
+                <div class="flex flex-wrap items-end gap-3">
+                    <label class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                        Fréquence
+                        <select
+                            v-model="filtre.periode"
+                            class="px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none cursor-pointer"
+                            @change="appliquerFiltres"
+                        >
+                            <option value="mois">Mois</option>
+                            <option value="trimestre">Trimestre</option>
+                            <option value="annee">Année</option>
+                            <option value="personnalise">Période personnalisée</option>
+                        </select>
+                    </label>
+
+                    <label v-if="filtre.periode === 'mois'" class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                        Mois
+                        <input
+                            v-model="filtre.reference"
+                            type="month"
+                            class="px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
+                            @change="appliquerFiltres"
+                        >
+                    </label>
+
+                    <template v-else-if="filtre.periode === 'trimestre'">
+                        <label class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                            Année
+                            <input
+                                v-model.number="filtre.annee"
+                                type="number"
+                                min="2000"
+                                max="2100"
+                                class="w-28 px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
+                            >
+                        </label>
+                        <label class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                            Trimestre
+                            <select
+                                v-model.number="filtre.trimestre"
+                                class="px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none cursor-pointer"
+                                @change="appliquerFiltres"
+                            >
+                                <option :value="1">T1</option>
+                                <option :value="2">T2</option>
+                                <option :value="3">T3</option>
+                                <option :value="4">T4</option>
+                            </select>
+                        </label>
+                    </template>
+
+                    <label v-else-if="filtre.periode === 'annee'" class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                        Année
+                        <input
+                            v-model.number="filtre.annee"
+                            type="number"
+                            min="2000"
+                            max="2100"
+                            class="w-28 px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
+                        >
+                    </label>
+
+                    <template v-else>
+                        <label class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                            Du
+                            <input
+                                v-model="filtre.date_debut"
+                                type="date"
+                                class="px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
+                            >
+                        </label>
+                        <label class="flex flex-col gap-1 text-[11px] font-semibold text-gray-600">
+                            Au
+                            <input
+                                v-model="filtre.date_fin"
+                                type="date"
+                                class="px-3 py-2 text-xs rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none"
+                            >
+                        </label>
+                    </template>
+
+                    <button
+                        type="button"
+                        class="px-4 py-2 text-xs font-bold rounded-xl bg-[#1B6B4A] hover:bg-[#155A3E] text-white shadow-sm transition-colors cursor-pointer"
+                        @click="appliquerFiltres"
+                    >
+                        Actualiser
+                    </button>
+                </div>
+            </div>
+
             <!-- KPI Cards Grid -->
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-start justify-between gap-3">
                     <div>
                         <p class="text-xs font-semibold text-gray-500">Total Associations</p>
                         <p class="text-3xl font-black text-gray-900 mt-1">{{ stats.total_associations }}</p>
-                        <p class="text-[11px] text-emerald-600 font-semibold mt-1">{{ stats.associations_actives }} actives</p>
+                        <p class="text-[11px] text-emerald-600 font-semibold mt-1">{{ stats.associations_actives }} en activité</p>
                     </div>
                     <div class="p-2.5 rounded-xl bg-[#1B6B4A]/10 text-[#1B6B4A]">
                         <Building2 class="w-5 h-5" />
@@ -24,35 +122,107 @@
 
                 <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-start justify-between gap-3">
                     <div>
-                        <p class="text-xs font-semibold text-gray-500">Total Participants</p>
-                        <p class="text-3xl font-black text-gray-900 mt-1">{{ stats.total_membres }}</p>
-                        <p class="text-[11px] text-gray-400 mt-1">Sur toutes les associations</p>
+                        <p class="text-xs font-semibold text-gray-500">Nbre souscription</p>
+                        <p class="text-3xl font-black text-gray-900 mt-1">{{ stats.total_souscriptions }}</p>
+                        <p class="text-[11px] text-gray-400 mt-1">Souscriptions payées</p>
                     </div>
                     <div class="p-2.5 rounded-xl bg-blue-50 text-blue-600">
-                        <Users class="w-5 h-5" />
+                        <Receipt class="w-5 h-5" />
                     </div>
                 </div>
 
                 <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-start justify-between gap-3">
-                    <div>
-                        <p class="text-xs font-semibold text-gray-500">Cycles Actifs</p>
-                        <p class="text-3xl font-black text-[#1B6B4A] mt-1">{{ stats.cycles_actifs }}</p>
-                        <p class="text-[11px] text-gray-400 mt-1">{{ stats.total_cycles }} créés au total</p>
-                    </div>
-                    <div class="p-2.5 rounded-xl bg-emerald-50 text-[#1B6B4A]">
-                        <RefreshCw class="w-5 h-5" />
-                    </div>
-                </div>
-
-                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex items-start justify-between gap-3">
-                    <div>
-                        <p class="text-xs font-semibold text-gray-500">Volume Collecté</p>
-                        <p class="text-2xl font-black text-gray-900 mt-1">{{ formatMontant(stats.volume_collecte) }} FCFA</p>
-                        <p class="text-[11px] text-gray-400 mt-1">{{ stats.total_paiements }} transactions</p>
+                    <div class="min-w-0">
+                        <p class="text-xs font-semibold text-gray-500">Revenus plateforme</p>
+                        <p class="text-2xl font-black text-gray-900 mt-1">{{ formatMontant(stats.montant_total) }} FCFA</p>
+                        <p class="text-[11px] text-gray-500 mt-1">Abonnements : <span class="font-semibold text-gray-700">{{ formatMontant(stats.montant_souscriptions) }} FCFA</span></p>
+                        <p class="text-[11px] text-gray-500">Frais de cotisation : <span class="font-semibold text-gray-700">{{ formatMontant(stats.montant_frais_cotisation) }} FCFA</span></p>
                     </div>
                     <div class="p-2.5 rounded-xl bg-amber-50 text-amber-600">
                         <Wallet class="w-5 h-5" />
                     </div>
+                </div>
+            </div>
+
+            <!-- Quatre graphiques statistiques -->
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                <div class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
+                    <div class="flex items-start justify-between gap-3">
+                        <div>
+                            <h2 class="text-base font-bold text-gray-900">Achats et revenus par formule</h2>
+                            <p class="text-xs text-gray-500 mt-1">Souscriptions payées uniquement · montants en FCFA.</p>
+                        </div>
+                        <div class="p-2.5 rounded-xl bg-emerald-50 text-[#1B6B4A]">
+                            <TrendingUp class="w-5 h-5" />
+                        </div>
+                    </div>
+
+                    <ChartBars
+                        v-if="revenusParFormule.length"
+                        :items="revenusParFormule"
+                        :series="[{ key: 'value', label: 'Revenus (FCFA)', color: '#1B6B4A' }]"
+                        unit="FCFA"
+                        aria-label="Revenus par formule d'abonnement"
+                    />
+                    <div v-else class="rounded-xl border border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center text-sm text-gray-500">
+                        Aucun achat payé sur cette période.
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
+                    <div>
+                        <h2 class="text-base font-bold text-gray-900">Évolution des revenus</h2>
+                        <p class="text-xs text-gray-500 mt-1">Encaissements d'abonnements par jour ou par mois selon la période.</p>
+                    </div>
+
+                    <ChartLine
+                        v-if="evolutionRevenus.length"
+                        :items="evolutionRevenus"
+                        color="#1B6B4A"
+                        label="Revenus abonnements"
+                        unit="FCFA"
+                        aria-label="Évolution des revenus d'abonnements"
+                    />
+                    <div v-else class="rounded-xl border border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center text-sm text-gray-500">
+                        Aucun revenu enregistré sur cette période.
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
+                    <div>
+                        <h2 class="text-base font-bold text-gray-900">Évolution des inscriptions d'associations</h2>
+                        <p class="text-xs text-gray-500 mt-1">Nombre d'associations créées sur la période, tous statuts confondus.</p>
+                    </div>
+
+                    <ChartLine
+                        v-if="inscriptionsAssociations.length"
+                        :items="inscriptionsAssociations"
+                        color="#0EA5E9"
+                        label="Nouvelles associations"
+                        aria-label="Évolution des inscriptions d'associations"
+                    />
+                    <div v-else class="rounded-xl border border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center text-sm text-gray-500">
+                        Aucune inscription sur cette période.
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
+                    <div>
+                        <h2 class="text-base font-bold text-gray-900">Renouvellements / non-renouvellements</h2>
+                        <p class="text-xs text-gray-500 mt-1">
+                            Renouvellements : nouvelle fiche du même formule. Non-renouvelés : échéance sans abonnement ultérieur.
+                        </p>
+                    </div>
+
+                    <ChartDonut
+                        :items="renouvellementItems"
+                        center-label="Abonnements"
+                        aria-label="Répartition des renouvellements d'abonnements"
+                        empty-message="Aucun renouvellement ni échéance sur cette période."
+                    />
+                    <p class="text-[11px] text-gray-500">
+                        Taux de renouvellement calculé : <span class="font-bold text-gray-900">{{ formatTaux(renouvellementsStats.taux_renouvellement) }}</span>
+                    </p>
                 </div>
             </div>
 
@@ -140,20 +310,100 @@
 </template>
 
 <script setup>
-import { Link } from '@inertiajs/vue3'
-import { LayoutDashboard, Building2, Users, RefreshCw, Wallet } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { Link, router } from '@inertiajs/vue3'
+import { LayoutDashboard, Building2, Receipt, Wallet, TrendingUp } from 'lucide-vue-next'
+import ChartBars from '@/Components/ChartBars.vue'
+import ChartDonut from '@/Components/ChartDonut.vue'
+import ChartLine from '@/Components/ChartLine.vue'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 import { formatDateTimeFr } from '@/utils/date'
 import { actionLabel } from '@/utils/labels'
 
-defineProps({
-    stats: Object,
-    recentAssociations: Array,
-    recentLogs: Array,
+const props = defineProps({
+    stats: { type: Object, default: () => ({}) },
+    statistiques: { type: Object, default: () => ({}) },
+    filtresStatistiques: { type: Object, default: () => ({}) },
+    recentAssociations: { type: Array, default: () => [] },
+    recentLogs: { type: Array, default: () => [] },
 })
 
+const filtre = ref({ ...props.filtresStatistiques })
+
+watch(
+    () => props.filtresStatistiques,
+    (value) => {
+        filtre.value = { ...value }
+    },
+    { deep: true },
+)
+
+function appliquerFiltres() {
+    router.get('/super-admin/dashboard', { ...filtre.value }, {
+        preserveState: true,
+        preserveScroll: true,
+    })
+}
+
+function asArray(value) {
+    return Array.isArray(value) ? value : []
+}
+
+const statistiques = computed(() => props.statistiques || {})
+
+const revenusParFormule = computed(() =>
+    asArray(statistiques.value.revenus_par_formule).map((item, index) => {
+        const achats = Number(item.achats || 0)
+        const revenus = Number(item.revenus || 0)
+        return {
+            key: item.abonnement_id ?? index,
+            label: item.nom || 'Formule',
+            value: revenus,
+            caption: `${achats} achat${achats > 1 ? 's' : ''}`,
+            tooltip: `${achats} achat${achats > 1 ? 's' : ''} · ${formatMontant(revenus)} FCFA`,
+        }
+    }),
+)
+
+const evolutionRevenus = computed(() =>
+    asArray(statistiques.value.evolution_revenus).map((item, index) => ({
+        key: item.tooltip ?? index,
+        label: item.label,
+        value: Number(item.total || 0),
+        tooltip: `${item.tooltip || ''} · ${Number(item.achats || 0)} achat(s)`,
+    })),
+)
+
+const inscriptionsAssociations = computed(() =>
+    asArray(statistiques.value.inscriptions_associations).map((item, index) => ({
+        key: item.tooltip ?? index,
+        label: item.label,
+        value: Number(item.total || 0),
+        tooltip: item.tooltip,
+    })),
+)
+
+const renouvellementsStats = computed(() => statistiques.value.renouvellements || {})
+
+const renouvellementItems = computed(() => [
+    {
+        label: 'Renouvellements',
+        value: Number(renouvellementsStats.value.renouvellements || 0),
+        color: '#1B6B4A',
+    },
+    {
+        label: 'Non renouvelés',
+        value: Number(renouvellementsStats.value.non_renouvellements || 0),
+        color: '#F59E0B',
+    },
+])
+
 function formatMontant(v) {
-    if (!v) return '0'
+    if (v === null || v === undefined || v === '') return '0'
     return Number(v).toLocaleString('fr-FR')
+}
+
+function formatTaux(v) {
+    return `${Number(v || 0).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`
 }
 </script>

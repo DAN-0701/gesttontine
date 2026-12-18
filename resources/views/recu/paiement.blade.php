@@ -141,6 +141,32 @@
         }
         .total-row .label { font-size: 12px; font-weight: 700; color: #1B6B4A; }
         .total-row .value { font-size: 20px; font-weight: 800; color: #145338; }
+        .concerns {
+            margin-top: 18px;
+            padding: 14px 16px;
+            border-left: 4px solid #1B6B4A;
+            border-radius: 8px;
+            background: #f4faf7;
+        }
+        .concerns span {
+            display: block;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: .08em;
+            text-transform: uppercase;
+            color: #1B6B4A;
+            margin-bottom: 5px;
+        }
+        .concerns strong { color: #0f172a; font-size: 14px; }
+        .resume {
+            margin-top: 10px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 20px;
+            font-size: 11px;
+            color: #475569;
+        }
+        .resume strong { color: #0f172a; }
         .note {
             margin-top: 16px;
             font-size: 10.5px;
@@ -203,7 +229,7 @@
 <body>
 @php
     $numeroRecu = 'REC-' . str_pad((string) $paiement->id, 6, '0', STR_PAD_LEFT);
-    $reference = $paiement->reference ?: $numeroRecu;
+    $reference = $paiement->reference;
     $datePaiement = $paiement->date_paiement
         ? \Carbon\Carbon::parse($paiement->date_paiement)->format('d/m/Y')
         : '—';
@@ -217,12 +243,27 @@
     $logoUrl = $association?->logo_url;
 
     $montantAttendu = (float) ($montantAttendu ?? ($cotisation?->montant_attendu ?? 0));
-    $totalPayeCotisation = (float) ($totalPayeCotisation ?? ($cotisation?->montant_paye ?? $montant));
-    $resteDu = max(0, (float) ($resteDu ?? ($montantAttendu - $totalPayeCotisation)));
-    $estSolde = $resteDu <= 0.00001;
-    $libelleType = $estSolde ? 'Paiement de cotisation (total)' : 'Paiement de cotisation (partiel)';
-    $statutPaiement = $statutPaiement ?? ($estSolde ? 'Soldé (total)' : 'Partiel');
-    $paiementsCotisation = collect($paiementsCotisation ?? [])->sortBy([['date_paiement', 'asc'], ['id', 'asc']])->values();
+    $totalPayeCotisation = (float) ($totalPayeCotisation ?? $montant);
+    $resteDu = max(0, $montantAttendu - $totalPayeCotisation);
+
+    $libellesType = [
+        'normal' => 'Paiement de cotisation',
+        'anticipe_partiel' => 'Paiement anticipé (partiel)',
+        'anticipe_total' => 'Paiement anticipé (total)',
+    ];
+    $libelleType = $libellesType[$paiement->type_paiement] ?? 'Paiement de cotisation';
+    $statutPaiement = $paiement->annule ? 'Annulé' : 'Validé';
+    $libellesStatutCotisation = [
+        'paye' => 'Payée',
+        'payee' => 'Payée',
+        'couverte_par_caution' => 'Couverte par caution',
+        'partielle' => 'Partiellement payée',
+        'en_retard' => 'En retard',
+    ];
+    $statutCotisation = $libellesStatutCotisation[$cotisation?->statut] ?? ($cotisation?->statut ?? '—');
+    $attenduFormate = number_format($montantAttendu, 0, ',', ' ') . ' ' . $deviseSymbole;
+    $totalFormate = number_format($totalPayeCotisation, 0, ',', ' ') . ' ' . $deviseSymbole;
+    $resteFormate = number_format($resteDu, 0, ',', ' ') . ' ' . $deviseSymbole;
 @endphp
 
 <div class="toolbar">
@@ -260,9 +301,18 @@
             <div class="doc">
                 <span class="label">Reçu de paiement</span>
                 <h2>{{ $numeroRecu }}</h2>
-                <div class="num">Référence : <strong>{{ $reference }}</strong></div>
+                <div class="num">Référence : <strong>{{ $reference ?: 'Non renseignée' }}</strong></div>
                 <div class="num">Date : <strong>{{ $datePaiement }}</strong></div>
             </div>
+        </div>
+
+        <div class="concerns">
+            <span>Ce reçu concerne</span>
+            <strong>{{ $nomMembre }}</strong> — {{ $libelleType }} —
+            <strong>{{ $cycle?->libelle ?? 'Cycle non renseigné' }}</strong>
+            @if($cotisation?->tour?->numero)
+                · Tour n° {{ $cotisation->tour->numero }}
+            @endif
         </div>
 
         <div class="meta-grid">
@@ -314,53 +364,17 @@
         <div class="meta-grid" style="margin-top:14px;">
             <div class="box">
                 <h3>Situation de la cotisation</h3>
-                <p><span class="k">Montant attendu :</span> <strong>{{ number_format($montantAttendu, 0, ',', ' ') }} {{ $deviseSymbole }}</strong></p>
-                <p><span class="k">Total payé :</span> <strong>{{ number_format($totalPayeCotisation, 0, ',', ' ') }} {{ $deviseSymbole }}</strong></p>
-                <p><span class="k">Reste à payer :</span> <strong>{{ number_format($resteDu, 0, ',', ' ') }} {{ $deviseSymbole }}</strong></p>
+                <p><span class="k">Montant attendu :</span> <strong>{{ $attenduFormate }}</strong></p>
+                <p><span class="k">Total payé :</span> <strong>{{ $totalFormate }}</strong></p>
+                <p><span class="k">Reste à payer :</span> <strong>{{ $resteFormate }}</strong></p>
             </div>
             <div class="box">
-                <h3>Statut du paiement</h3>
+                <h3>Informations du paiement</h3>
                 <p><span class="k">Type :</span> <strong>{{ $libelleType }}</strong></p>
-                <p><span class="k">Statut cotisation :</span> <strong>{{ $statutPaiement }}</strong></p>
-                <p><span class="k">Nombre de paiements :</span> <strong>{{ $paiementsCotisation->count() }}</strong></p>
+                <p><span class="k">Statut du paiement :</span> <strong>{{ $statutPaiement }}</strong></p>
+                <p><span class="k">Statut de la cotisation :</span> <strong>{{ $statutCotisation }}</strong></p>
             </div>
         </div>
-
-        @if($paiementsCotisation->count() > 0)
-        <div style="margin-top:10px;">
-            <h3 style="margin:0 0 8px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#1B6B4A;">Historique des paiements de cette cotisation</h3>
-            <table class="detail">
-                <thead>
-                    <tr>
-                        <th>#</th>
-                        <th>Date</th>
-                        <th>Référence</th>
-                        <th>Mode</th>
-                        <th>Statut</th>
-                        <th style="text-align:right;">Montant</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach($paiementsCotisation as $idx => $p)
-                        @php
-                            $pRef = $p->reference ?: ('REC-' . str_pad((string) $p->id, 6, '0', STR_PAD_LEFT));
-                            $pDate = $p->date_paiement ? \Carbon\Carbon::parse($p->date_paiement)->format('d/m/Y') : '-';
-                            $pMode = $p->mode ?: ($p->moyenPaiement?->nom_paiement ?? '-');
-                            $isCurrent = (int) $p->id === (int) $paiement->id;
-                        @endphp
-                        <tr style="{{ $isCurrent ? 'background:#f0fdf7;' : '' }}">
-                            <td>{{ $idx + 1 }}</td>
-                            <td>{{ $pDate }}</td>
-                            <td>{{ $pRef }} @if($isCurrent)<span style="color:#1B6B4A;font-weight:700;">(ce reçu)</span>@endif</td>
-                            <td>{{ $pMode }}</td>
-                            <td>{{ $p->annule ? 'Annulé' : 'Validé' }}</td>
-                            <td class="amount" style="text-align:right;">{{ number_format((float) $p->montant, 0, ',', ' ') }} {{ $deviseSymbole }}</td>
-                        </tr>
-                    @endforeach
-                </tbody>
-            </table>
-        </div>
-        @endif
 
         @if($paiement->commentaire)
             <div class="note"><strong>Observation :</strong> {{ $paiement->commentaire }}</div>

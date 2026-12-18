@@ -12,6 +12,8 @@ use Modules\Association\Models\ReglePenalite;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Penalites;
 use Modules\Cotisation\Services\PenaliteService;
+use Modules\Cycle\Models\cycle;
+use Modules\Cycle\Models\Tours;
 use Modules\Members\Models\members;
 
 class PenaliteController extends Controller
@@ -131,6 +133,12 @@ class PenaliteController extends Controller
             ->limit(300)
             ->get();
 
+        $cycles = cycle::withoutGlobalScopes()
+            ->where('association_id', $associationId)
+            ->with(['tours' => fn ($q) => $q->select('id', 'cycle_id', 'numero', 'date_prevue', 'statut')->orderBy('numero')])
+            ->orderByDesc('id')
+            ->get(['id', 'libelle', 'statut']);
+
         $user = Auth::user();
 
         return Inertia::render('Penalites/Index', [
@@ -144,6 +152,7 @@ class PenaliteController extends Controller
             'membres' => $membres,
             'regles' => $regles,
             'cotisations' => $cotisations,
+            'cycles' => $cycles,
             'peutAppliquer' => $user->hasPermission('penalite.appliquer'),
             'peutAnnuler' => $user->hasPermission('penalite.annuler'),
         ]);
@@ -165,6 +174,43 @@ class PenaliteController extends Controller
             'date_fin' => 'nullable|date',
             'commentaire_application' => 'nullable|string|max:2000',
         ]);
+
+        // Cohérence cycle/tour/cotisation
+        $cycleId = $validated['cycle_id'] ?? null;
+        $tourId = $validated['tour_id'] ?? null;
+        $cotisationId = $validated['cotisation_id'] ?? null;
+
+        if ($tourId) {
+            $tour = Tours::withoutGlobalScopes()->find($tourId);
+            if (! $tour || (int) $tour->association_id !== $associationId) {
+                return back()->withErrors(['tour_id' => 'Tour invalide pour cette association.']);
+            }
+            if ($cycleId && (int) $tour->cycle_id !== (int) $cycleId) {
+                return back()->withErrors(['tour_id' => 'Ce tour n\'appartient pas au cycle sélectionné.']);
+            }
+            $cycleId = $cycleId ?: $tour->cycle_id;
+            $validated['cycle_id'] = $cycleId;
+        }
+
+        if ($cycleId) {
+            $cycle = cycle::withoutGlobalScopes()->find($cycleId);
+            if (! $cycle || (int) $cycle->association_id !== $associationId) {
+                return back()->withErrors(['cycle_id' => 'Cycle invalide pour cette association.']);
+            }
+        }
+
+        if ($cotisationId) {
+            $cotisation = Cotisation::withoutGlobalScopes()->with('tour')->find($cotisationId);
+            if (! $cotisation || (int) $cotisation->association_id !== $associationId) {
+                return back()->withErrors(['cotisation_id' => 'Cotisation invalide pour cette association.']);
+            }
+            if ($tourId && (int) $cotisation->tour_id !== (int) $tourId) {
+                return back()->withErrors(['cotisation_id' => 'Cette cotisation n\'appartient pas au tour sélectionné.']);
+            }
+            if ($cycleId && (int) ($cotisation->tour?->cycle_id) !== (int) $cycleId) {
+                return back()->withErrors(['cotisation_id' => 'Cette cotisation n\'appartient pas au cycle sélectionné.']);
+            }
+        }
 
         $this->penaliteService->appliquerManuellement(
             $validated,

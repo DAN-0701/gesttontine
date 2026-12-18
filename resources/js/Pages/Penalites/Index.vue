@@ -197,18 +197,41 @@
                             </select>
                             <p v-if="form.errors.regle_penalite_id" class="text-[11px] text-red-600 mt-1">{{ form.errors.regle_penalite_id }}</p>
                         </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1">Cycle concerné (facultatif)</label>
+                                <select v-model="form.cycle_id" @change="onCycleChange" class="w-full px-3 py-2 border rounded-lg text-xs bg-white">
+                                    <option :value="null">Aucun cycle</option>
+                                    <option v-for="cycle in cycles" :key="cycle.id" :value="cycle.id">
+                                        {{ cycle.libelle }}
+                                    </option>
+                                </select>
+                                <p v-if="form.errors.cycle_id" class="text-[11px] text-red-600 mt-1">{{ form.errors.cycle_id }}</p>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-gray-700 mb-1">Tour concerné (facultatif)</label>
+                                <select v-model="form.tour_id" :disabled="!form.cycle_id" class="w-full px-3 py-2 border rounded-lg text-xs bg-white disabled:bg-gray-100 disabled:text-gray-400">
+                                    <option :value="null">Aucun tour</option>
+                                    <option v-for="tour in toursDuCycle" :key="tour.id" :value="tour.id">
+                                        Tour n° {{ tour.numero }}<template v-if="tour.date_prevue"> - {{ formatDate(tour.date_prevue) }}</template>
+                                    </option>
+                                </select>
+                                <p class="text-[10px] text-gray-400 mt-1">Choisissez d'abord un cycle.</p>
+                                <p v-if="form.errors.tour_id" class="text-[11px] text-red-600 mt-1">{{ form.errors.tour_id }}</p>
+                            </div>
+                        </div>
                         <div>
                             <label class="block text-xs font-semibold text-gray-700 mb-1">Cotisation concernée (facultatif)</label>
                             <select v-model="form.cotisation_id" class="w-full px-3 py-2 border rounded-lg text-xs bg-white">
                                 <option :value="null">Aucune</option>
-                                <option v-for="c in cotisations" :key="c.id" :value="c.id">
+                                <option v-for="c in cotisationsFiltrees" :key="c.id" :value="c.id">
                                     {{ c.membre ? `${c.membre.prenom} ${c.membre.nom}` : 'Membre' }}
                                     — Tour {{ c.tour?.numero || c.tour_id }} — {{ formatMontant(c.montant_attendu) }} {{ c.tour?.cycle?.devise_symbole || c.tour?.cycle?.devise?.symbole || 'FCFA' }}
                                 </option>
                             </select>
                             <p v-if="form.errors.cotisation_id" class="text-[11px] text-red-600 mt-1">{{ form.errors.cotisation_id }}</p>
                         </div>
-                        <div class="grid grid-cols-2 gap-3">
+<div class="grid grid-cols-2 gap-3">
                             <div>
                                 <label class="block text-xs font-semibold text-gray-700 mb-1">Date d'application</label>
                                 <input v-model="form.date_application" type="date" class="w-full px-3 py-2 border rounded-lg text-xs" />

@@ -16,7 +16,7 @@ class PublicController extends Controller
     {
         $stats = [
             'associations_count' => Association::where('statut', 'en_activite')->count(),
-            'platform_version'   => '2.0 SaaS',
+            'platform_version'   => '2.0',
         ];
 
         $abonnements = Abonnement::where('statut', 'actif')

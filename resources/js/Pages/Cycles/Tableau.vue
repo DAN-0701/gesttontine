@@ -361,12 +361,19 @@
                             <label class="block text-xs font-semibold text-gray-900 mb-1">1. Moyen de paiement *</label>
                             <select
                                 v-model="paymentForm.moyen_paiement_id"
+                                @change="paymentForm.mode = (paymentForm.moyen_paiement_id === 'caution' ? 'Caution' : (moyensManuelList.find(m=>m.id === paymentForm.moyen_paiement_id)?.nom_paiement || 'Espèces'))"
                                 class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold focus:ring-2 focus:ring-[#1B6B4A]"
                             >
+                                <option v-if="canUseCaution" value="caution" :disabled="cautionDisponibleActive <= 0">
+                                    Caution (solde: {{ formatMoney(cautionDisponibleActive) }} {{ deviseLabel }}){{ cautionDisponibleActive <= 0 ? ' - indisponible' : '' }}
+                                </option>
                                 <option v-for="mp in moyensManuelList" :key="mp.id" :value="mp.id">
                                     {{ mp.nom_paiement }} ({{ mp.type_paiement === 'en_ligne' ? 'En ligne / Mobile' : 'Manuel' }})
                                 </option>
                             </select>
+                            <p v-if="isCautionMode" class="text-[11px] text-amber-700 mt-1">
+                                Le montant sera prélevé sur la caution du membre (plafonné au solde disponible). Aucune reconstitution n'est imposée.
+                            </p>
                         </div>
 
                         <!-- 2. Tours à payer -->
@@ -699,6 +706,15 @@ const moyensManuelList = computed(() => {
     return [{ id: null, nom_paiement: 'Espèces' }]
 })
 
+const cautionDisponibleActive = computed(() => {
+    const memberId = activeModalMember.value?.id
+    const c = memberId ? props.cautions?.[memberId] : null
+    if (!c || !['active', 'partiellement_utilisee'].includes(c.statut)) return 0
+    return Number(c.montant_restant || 0)
+})
+
+const isCautionMode = computed(() => paymentForm.value.moyen_paiement_id === 'caution')
+
 const canUseCaution = computed(() => {
     if (page.props.auth?.user?.is_association_admin || page.props.auth?.user?.role === 'administrateur') return true
     if (page.props.auth?.user?.permissions) {
@@ -1000,6 +1016,30 @@ function handleCellClick(membre, tour) {
 }
 
 function submitPayment() {
+    if (isCautionMode.value) {
+        if (cautionDisponibleActive.value <= 0) {
+            showAlert("Aucune caution disponible pour ce membre.", { title: 'Paiement impossible', isDanger: true })
+            return
+        }
+        const tourIds = paymentForm.value.mode_anticipation === 'tout_cycle'
+            ? memberUnpaidTours.value.map(t => t.tour_id)
+            : (paymentForm.value.mode_anticipation === 'plusieurs_tours' ? paymentForm.value.tour_ids : [activeModalTour.value?.id].filter(Boolean))
+        if (!tourIds.length) {
+            showAlert("Sélectionnez au moins un tour à régler.", { title: 'Paiement impossible', isDanger: true })
+            return
+        }
+        paymentLoading.value = true
+        router.post('/paiements/caution', {
+            member_id: activeModalMember.value.id,
+            cycle_id: props.cycle.id,
+            tour_ids: tourIds,
+        }, {
+            onSuccess: () => { showPaymentModal.value = false },
+            onFinish: () => { paymentLoading.value = false }
+        })
+        return
+    }
+
     if (paymentForm.value.mode_anticipation === 'un_tour') {
         if (!activeCotisation.value?.id) {
             showAlert("Cotisation introuvable pour ce membre sur ce tour.", { title: 'Paiement impossible', isDanger: true })

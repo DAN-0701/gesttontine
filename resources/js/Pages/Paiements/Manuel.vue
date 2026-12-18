@@ -122,10 +122,16 @@
                             required
                             class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                         >
+                            <option v-if="canUseCaution" value="caution">
+                                Caution (solde disponible{{ cautionDisponible > 0 ? ' : ' + formatMoney(cautionDisponible) + ' ' + deviseLabel : '' }})
+                            </option>
                             <option v-for="mp in moyensPaiement" :key="mp.id" :value="mp.id">
                                 {{ mp.nom_paiement }}
                             </option>
                         </select>
+                        <p v-if="isCautionMode" class="text-[11px] text-amber-700 mt-1">
+                            Le montant sera prélevé sur la caution du membre (plafonné au solde disponible). Aucune reconstitution n'est imposée.
+                        </p>
                         <p v-if="form.errors.moyen_paiement_id" class="text-xs text-red-600 mt-1">{{ form.errors.moyen_paiement_id }}</p>
                     </div>
 
@@ -175,13 +181,21 @@
 
 <script setup>
 import { computed } from 'vue'
-import { Link, useForm } from '@inertiajs/vue3'
+import { Link, useForm, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
 const props = defineProps({
     cycles: Array,
     moyensPaiement: Array,
     preselected: Object,
+})
+
+const page = usePage()
+const canUseCaution = computed(() => {
+    const u = page.props.auth?.user
+    if (!u) return false
+    if (u.is_association_admin || u.role === 'administrateur') return true
+    return !!(u.permissions && u.permissions.utiliser_caution)
 })
 
 const form = useForm({
@@ -200,6 +214,19 @@ const selectedCycle = computed(() => {
 })
 
 const deviseLabel = computed(() => selectedCycle.value?.devise_symbole || 'FCFA')
+
+const selectedMember = computed(() => {
+    return (selectedCycle.value?.membres || []).find(m => m.id === form.member_id) || null
+})
+
+const cautionDisponible = computed(() => {
+    const c = selectedMember.value?.caution
+    if (!c) return 0
+    if (!['active', 'partiellement_utilisee'].includes(c.statut)) return 0
+    return Number(c.montant_restant || 0)
+})
+
+const isCautionMode = computed(() => form.moyen_paiement_id === 'caution')
 
 const cotisationsNonSoldees = computed(() => {
     if (!selectedCycle.value || !form.member_id) return []
@@ -254,6 +281,18 @@ function selectToutCycle() {
 }
 
 function submit() {
+    if (isCautionMode.value) {
+        if (cautionDisponible.value <= 0) return
+        form.transform((data) => ({
+            member_id: data.member_id,
+            cycle_id: data.cycle_id,
+            tour_ids: data.tour_ids,
+            motif: data.commentaire || null,
+        })).post('/paiements/caution', {
+            onFinish: () => form.transform((d) => d),
+        })
+        return
+    }
     form.post('/paiements/manuel')
 }
 

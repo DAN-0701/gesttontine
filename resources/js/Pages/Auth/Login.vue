@@ -2,8 +2,9 @@
     <div class="min-h-screen flex">
         <!-- Left panel - Green with marketing text -->
         <div class="hidden lg:flex lg:w-1/2 bg-[#1B6B4A] flex-col justify-between p-12 text-white">
-            <div>
-                <h1 class="text-xl font-bold">Tontine</h1>
+            <div class="flex items-center gap-3">
+                <img v-if="appLogo" :src="appLogo" alt="Logo" class="w-10 h-10 rounded-xl object-contain bg-white/10" />
+                <h1 class="text-xl font-bold">{{ appName }}</h1>
             </div>
             <div>
                 <h2 class="text-4xl font-bold leading-tight mb-6">
@@ -158,7 +159,8 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
+import { usePage } from '@inertiajs/vue3'
 
 const form = ref({
     email: '',
@@ -168,6 +170,9 @@ const form = ref({
 const showPassword = ref(false)
 
 const loading = ref(false)
+const page = usePage()
+const appName = computed(() => page.props.appName || 'Tontine')
+const appLogo = computed(() => page.props.appLogo || null)
 const errorMessage = ref('')
 const successMessage = ref('')
 

@@ -251,7 +251,32 @@
                         </div>
                     </form>
                 </div>
-            </section>
+
+                <!-- Bloc 6 : Règle d'utilisation de la caution -->
+                <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs p-5 space-y-4">
+                    <div>
+                        <h3 class="text-sm font-bold text-gray-900">Utilisation automatique de la caution</h3>
+                        <p class="text-[11px] text-gray-500">
+                            Choisissez si la caution d'un membre peut être utilisée automatiquement pour couvrir une cotisation impayée lorsque le délai de tolérance est dépassé.
+                            Si l'option est désactivée, un utilisateur autorisé devra déclencher manuellement le paiement par caution.
+                        </p>
+                    </div>
+                    <form @submit.prevent="saveCautionAutomatique" class="space-y-3">
+                        <label class="flex items-start gap-3 p-3 rounded-xl border border-gray-200 bg-gray-50 cursor-pointer">
+                            <input type="checkbox" v-model="cautionAuto.utilisation_automatique_caution" class="mt-0.5 rounded text-[#1B6B4A] focus:ring-[#1B6B4A]" />
+                            <div>
+                                <p class="text-xs font-semibold text-gray-900">Autoriser le prélèvement automatique sur la caution en cas d'impayé</p>
+                                <p class="text-[11px] text-gray-500 mt-0.5">Le montant est plafonné au solde disponible. Aucune reconstitution n'est imposée.</p>
+                            </div>
+                        </label>
+                        <p v-if="cautionAuto.errors.utilisation_automatique_caution" class="text-xs text-red-600 mt-1">{{ cautionAuto.errors.utilisation_automatique_caution }}</p>
+                        <div class="flex justify-end">
+                            <button type="submit" :disabled="cautionAuto.processing" class="px-6 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold transition-all disabled:opacity-50 cursor-pointer">
+                                {{ cautionAuto.processing ? 'Enregistrement...' : 'Enregistrer le paramètre' }}
+                            </button>
+                        </div>
+                    </form>
+                </div>            </section>
             <ConfirmModal
                 :show="confirmState.show"
                 :title="confirmState.title"
@@ -275,6 +300,7 @@ const props = defineProps({
     charte: Object,
     association: Object,
     canEdit: { type: Boolean, default: false },
+    utilisationAutomatiqueCaution: { type: Boolean, default: false },
 })
 
 const initiales = computed(() =>
@@ -377,5 +403,15 @@ const informations = useForm({
 
 function saveInformations() {
     informations.post('/administration/charte/informations', { preserveScroll: true })
+}
+
+/* ------------------------ Bloc caution auto ------------------------ */
+
+const cautionAuto = useForm({
+    utilisation_automatique_caution: !!props.utilisationAutomatiqueCaution,
+})
+
+function saveCautionAutomatique() {
+    cautionAuto.post('/administration/charte/caution-automatique', { preserveScroll: true })
 }
 </script>

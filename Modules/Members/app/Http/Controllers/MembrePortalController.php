@@ -19,6 +19,7 @@ use Modules\Association\Models\MoyenPaiement;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Models\Penalites;
+use Modules\Cotisation\Services\CautionService;
 use Modules\Cycle\Models\cycle as Cycle;
 use Modules\Cycle\Models\tours as Tour;
 use Modules\Members\Models\members as Member;
@@ -565,6 +566,82 @@ class MembrePortalController extends Controller
     /**
      * Effectuer un paiement (Normal ou Anticipé : 1 tour, plusieurs tours, tout le cycle)
      */
+    /**
+     * Le membre utilise sa propre caution pour régler ses cotisations (si caution disponible).
+     */
+    public function utiliserCaution(Request $request, Cotisation $cotisation)
+    {
+        $member = $this->getAuthMember();
+        if (! $member) {
+            return redirect()->route('login');
+        }
+
+        if ((int) $cotisation->membre_id !== (int) $member->id) {
+            abort(403, 'Cette cotisation ne vous appartient pas.');
+        }
+
+        $result = (new CautionService)->utiliserPourCotisation(
+            $cotisation,
+            null,
+            $request->input('motif', 'Paiement par caution initié par le membre'),
+            $request->ip()
+        );
+
+        if (! $result['ok']) {
+            return back()->with('error', $result['message']);
+        }
+
+        return back()->with('success', $result['message']);
+    }
+
+    /**
+     * Le membre paie un ou plusieurs tours via sa caution.
+     */
+    public function payerParCaution(Request $request)
+    {
+        $member = $this->getAuthMember();
+        if (! $member) {
+            return redirect()->route('login');
+        }
+
+        $validated = $request->validate([
+            'cycle_id' => 'required|exists:cycles,id',
+            'tour_ids' => 'required|array|min:1',
+            'tour_ids.*' => 'exists:tours,id',
+        ]);
+
+        $cotisations = Cotisation::whereIn('tour_id', $validated['tour_ids'])
+            ->where('membre_id', $member->id)
+            ->whereNotIn('statut', ['payee', 'paye', 'couverte_par_caution'])
+            ->orderBy('tour_id')
+            ->get();
+
+        if ($cotisations->isEmpty()) {
+            return back()->with('error', 'Aucune cotisation impayée sélectionnée.');
+        }
+
+        $service = new CautionService;
+        $total = 0;
+        foreach ($cotisations as $cotisation) {
+            $result = $service->utiliserPourCotisation(
+                $cotisation,
+                null,
+                $request->input('motif', 'Paiement par caution initié par le membre'),
+                $request->ip()
+            );
+            if ($result['ok']) {
+                $total += (float) ($result['montant_utilise'] ?? 0);
+            } else {
+                if ($total <= 0) {
+                    return back()->with('error', $result['message']);
+                }
+                break;
+            }
+        }
+
+        return back()->with('success', 'Paiement par caution effectué (total prélevé : '.number_format($total, 0, ',', ' ').').');
+    }
+
     public function payer(Request $request)
     {
         $member = $this->getAuthMember();

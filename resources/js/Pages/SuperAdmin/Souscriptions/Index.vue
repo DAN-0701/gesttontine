@@ -4,7 +4,7 @@
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h1 class="text-2xl font-extrabold text-gray-900">Souscriptions vendues</h1>
-                    <p class="text-sm text-gray-500 mt-1">Suivez les paiements d'abonnement, les emails souscripteurs, enregistrez les souscriptions en entreprise et gérez les clés d'accès.</p>
+                    <p class="text-sm text-gray-500 mt-1">Suivez les souscriptions d'abonnement et bloquez/réactivez une souscription (et l'association liée) si nécessaire. La gestion des clés se fait dans le menu Clés d'accès.</p>
                 </div>
                 <button
                     type="button"
@@ -74,38 +74,31 @@
                                         :class="{
                                             'bg-emerald-100 text-emerald-700': sub.statut === 'paye',
                                             'bg-amber-100 text-amber-700': sub.statut === 'en_attente',
-                                            'bg-red-100 text-red-700': sub.statut === 'annule',
+                                            'bg-red-100 text-red-700': sub.statut === 'annule' || sub.statut === 'bloque',
                                         }"
                                         class="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase"
                                     >
-                                        {{ sub.statut }}
+                                        {{ sub.statut === 'annule' ? 'bloquée' : sub.statut }}
                                     </span>
+                                    <div v-if="sub.association" class="text-[10px] text-gray-400 mt-1">Assoc. : {{ sub.association.nom }} ({{ sub.association.statut }})</div>
                                 </td>
                                 <td class="px-4 py-3 text-right">
-                                    <div class="flex items-center justify-end gap-1.5 flex-wrap">
+                                    <div class="flex justify-end gap-2">
                                         <button
-                                            v-if="sub.cle_acces"
+                                            v-if="sub.statut !== 'annule'"
                                             type="button"
-                                            @click="renvoyerCle(sub)"
-                                            class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold cursor-pointer"
-                                        >
-                                            Renvoyer
-                                        </button>
-                                        <button
-                                            v-if="sub.statut === 'paye' && (!sub.cle_acces || sub.cle_acces.statut !== 'utilise')"
-                                            type="button"
-                                            @click="regenererCle(sub)"
-                                            class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 text-xs font-bold cursor-pointer"
-                                        >
-                                            Régénérer
-                                        </button>
-                                        <button
-                                            v-if="sub.cle_acces && sub.cle_acces.statut !== 'revoque'"
-                                            type="button"
-                                            @click="revoquerCle(sub)"
+                                            @click="bloquerSouscription(sub)"
                                             class="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 text-xs font-bold cursor-pointer"
                                         >
-                                            Révoquer
+                                            Bloquer
+                                        </button>
+                                        <button
+                                            v-else
+                                            type="button"
+                                            @click="reactiverSouscription(sub)"
+                                            class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-bold cursor-pointer"
+                                        >
+                                            Réactiver
                                         </button>
                                     </div>
                                 </td>
@@ -293,33 +286,23 @@ function confirmAction() {
     if (action) action()
 }
 
-function renvoyerCle(sub) {
+function bloquerSouscription(sub) {
     askConfirm({
-        title: 'Renvoyer la clé',
-        message: `Renvoyer une nouvelle clé d'accès à ${sub.email || 'ce souscripteur'} ? L'ancienne clé sera révoquée et la nouvelle sera envoyée par email.`,
-        confirmText: 'Renvoyer la clé',
+        title: 'Bloquer la souscription',
+        message: "Bloquer cette souscription ? L'association liée sera suspendue et ses utilisateurs/membres ne pourront plus se connecter.",
+        confirmText: 'Bloquer',
+        isDanger: true,
+        action: () => router.post(`/super-admin/souscriptions/${sub.id}/bloquer`, {}, { preserveScroll: true }),
+    })
+}
+
+function reactiverSouscription(sub) {
+    askConfirm({
+        title: 'Réactiver la souscription',
+        message: "Réactiver cette souscription et l'association liée ?",
+        confirmText: 'Réactiver',
         isDanger: false,
-        action: () => router.post(`/super-admin/souscriptions/${sub.id}/renvoyer-cle`, {}, { preserveScroll: true }),
-    })
-}
-
-function regenererCle(sub) {
-    askConfirm({
-        title: 'Régénérer la clé',
-        message: "Régénérer une nouvelle clé et révoquer l'ancienne ? La nouvelle clé sera envoyée par email au souscripteur.",
-        confirmText: 'Régénérer',
-        isDanger: true,
-        action: () => router.post(`/super-admin/souscriptions/${sub.id}/regenerer-cle`, {}, { preserveScroll: true }),
-    })
-}
-
-function revoquerCle(sub) {
-    askConfirm({
-        title: 'Révoquer la clé',
-        message: "Voulez-vous vraiment révoquer cette clé d'accès ? Elle ne pourra plus être utilisée.",
-        confirmText: 'Révoquer',
-        isDanger: true,
-        action: () => router.post(`/super-admin/souscriptions/${sub.id}/revoquer-cle`, {}, { preserveScroll: true }),
+        action: () => router.post(`/super-admin/souscriptions/${sub.id}/reactiver`, {}, { preserveScroll: true }),
     })
 }
 </script>

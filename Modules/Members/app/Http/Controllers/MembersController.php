@@ -309,6 +309,27 @@ class MembersController extends Controller
 
         $member->update($payload);
 
+        // Synchroniser le login du compte d'accès membre avec l'email (ou téléphone) mis à jour
+        $nouveauLogin = trim((string) ($member->email ?: $member->telephone));
+        if ($nouveauLogin !== '') {
+            $account = MemberAccount::where('member_id', $member->id)->first();
+            if ($account) {
+                if ($account->login !== $nouveauLogin
+                    && ! MemberAccount::where('login', $nouveauLogin)->where('id', '!=', $account->id)->exists()
+                ) {
+                    $account->update(['login' => $nouveauLogin]);
+                }
+            } elseif (! MemberAccount::where('login', $nouveauLogin)->exists()) {
+                MemberAccount::create([
+                    'member_id' => $member->id,
+                    'login' => $nouveauLogin,
+                    'password' => Hash::make('Tontine2026!#'),
+                    'actif' => true,
+                    'force_password_change' => false,
+                ]);
+            }
+        }
+
         AuditLog::create([
             'association_id' => $member->association_id,
             'user_id' => Auth::id(),

@@ -640,7 +640,7 @@ class user extends Controller
                 'name' => $authUser->name,
                 'email' => $authUser->email,
                 'role' => $role ? $role->nom : ($authUser->isSuperAdmin() ? 'Super Administrateur' : ($authUser->role ?: 'Utilisateur')),
-                'association_nom' => $authUser->association ? $authUser->association->nom : 'Plateforme SaaS Globale',
+                'association_nom' => $authUser->association ? $authUser->association->nom : 'Plateforme Globale',
                 'statut' => $authUser->statutModel ? $authUser->statutModel->libelle : 'Actif',
                 'created_at' => DateFr::date($authUser->created_at),
                 'last_login_at' => $authUser->last_login_at ? DateFr::dateTime($authUser->last_login_at) : null,

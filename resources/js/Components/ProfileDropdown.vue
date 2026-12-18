@@ -59,7 +59,7 @@
                     <div class="bg-gray-50 rounded-xl p-3.5 space-y-2 border border-gray-100 text-xs">
                         <div class="flex justify-between items-center">
                             <span class="text-gray-400 font-medium">Association</span>
-                            <span class="font-semibold text-gray-800">{{ currentUser.association_nom || 'Plateforme SaaS Globale' }}</span>
+                            <span class="font-semibold text-gray-800">{{ currentUser.association_nom || 'Plateforme Globale' }}</span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-400 font-medium">Statut compte</span>

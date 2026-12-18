@@ -54,7 +54,7 @@ Route::post('/mot-de-passe-obligatoire', [PasswordResetController::class, 'updat
 
 /*
 |--------------------------------------------------------------------------
-| 2. Workflow de Création d'Association (4 étapes)
+| 2. Workflow de CrÃƒÂ©ation d'Association (4 ÃƒÂ©tapes)
 |--------------------------------------------------------------------------
 */
 Route::get('/demarrer', [AssociationRegistrationController::class, 'showAbonnement'])->name('association.abonnement');
@@ -69,7 +69,7 @@ Route::post('/creer-association/{association}/charte', [AssociationRegistrationC
 
 /*
 |--------------------------------------------------------------------------
-| 2b. Souscription Publique aux Abonnements SaaS (CinetPay)
+| 2b. Souscription Publique aux Abonnements (CinetPay)
 |--------------------------------------------------------------------------
 */
 Route::post('/abonnements/souscrire', [AbonnementController::class, 'souscrire'])->middleware('throttle:10,1')->name('abonnements.souscrire');
@@ -94,6 +94,8 @@ Route::prefix('membre')->middleware(['web', 'auth:member'])->group(function () {
     Route::get('/documents/{type}', [MembrePortalController::class, 'document'])->name('membre.documents.show');
     Route::post('/payer', [MembrePortalController::class, 'payer'])->name('membre.payer');
     Route::post('/paiement-en-ligne/initier', [OnlinePaymentController::class, 'initier'])->name('membre.paiement-en-ligne.initier');
+    Route::post('/cotisations/{cotisation}/utiliser-caution', [MembrePortalController::class, 'utiliserCaution'])->name('membre.cotisations.utiliser-caution');
+    Route::post('/paiements/caution', [MembrePortalController::class, 'payerParCaution'])->name('membre.paiements.caution');
     Route::get('/profil', [MembrePortalController::class, 'profil'])->name('membre.profil');
     Route::post('/profil', [MembrePortalController::class, 'updateProfil'])->name('membre.profil.update');
     Route::post('/profil/password', [MembrePortalController::class, 'updatePassword'])->name('membre.profil.password');
@@ -110,7 +112,7 @@ Route::post('/paiement-en-ligne/simulate/{transactionId}', [OnlinePaymentControl
 
 /*
 |--------------------------------------------------------------------------
-| 4. Espace Super Administrateur (Plateforme SaaS)
+| 4. Espace Super Administrateur
 |--------------------------------------------------------------------------
 */
 Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function () {
@@ -123,11 +125,14 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::get('/cles-acces', [PlatformAdminController::class, 'clesAcces'])->name('superadmin.cles-acces');
     Route::post('/cles-acces', [PlatformAdminController::class, 'storeCleAcces'])->name('superadmin.cles-acces.store');
     Route::post('/cles-acces/{cle}/revoquer', [PlatformAdminController::class, 'revokeCleAcces'])->name('superadmin.cles-acces.revoke');
+    Route::post('/cles-acces/{cle}/reactiver', [PlatformAdminController::class, 'reactiverCleAcces'])->name('superadmin.cles-acces.reactivate');
     Route::get('/utilisateurs', [PlatformAdminController::class, 'utilisateurs'])->name('superadmin.utilisateurs');
     Route::get('/membres', [PlatformAdminController::class, 'membres'])->name('superadmin.membres');
     Route::get('/cycles', [PlatformAdminController::class, 'cycles'])->name('superadmin.cycles');
     Route::get('/paiements', [PlatformAdminController::class, 'paiements'])->name('superadmin.paiements');
     Route::get('/parametres', [PlatformAdminController::class, 'parametres'])->name('superadmin.parametres');
+    Route::get('/configuration-app', [PlatformAdminController::class, 'configurationApp'])->name('superadmin.configuration-app');
+    Route::post('/configuration-app', [PlatformAdminController::class, 'updateConfigurationApp'])->name('superadmin.configuration-app.update');
     Route::post('/parametres/statuts-membres/{statut}/toggle', [PlatformAdminController::class, 'toggleStatutMembreGlobal'])->name('superadmin.parametres.statuts-membres.toggle');
     Route::post('/parametres/statuts-utilisateurs/{statut}/toggle', [PlatformAdminController::class, 'toggleStatutUserGlobal'])->name('superadmin.parametres.statuts-utilisateurs.toggle');
     Route::post('/parametres/periodicites/{periodicite}/toggle', [PlatformAdminController::class, 'togglePeriodiciteGlobal'])->name('superadmin.parametres.periodicites.toggle');
@@ -160,6 +165,8 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::post('/abonnements/{abonnement}/toggle', [PlatformAdminController::class, 'toggleAbonnement'])->name('superadmin.abonnements.toggle');
     Route::get('/souscriptions', [PlatformAdminController::class, 'souscriptions'])->name('superadmin.souscriptions');
     Route::post('/souscriptions', [PlatformAdminController::class, 'storeSouscription'])->name('superadmin.souscriptions.store');
+    Route::post('/souscriptions/{souscription}/bloquer', [PlatformAdminController::class, 'bloquerSouscription'])->name('superadmin.souscriptions.bloquer');
+    Route::post('/souscriptions/{souscription}/reactiver', [PlatformAdminController::class, 'reactiverSouscription'])->name('superadmin.souscriptions.reactiver');
     Route::post('/souscriptions/{souscription}/renvoyer-cle', [PlatformAdminController::class, 'renvoyerCleSouscription'])->name('superadmin.souscriptions.renvoyer');
     Route::post('/souscriptions/{souscription}/regenerer-cle', [PlatformAdminController::class, 'regenererCleSouscription'])->name('superadmin.souscriptions.regenerer');
     Route::post('/souscriptions/{souscription}/revoquer-cle', [PlatformAdminController::class, 'revoquerCleSouscription'])->name('superadmin.souscriptions.revoquer');
@@ -168,7 +175,7 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
 
 /*
 |--------------------------------------------------------------------------
-| 5. Administration Association (Rôles, Statuts, Périodicités, Devises, etc.)
+| 5. Administration Association (RÃƒÂ´les, Statuts, PÃƒÂ©riodicitÃƒÂ©s, Devises, etc.)
 |--------------------------------------------------------------------------
 */
 Route::prefix('administration')->middleware(['web', 'auth:web', 'association.context', 'assistance.audit'])->group(function () {
@@ -230,6 +237,7 @@ Route::prefix('administration')->middleware(['web', 'auth:web', 'association.con
     Route::post('/charte/document', [AssociationAdminController::class, 'updateCharteDocument'])->name('admin.charte.document');
     Route::post('/charte/organigramme', [AssociationAdminController::class, 'updateCharteOrganigramme'])->name('admin.charte.organigramme');
     Route::post('/charte/informations', [AssociationAdminController::class, 'updateCharteInformations'])->name('admin.charte.informations');
+    Route::post('/charte/caution-automatique', [AssociationAdminController::class, 'updateCautionAutomatique'])->name('admin.charte.caution-automatique');
 
     Route::get('/utilisateurs/{user}/permissions', [AssociationAdminController::class, 'userPermissions'])->name('admin.user-permissions');
     Route::post('/utilisateurs/{user}/permissions', [AssociationAdminController::class, 'updateUserPermission'])->name('admin.user-permissions.update');
@@ -239,7 +247,7 @@ Route::prefix('administration')->middleware(['web', 'auth:web', 'association.con
 
 /*
 |--------------------------------------------------------------------------
-| 6. Évolution Cycles & Cotisations (Relance, Retrait, Paiement Anticipé)
+| 6. Ãƒâ€°volution Cycles & Cotisations (Relance, Retrait, Paiement AnticipÃƒÂ©)
 |--------------------------------------------------------------------------
 */
 Route::middleware(['web', 'auth:web', 'association.context', 'assistance.audit'])->group(function () {
@@ -248,6 +256,7 @@ Route::middleware(['web', 'auth:web', 'association.context', 'assistance.audit']
     Route::post('/cycles/{cycle}/membres/{membre}/retirer', [CycleController::class, 'retirerMembre'])->name('cycles.membres.retirer');
     Route::post('/cycles/{cycle}/caution', [CycleController::class, 'enregistrerCaution'])->name('cycles.caution.store');
     Route::post('/paiements/anticipe', [PaiementController::class, 'payerAnticipe'])->name('paiements.anticipe');
+    Route::post('/paiements/caution', [PaiementController::class, 'payerParCaution'])->name('paiements.caution');
     Route::get('/paiements/manuel', [PaiementController::class, 'manuelForm'])->name('paiements.manuel');
     Route::post('/paiements/manuel', [PaiementController::class, 'storeManuel'])->name('paiements.manuel.store');
     Route::get('/paiements/{paiement}/recu', [PaiementController::class, 'recu'])->name('paiements.recu');

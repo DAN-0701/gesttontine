@@ -5,6 +5,7 @@ namespace Modules\Cycle\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Support\AccountStatus;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +25,7 @@ use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Models\Penalites;
 use Modules\Cotisation\Services\PenaliteService;
+use Modules\Cotisation\Services\StatistiquesCotisationService;
 use Modules\Cycle\Models\Cycle;
 use Modules\Cycle\Models\CycleMembers;
 use Modules\Cycle\Models\Tours;
@@ -58,6 +60,21 @@ class CycleController extends Controller
     }
 
     /**
+     * Requête de cycles limitée à l'association effective de l'utilisateur.
+     * Le filtre est explicite car le scope global est désactivé en CLI.
+     */
+    private function cyclesVisiblesQuery(?int $associationId): Builder
+    {
+        $query = Cycle::query();
+
+        if ($associationId !== null) {
+            $query->where('association_id', $associationId);
+        }
+
+        return $query;
+    }
+
+    /**
      * Tableau de bord principal (Image 02)
      */
     public function dashboard(Request $request)
@@ -77,6 +94,15 @@ class CycleController extends Controller
                 'selectedCycleId' => null,
                 'canViewCycles' => false,
                 'canViewCycleParams' => false,
+                'toursDisponibles' => [],
+                'filtresStatistiques' => [
+                    'tour_id' => null,
+                    'periode' => 'toutes',
+                    'date_debut' => null,
+                    'date_fin' => null,
+                ],
+                'statistiquesCotisations' => [],
+                'statistiquesModesPaiement' => [],
             ]);
         }
 
@@ -85,28 +111,44 @@ class CycleController extends Controller
         $this->traiterAvancementToursAutomatique();
         $this->traiterClotureCyclesAutomatique();
 
+        $associationId = null;
+        if ($authUser) {
+            if (method_exists($authUser, 'effectiveAssociationId')) {
+                $associationId = $authUser->effectiveAssociationId();
+            } elseif ($authUser->association_id !== null) {
+                $associationId = (int) $authUser->association_id;
+            }
+        }
+
         // Récupérer tous les cycles disponibles pour le sélecteur
-        $allCycles = Cycle::select('id', 'libelle', 'statut')->orderBy('id', 'desc')->get();
+        $allCycles = $this->cyclesVisiblesQuery($associationId)
+            ->select('id', 'libelle', 'statut')
+            ->orderBy('id', 'desc')
+            ->get();
 
         // Si l'utilisateur a choisi un cycle spécifique via le paramètre GET ?cycle_id=...
         $selectedCycleId = $request->input('cycle_id');
+        $relations = ['devise', 'membres', 'tours.beneficiaire', 'tours.cotisations.membre', 'tours.cotisations.penalite'];
 
         $cycle = null;
         if ($selectedCycleId) {
-            $cycle = Cycle::with(['devise', 'membres', 'tours.beneficiaire', 'tours.cotisations.membre', 'tours.cotisations.penalite'])
+            $cycle = $this->cyclesVisiblesQuery($associationId)
+                ->with($relations)
                 ->find($selectedCycleId);
         }
 
         // Sinon, chercher d'abord un cycle actif, puis à défaut le dernier créé
         if (! $cycle) {
-            $cycle = Cycle::where('statut', 'actif')
-                ->with(['devise', 'membres', 'tours.beneficiaire', 'tours.cotisations.membre', 'tours.cotisations.penalite'])
+            $cycle = $this->cyclesVisiblesQuery($associationId)
+                ->where('statut', 'actif')
+                ->with($relations)
                 ->latest('id')
                 ->first();
         }
 
         if (! $cycle) {
-            $cycle = Cycle::with(['devise', 'membres', 'tours.beneficiaire', 'tours.cotisations.membre', 'tours.cotisations.penalite'])
+            $cycle = $this->cyclesVisiblesQuery($associationId)
+                ->with($relations)
                 ->latest('id')
                 ->first();
         }
@@ -119,6 +161,31 @@ class CycleController extends Controller
             'canViewCycleParams' => $authUser && method_exists($authUser, 'hasPermission')
                 && $authUser->hasPermission('voir_parametres_cycle'),
         ];
+
+        $statistiquesCotisation = new StatistiquesCotisationService;
+
+        $filtresStatistiques = $statistiquesCotisation->resoudreFiltres([
+            'tour_id' => $request->input('tour_id'),
+            'periode' => $request->input('periode_stat'),
+            'date_debut' => $request->input('date_debut_stat'),
+            'date_fin' => $request->input('date_fin_stat'),
+        ]);
+
+        if ($cycle && $filtresStatistiques['tour_id'] !== null
+            && ! $cycle->tours->contains('id', $filtresStatistiques['tour_id'])) {
+            $filtresStatistiques['tour_id'] = null;
+        }
+
+        $data['toursDisponibles'] = $cycle
+            ? $statistiquesCotisation->toursDisponibles((int) $associationId, (int) $cycle->id)
+            : [];
+        $data['filtresStatistiques'] = $filtresStatistiques;
+        $data['statistiquesCotisations'] = $associationId
+            ? $statistiquesCotisation->parTour((int) $associationId, $cycle?->id, $filtresStatistiques)
+            : [];
+        $data['statistiquesModesPaiement'] = $associationId
+            ? $statistiquesCotisation->repartitionModes((int) $associationId, $cycle?->id, $filtresStatistiques)
+            : [];
 
         if ($cycle) {
             $tourOuvert = $cycle->tours->where('statut', 'ouvert')->first();

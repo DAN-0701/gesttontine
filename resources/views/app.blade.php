@@ -5,7 +5,11 @@
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="csrf-token" content="{{ csrf_token() }}">
 
-        <title>{{ config('app.name', 'Tontine') }}</title>
+        <title>{{ \Modules\Association\Models\ParametrePlateforme::valeur('app_nom', config('app.name', 'Tontine')) }}</title>
+
+        @if (($appLogo = \Modules\Association\Models\ParametrePlateforme::valeur('app_logo')))
+            <link rel="icon" href="{{ asset('storage/'.ltrim($appLogo, '/')) }}">
+        @endif
 
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         @inertiaHead

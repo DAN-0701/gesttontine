@@ -11,11 +11,10 @@ use Inertia\Inertia;
 use Modules\Administration\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
-use Modules\Association\Models\Charte;
 use Modules\Association\Models\MoyenPaiement;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Paiements;
-use Modules\Cotisation\Models\UtilisationCaution;
+use Modules\Cotisation\Services\CautionService;
 use Modules\Cycle\Models\cycle as Cycle;
 
 class PaiementController extends Controller
@@ -258,6 +257,15 @@ class PaiementController extends Controller
             ->with(['devise', 'membres' => fn ($q) => $q->orderBy('cycle_member.rang'), 'tours' => fn ($q) => $q->orderBy('numero'), 'tours.cotisations'])
             ->get()
             ->map(function ($c) {
+                $cautions = Caution::withoutGlobalScopes()
+                    ->where('cycle_id', $c->id)
+                    ->get()
+                    ->keyBy('member_id')
+                    ->map(fn ($ca) => [
+                        'montant_restant' => (float) $ca->montant_restant,
+                        'statut' => $ca->statut,
+                    ]);
+
                 return [
                     'id' => $c->id,
                     'libelle' => $c->libelle,
@@ -267,6 +275,7 @@ class PaiementController extends Controller
                     'membres' => $c->membres->map(fn ($m) => [
                         'id' => $m->id,
                         'nom' => $m->prenom.' '.$m->nom,
+                        'caution' => $cautions->get($m->id),
                     ]),
                     'tours' => $c->tours->map(fn ($t) => [
                         'id' => $t->id,
@@ -454,14 +463,14 @@ class PaiementController extends Controller
             abort(403);
         }
 
-        $charte = $assocId
-            ? Charte::where('association_id', $assocId)->first()
-            : null;
-
         $paiementsCotisation = $cotisation?->paiements ?? collect();
-        $totalPayeCotisation = $paiementsCotisation->sum('montant');
         $montantAttendu = (float) ($cotisation?->montant_attendu ?? 0);
-        $resteDu = max(0, $montantAttendu - (float) $totalPayeCotisation);
+        // montant_paye est la source de vérité : il inclut aussi les règlements par caution.
+        $totalPayeCotisation = max(
+            (float) ($cotisation?->montant_paye ?? 0),
+            (float) $paiementsCotisation->sum('montant')
+        );
+        $resteDu = max(0, $montantAttendu - $totalPayeCotisation);
 
         return view('recu.paiement', [
             'paiement' => $paiement,
@@ -469,9 +478,7 @@ class PaiementController extends Controller
             'cycle' => $cycle,
             'membre' => $membre,
             'association' => $association,
-            'charte' => $charte,
             'autoPrint' => $request->boolean('print'),
-            'paiementsCotisation' => $paiementsCotisation,
             'totalPayeCotisation' => $totalPayeCotisation,
             'montantAttendu' => $montantAttendu,
             'resteDu' => $resteDu,
@@ -491,96 +498,67 @@ class PaiementController extends Controller
             }
         }
 
-        $cotisation->load(['tour.cycle', 'membre']);
-        $tour = $cotisation->tour;
-        $cycle = $tour?->cycle;
+        $result = (new CautionService)->utiliserPourCotisation(
+            $cotisation,
+            Auth::id(),
+            $request->input('motif'),
+            $request->ip()
+        );
 
-        if (! $cycle || ! $tour) {
-            return redirect()->back()->with('error', 'Cycle ou tour introuvable pour cette cotisation.');
+        if (! $result['ok']) {
+            return redirect()->back()->with('error', $result['message']);
         }
 
-        $deviseSymbole = $this->deviseSymbole($cycle);
+        return redirect()->back()->with('success', $result['message']);
+    }
 
-        $resteDu = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
-        if ($resteDu <= 0 || in_array($cotisation->statut, ['payee', 'paye', 'couverte_par_caution'])) {
-            return redirect()->back()->with('error', 'Cette cotisation est déjà soldée.');
+    /**
+     * Payer une ou plusieurs cotisations via la caution (manuel, par un utilisateur autorisé).
+     */
+    public function payerParCaution(Request $request)
+    {
+        $user = Auth::user();
+        if ($user && method_exists($user, 'hasPermission') && ! $user->isAssociationAdmin()) {
+            if (! $user->hasPermission('utiliser_caution')) {
+                abort(403, "Action non autorisée : permission 'utiliser_caution' requise.");
+            }
         }
 
-        $caution = Caution::withoutGlobalScopes()
-            ->where('cycle_id', $cycle->id)
-            ->where('member_id', $cotisation->membre_id)
-            ->where('montant_restant', '>', 0)
-            ->whereIn('statut', ['active', 'partiellement_utilisee'])
-            ->first();
+        $validated = $request->validate([
+            'member_id' => 'required|exists:members,id',
+            'cycle_id' => 'required|exists:cycles,id',
+            'tour_ids' => 'required|array|min:1',
+            'tour_ids.*' => 'exists:tours,id',
+        ]);
 
-        if (! $caution) {
-            return redirect()->back()->with('error', 'Aucune caution disponible pour ce membre sur ce cycle.');
+        $cotisations = Cotisation::whereIn('tour_id', $validated['tour_ids'])
+            ->where('membre_id', $validated['member_id'])
+            ->whereNotIn('statut', ['payee', 'paye', 'couverte_par_caution'])
+            ->orderBy('tour_id')
+            ->get();
+
+        if ($cotisations->isEmpty()) {
+            return back()->with('error', 'Aucune cotisation impayée sélectionnée.');
         }
 
-        DB::beginTransaction();
-        try {
-            $montantUtilise = min($resteDu, (float) $caution->montant_restant);
-            $nouveauSoldeCaution = max(0, (float) $caution->montant_restant - $montantUtilise);
-
-            $utilisation = UtilisationCaution::create([
-                'association_id' => $cycle->association_id,
-                'caution_id' => $caution->id,
-                'cotisation_id' => $cotisation->id,
-                'montant_utilise' => $montantUtilise,
-                'motif' => $request->input('motif', "Couverture d'impayé au tour {$tour->numero}"),
-                'valide_par' => Auth::id(),
-                'date_utilisation' => now(),
-            ]);
-
-            $caution->update([
-                'montant_restant' => $nouveauSoldeCaution,
-                'statut' => $nouveauSoldeCaution <= 0 ? 'utilisee' : 'partiellement_utilisee',
-            ]);
-
-            $cotisation->montant_paye += $montantUtilise;
-            $cotisation->statut = $cotisation->montant_paye >= $cotisation->montant_attendu
-                ? 'couverte_par_caution'
-                : 'partielle';
-            $cotisation->save();
-
-            // Notification au membre (format exact demandé)
-            $montantFmt = number_format($montantUtilise, 0, ',', ' ');
-            $soldeFmt = number_format($nouveauSoldeCaution, 0, ',', ' ');
-            Notification::create([
-                'association_id' => $cycle->association_id,
-                'member_id' => $cotisation->membre_id,
-                'type' => 'utilisation_caution',
-                'titre' => "Utilisation de caution — {$cycle->libelle} (Tour {$tour->numero})",
-                'message' => "Votre cotisation du tour {$tour->numero} du cycle {$cycle->libelle} n'ayant pas été payée dans les délais, le trésorier a validé l'utilisation d'une partie de votre caution. Montant utilisé : {$montantFmt} {$deviseSymbole}. Solde restant : {$soldeFmt} {$deviseSymbole}.",
-                'cycle_id' => $cycle->id,
-                'tour_id' => $tour->id,
-                'lue' => false,
-            ]);
-
-            AuditLog::create([
-                'association_id' => $cycle->association_id,
-                'user_id' => Auth::id(),
-                'action' => 'utilisation_caution',
-                'model_type' => 'UtilisationCaution',
-                'model_id' => $utilisation->id,
-                'nouvelles_valeurs' => [
-                    'caution_id' => $caution->id,
-                    'cotisation_id' => $cotisation->id,
-                    'member_id' => $cotisation->membre_id,
-                    'montant_utilise' => $montantUtilise,
-                    'solde_restant' => $nouveauSoldeCaution,
-                ],
-                'ip_address' => $request->ip(),
-            ]);
-
-            DB::commit();
-
-            return redirect()->back()->with('success', "Caution utilisée avec succès ({$montantFmt} {$deviseSymbole}). Solde restant : {$soldeFmt} {$deviseSymbole}.");
-        } catch (\Exception $e) {
-            DB::rollBack();
-
-            return redirect()->back()->with('error', 'Erreur lors de l\'utilisation de la caution : '.$e->getMessage());
+        $service = new CautionService;
+        $total = 0;
+        $messages = [];
+        foreach ($cotisations as $cotisation) {
+            $result = $service->utiliserPourCotisation($cotisation, Auth::id(), $request->input('motif'), $request->ip());
+            if ($result['ok']) {
+                $total += (float) ($result['montant_utilise'] ?? 0);
+                $messages[] = $result['message'];
+            } else {
+                // stop when no more caution / cannot apply
+                if ($total <= 0) {
+                    return back()->with('error', $result['message']);
+                }
+                break;
+            }
         }
+
+        return back()->with('success', 'Paiement par caution effectué (total prélevé : '.number_format($total, 0, ',', ' ').').');
     }
 
     /**

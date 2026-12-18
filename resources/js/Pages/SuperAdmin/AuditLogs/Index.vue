@@ -112,7 +112,7 @@
                             <tr v-for="l in logs.data" :key="l.id" class="hover:bg-gray-50">
                                 <td class="p-3.5 text-gray-500 whitespace-nowrap">{{ formatDateTimeFr(l.created_at) }}</td>
                                 <td class="p-3.5 font-bold text-gray-900">
-                                    {{ l.association ? l.association.nom : 'Plateforme SaaS' }}
+                                    {{ l.association ? l.association.nom : 'Plateforme' }}
                                 </td>
                                 <td class="p-3.5">
                                     <p class="font-semibold text-gray-800">{{ l.user ? l.user.name : 'Système' }}</p>

@@ -4,7 +4,7 @@
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h1 class="text-2xl font-extrabold text-gray-900">Formules d'abonnement</h1>
-                    <p class="text-sm text-gray-500 mt-1">Créez et gérez les packs SaaS, leurs durées et leurs frais de gestion par cycle.</p>
+                    <p class="text-sm text-gray-500 mt-1">Créez et gérez les packs, leurs durées et leurs frais de gestion par cycle.</p>
                 </div>
                 <button
                     type="button"

@@ -6,23 +6,27 @@ use App\Http\Controllers\Controller;
 use App\Models\Users;
 use App\Notifications\SubscriptionAccessKeyNotification;
 use App\Support\AccountStatus;
+use App\Support\PeriodeStatistique;
 use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification as MailNotification;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
+use Modules\Abonnement\Services\StatistiquesAbonnementService;
 use Modules\Administration\Models\Notification;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CleAcces;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\MoyenPaiement;
+use Modules\Association\Models\ParametrePlateforme;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Permission;
 use Modules\Association\Models\Role;
@@ -30,6 +34,7 @@ use Modules\Association\Models\RolePermission;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\StatutUser;
 use Modules\Association\Models\TypePieceIdentite;
+use Modules\Association\Services\StatistiquesAssociationService;
 use Modules\Cotisation\Models\Paiements;
 use Modules\Cycle\Models\cycle as Cycle;
 use Modules\Members\Models\members as Member;
@@ -40,16 +45,28 @@ class PlatformAdminController extends Controller
     {
         $user = Auth::user();
         if (! $user || $user->association_id !== null) {
-            abort(403, 'Accès réservé au Super Administrateur de la plateforme.');
+            abort(403, 'AccÃ¨s rÃ©servÃ© au Super Administrateur de la plateforme.');
         }
     }
 
     /**
      * Dashboard Super Admin
      */
-    public function dashboard()
+    public function dashboard(Request $request)
     {
         $this->checkSuperAdmin();
+
+        $periode = PeriodeStatistique::resoudre($request->only([
+            'periode', 'reference', 'annee', 'trimestre', 'date_debut', 'date_fin',
+        ]));
+
+        $statistiquesAbonnement = new StatistiquesAbonnementService;
+        $statistiquesAssociation = new StatistiquesAssociationService;
+
+        $montantSouscriptions = (float) SouscriptionAbonnement::where('statut', 'paye')->sum('montant_paye');
+        $montantFraisCotisation = (float) Cycle::withoutGlobalScopes()
+            ->whereIn('statut', ['actif', 'termine'])
+            ->sum('frais_gestion');
 
         $stats = [
             'total_associations' => Association::count(),
@@ -61,7 +78,10 @@ class PlatformAdminController extends Controller
             'cycles_actifs' => Cycle::withoutGlobalScopes()->where('statut', 'actif')->count(),
             'cycles_termines' => Cycle::withoutGlobalScopes()->where('statut', 'termine')->count(),
             'total_paiements' => Paiements::withoutGlobalScopes()->count(),
-            'volume_collecte' => Paiements::withoutGlobalScopes()->where('annule', false)->sum('montant'),
+            'total_souscriptions' => SouscriptionAbonnement::where('statut', 'paye')->count(),
+            'montant_souscriptions' => $montantSouscriptions,
+            'montant_frais_cotisation' => $montantFraisCotisation,
+            'montant_total' => $montantSouscriptions + $montantFraisCotisation,
         ];
 
         $recentAssociations = Association::withCount(['members', 'cycles', 'users'])
@@ -76,6 +96,13 @@ class PlatformAdminController extends Controller
 
         return Inertia::render('SuperAdmin/Dashboard', [
             'stats' => $stats,
+            'statistiques' => [
+                'revenus_par_formule' => $statistiquesAbonnement->revenusParFormule($periode),
+                'evolution_revenus' => $statistiquesAbonnement->evolutionRevenus($periode),
+                'inscriptions_associations' => $statistiquesAssociation->inscriptionsParPeriode($periode),
+                'renouvellements' => $statistiquesAbonnement->renouvellements($periode),
+            ],
+            'filtresStatistiques' => $periode['filtres'],
             'recentAssociations' => $recentAssociations,
             'recentLogs' => $recentLogs,
         ]);
@@ -111,7 +138,7 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * Changer le statut d'une association (approuver, suspendre, réactiver)
+     * Changer le statut d'une association (approuver, suspendre, rÃ©activer)
      */
     public function updateAssociationStatut(Request $request, Association $association)
     {
@@ -135,11 +162,11 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', 'Statut de l\'association mis à jour avec succès.');
+        return back()->with('success', 'Statut de l\'association mis Ã  jour avec succÃ¨s.');
     }
 
     /**
-     * Clés d'accès
+     * ClÃ©s d'accÃ¨s
      */
     public function clesAcces(Request $request)
     {
@@ -153,7 +180,7 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * Générer de nouvelles clés d'accès
+     * GÃ©nÃ©rer de nouvelles clÃ©s d'accÃ¨s
      */
     public function storeCleAcces(Request $request)
     {
@@ -177,27 +204,46 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', "{$nombre} clé(s) d'accès générée(s) avec succès.");
+        return back()->with('success', "{$nombre} clÃ©(s) d'accÃ¨s gÃ©nÃ©rÃ©e(s) avec succÃ¨s.");
     }
 
     /**
-     * Révoquer une clé d'accès
+     * RÃ©voquer une clÃ© d'accÃ¨s
      */
     public function revokeCleAcces(CleAcces $cle)
     {
         $this->checkSuperAdmin();
 
-        if ($cle->statut === 'revoquee') {
-            return back()->with('success', 'Cette clé est déjà révoquée.');
+        if ($cle->statut === 'revoque') {
+            return back()->with('success', 'Cette clÃ© est dÃ©jÃ  rÃ©voquÃ©e.');
         }
 
         $cle->update([
-            'statut' => 'revoquee',
+            'statut' => 'revoque',
         ]);
 
-        $this->journaliser('revocation_cle', $cle->id, ['statut' => 'revoquee'], 'CleAcces');
+        $this->journaliser('revocation_cle', $cle->id, ['statut' => 'revoque'], 'CleAcces');
 
-        return back()->with('success', 'Clé d\'accès révoquée avec succès.');
+        return back()->with('success', 'ClÃ© d\'accÃ¨s rÃ©voquÃ©e avec succÃ¨s.');
+    }
+
+    /**
+     * RÃ©activer une clÃ© d'accÃ¨s rÃ©voquÃ©e.
+     */
+    public function reactiverCleAcces(CleAcces $cle)
+    {
+        $this->checkSuperAdmin();
+
+        if ($cle->statut !== 'revoque') {
+            return back()->with('success', "Cette clÃ© n'est pas rÃ©voquÃ©e.");
+        }
+
+        $nouveauStatut = $cle->association_id ? 'utilise' : 'non_utilise';
+        $cle->update(['statut' => $nouveauStatut]);
+
+        $this->journaliser('reactivation_cle_acces', $cle->id, ['statut' => $nouveauStatut], 'CleAcces');
+
+        return back()->with('success', "ClÃ© d'accÃ¨s rÃ©activÃ©e avec succÃ¨s.");
     }
 
     /**
@@ -275,8 +321,65 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * Paramètres de la Plateforme (valeurs par défaut)
+     * ParamÃ¨tres de la Plateforme (valeurs par dÃ©faut)
      */
+    /**
+     * Configuration de l'application (nom/titre navigateur).
+     */
+    public function configurationApp()
+    {
+        $this->checkSuperAdmin();
+
+        $logo = ParametrePlateforme::valeur('app_logo');
+
+        return Inertia::render('SuperAdmin/ConfigurationApp/Index', [
+            'appNom' => ParametrePlateforme::valeur('app_nom', config('app.name', 'Tontine')),
+            'appLogo' => $logo ? asset('storage/'.ltrim($logo, '/')) : null,
+        ]);
+    }
+
+    public function updateConfigurationApp(Request $request)
+    {
+        $this->checkSuperAdmin();
+
+        $validated = $request->validate([
+            'app_nom' => 'required|string|max:80',
+            'logo' => 'nullable|image|mimes:png,jpg,jpeg,webp,svg|max:2048',
+            'remove_logo' => 'nullable|boolean',
+        ]);
+
+        $ancien = ParametrePlateforme::valeur('app_nom', config('app.name', 'Tontine'));
+        ParametrePlateforme::definir('app_nom', trim($validated['app_nom']));
+
+        $ancienLogo = ParametrePlateforme::valeur('app_logo');
+        $nouveauLogo = $ancienLogo;
+
+        if ($request->boolean('remove_logo') && $ancienLogo) {
+            Storage::disk('public')->delete($ancienLogo);
+            ParametrePlateforme::definir('app_logo', null);
+            $nouveauLogo = null;
+        }
+
+        if ($request->hasFile('logo')) {
+            if ($ancienLogo) {
+                Storage::disk('public')->delete($ancienLogo);
+            }
+            $nouveauLogo = $request->file('logo')->store('app-branding', 'public');
+            ParametrePlateforme::definir('app_logo', $nouveauLogo);
+        }
+
+        AuditLog::create([
+            'user_id' => auth()->id(),
+            'action' => 'modification_configuration_app',
+            'model_type' => 'ParametrePlateforme',
+            'nouvelles_valeurs' => ['app_nom' => trim($validated['app_nom']), 'app_logo' => $nouveauLogo],
+            'anciennes_valeurs' => ['app_nom' => $ancien, 'app_logo' => $ancienLogo],
+            'ip_address' => $request->ip(),
+        ]);
+
+        return back()->with('success', "Le nom de l'application a Ã©tÃ© mis Ã  jour.");
+    }
+
     public function parametres()
     {
         $this->checkSuperAdmin();
@@ -299,7 +402,7 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * Active / désactive un statut membre global.
+     * Active / dÃ©sactive un statut membre global.
      */
     public function toggleStatutMembreGlobal($statut)
     {
@@ -307,7 +410,7 @@ class PlatformAdminController extends Controller
 
         $modele = StatutMembre::withoutGlobalScopes()->findOrFail($statut);
         if ($modele->association_id !== null) {
-            abort(403, 'Ce statut appartient à une association.');
+            abort(403, 'Ce statut appartient Ã  une association.');
         }
 
         $modele->update(['actif' => ! $modele->actif]);
@@ -320,12 +423,12 @@ class PlatformAdminController extends Controller
         );
 
         return back()->with('success', $modele->actif
-            ? 'Statut membre global activé.'
-            : 'Statut membre global désactivé.');
+            ? 'Statut membre global activÃ©.'
+            : 'Statut membre global dÃ©sactivÃ©.');
     }
 
     /**
-     * Active / désactive un statut utilisateur global.
+     * Active / dÃ©sactive un statut utilisateur global.
      */
     public function toggleStatutUserGlobal($statut)
     {
@@ -333,7 +436,7 @@ class PlatformAdminController extends Controller
 
         $modele = StatutUser::withoutGlobalScopes()->findOrFail($statut);
         if ($modele->association_id !== null) {
-            abort(403, 'Ce statut appartient à une association.');
+            abort(403, 'Ce statut appartient Ã  une association.');
         }
 
         $modele->update(['actif' => ! $modele->actif]);
@@ -346,12 +449,12 @@ class PlatformAdminController extends Controller
         );
 
         return back()->with('success', $modele->actif
-            ? 'Statut utilisateur global activé.'
-            : 'Statut utilisateur global désactivé.');
+            ? 'Statut utilisateur global activÃ©.'
+            : 'Statut utilisateur global dÃ©sactivÃ©.');
     }
 
     /**
-     * Active / désactive une périodicité globale.
+     * Active / dÃ©sactive une pÃ©riodicitÃ© globale.
      */
     public function togglePeriodiciteGlobal($periodicite)
     {
@@ -359,7 +462,7 @@ class PlatformAdminController extends Controller
 
         $modele = Periodicite::withoutGlobalScopes()->findOrFail($periodicite);
         if ($modele->association_id !== null) {
-            abort(403, 'Cette périodicité appartient à une association.');
+            abort(403, 'Cette pÃ©riodicitÃ© appartient Ã  une association.');
         }
 
         $modele->update(['actif' => ! $modele->actif]);
@@ -372,12 +475,12 @@ class PlatformAdminController extends Controller
         );
 
         return back()->with('success', $modele->actif
-            ? 'Périodicité globale activée.'
-            : 'Périodicité globale désactivée.');
+            ? 'PÃ©riodicitÃ© globale activÃ©e.'
+            : 'PÃ©riodicitÃ© globale dÃ©sactivÃ©e.');
     }
 
     /**
-     * Rôles globaux (gérés par le Super Administrateur).
+     * RÃ´les globaux (gÃ©rÃ©s par le Super Administrateur).
      */
     public function roles()
     {
@@ -416,7 +519,7 @@ class PlatformAdminController extends Controller
             'permission_ids' => 'nullable|array',
             'permission_ids.*' => 'exists:permissions,id',
         ], [
-            'nom.unique' => 'Un rôle global portant ce nom existe déjà.',
+            'nom.unique' => 'Un rÃ´le global portant ce nom existe dÃ©jÃ .',
         ]);
 
         $role = Role::create([
@@ -436,7 +539,7 @@ class PlatformAdminController extends Controller
 
         $this->journaliser('creation_role_global', $role->id, ['nom' => $role->nom], 'Role');
 
-        return back()->with('success', 'Rôle global créé avec succès.');
+        return back()->with('success', 'RÃ´le global crÃ©Ã© avec succÃ¨s.');
     }
 
     public function updateRole(Request $request, Role $role)
@@ -444,7 +547,7 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         if ($role->association_id !== null) {
-            abort(403, 'Ce rôle appartient à une association.');
+            abort(403, 'Ce rÃ´le appartient Ã  une association.');
         }
 
         $validated = $request->validate([
@@ -458,7 +561,7 @@ class PlatformAdminController extends Controller
             'permission_ids' => 'present|array',
             'permission_ids.*' => 'exists:permissions,id',
         ], [
-            'nom.unique' => 'Un rôle global portant ce nom existe déjà.',
+            'nom.unique' => 'Un rÃ´le global portant ce nom existe dÃ©jÃ .',
         ]);
 
         $role->update([
@@ -476,7 +579,7 @@ class PlatformAdminController extends Controller
 
         $this->journaliser('modification_role_global', $role->id, ['nom' => $role->nom], 'Role');
 
-        return back()->with('success', 'Rôle global mis à jour.');
+        return back()->with('success', 'RÃ´le global mis Ã  jour.');
     }
 
     public function toggleRole(Role $role)
@@ -484,7 +587,7 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         if ($role->association_id !== null) {
-            abort(403, 'Ce rôle appartient à une association.');
+            abort(403, 'Ce rÃ´le appartient Ã  une association.');
         }
 
         $role->update(['statut' => ! $role->statut]);
@@ -497,8 +600,8 @@ class PlatformAdminController extends Controller
         );
 
         return back()->with('success', $role->statut
-            ? 'Rôle global activé.'
-            : 'Rôle global désactivé.');
+            ? 'RÃ´le global activÃ©.'
+            : 'RÃ´le global dÃ©sactivÃ©.');
     }
 
     public function destroyRole(Role $role)
@@ -506,7 +609,7 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         if ($role->association_id !== null) {
-            abort(403, 'Ce rôle appartient à une association.');
+            abort(403, 'Ce rÃ´le appartient Ã  une association.');
         }
 
         $nom = $role->nom;
@@ -514,11 +617,11 @@ class PlatformAdminController extends Controller
 
         $this->journaliser('suppression_role_global', $role->id, ['nom' => $nom], 'Role');
 
-        return back()->with('success', 'Rôle global supprimé (suppression logique).');
+        return back()->with('success', 'RÃ´le global supprimÃ© (suppression logique).');
     }
 
     /**
-     * Gestion complète des Super Administrateurs de la plateforme.
+     * Gestion complÃ¨te des Super Administrateurs de la plateforme.
      */
     public function superAdmins()
     {
@@ -566,7 +669,7 @@ class PlatformAdminController extends Controller
             ],
             'password' => 'required|string|min:8',
         ], [
-            'email.unique' => 'Cette adresse email est déjà utilisée.',
+            'email.unique' => 'Cette adresse email est dÃ©jÃ  utilisÃ©e.',
         ]);
 
         $statutActif = $this->statutGlobalParCode('actif');
@@ -584,7 +687,7 @@ class PlatformAdminController extends Controller
 
         $this->journaliser('creation_super_admin', $user->id, ['email' => $user->email]);
 
-        return back()->with('success', 'Super Administrateur créé avec succès.');
+        return back()->with('success', 'Super Administrateur crÃ©Ã© avec succÃ¨s.');
     }
 
     public function updateSuperAdmin(Request $request, $user)
@@ -601,7 +704,7 @@ class PlatformAdminController extends Controller
             ],
             'password' => 'nullable|string|min:8',
         ], [
-            'email.unique' => 'Cette adresse email est déjà utilisée.',
+            'email.unique' => 'Cette adresse email est dÃ©jÃ  utilisÃ©e.',
         ]);
 
         $donnees = [
@@ -618,7 +721,7 @@ class PlatformAdminController extends Controller
 
         $this->journaliser('modification_super_admin', $cible->id, ['email' => $cible->email]);
 
-        return back()->with('success', 'Super Administrateur mis à jour.');
+        return back()->with('success', 'Super Administrateur mis Ã  jour.');
     }
 
     public function toggleSuperAdmin($user)
@@ -628,11 +731,11 @@ class PlatformAdminController extends Controller
         $cible = Users::withTrashed()->whereNull('association_id')->findOrFail($user);
 
         if ($cible->id === Auth::id()) {
-            return back()->with('error', 'Vous ne pouvez pas désactiver votre propre compte.');
+            return back()->with('error', 'Vous ne pouvez pas dÃ©sactiver votre propre compte.');
         }
 
         if ($cible->trashed()) {
-            return back()->with('error', 'Ce compte est supprimé. Restaurez-le avant de changer son statut.');
+            return back()->with('error', 'Ce compte est supprimÃ©. Restaurez-le avant de changer son statut.');
         }
 
         $actif = AccountStatus::isUserAllowed($cible);
@@ -640,7 +743,7 @@ class PlatformAdminController extends Controller
         $statut = $this->statutGlobalParCode($code);
 
         if (! $statut) {
-            return back()->with('error', "Le statut « {$code} » est introuvable. Vérifiez les statuts utilisateurs globaux.");
+            return back()->with('error', "Le statut Â« {$code} Â» est introuvable. VÃ©rifiez les statuts utilisateurs globaux.");
         }
 
         $cible->update(['statut_id' => $statut->id]);
@@ -652,8 +755,8 @@ class PlatformAdminController extends Controller
         );
 
         return back()->with('success', $actif
-            ? 'Super Administrateur désactivé.'
-            : 'Super Administrateur activé.');
+            ? 'Super Administrateur dÃ©sactivÃ©.'
+            : 'Super Administrateur activÃ©.');
     }
 
     public function destroySuperAdmin($user)
@@ -667,14 +770,14 @@ class PlatformAdminController extends Controller
         }
 
         if ($cible->trashed()) {
-            return back()->with('error', 'Ce compte est déjà supprimé.');
+            return back()->with('error', 'Ce compte est dÃ©jÃ  supprimÃ©.');
         }
 
         $cible->delete();
 
         $this->journaliser('suppression_super_admin', $cible->id, ['email' => $cible->email]);
 
-        return back()->with('success', 'Super Administrateur supprimé (suppression logique).');
+        return back()->with('success', 'Super Administrateur supprimÃ© (suppression logique).');
     }
 
     public function restoreSuperAdmin($user)
@@ -684,7 +787,7 @@ class PlatformAdminController extends Controller
         $cible = Users::withTrashed()->whereNull('association_id')->findOrFail($user);
 
         if (! $cible->trashed()) {
-            return back()->with('info', 'Ce compte est déjà actif.');
+            return back()->with('info', 'Ce compte est dÃ©jÃ  actif.');
         }
 
         $cible->restore();
@@ -696,7 +799,7 @@ class PlatformAdminController extends Controller
 
         $this->journaliser('restauration_super_admin', $cible->id, ['email' => $cible->email]);
 
-        return back()->with('success', 'Super Administrateur restauré.');
+        return back()->with('success', 'Super Administrateur restaurÃ©.');
     }
 
     private function statutGlobalParCode(string $code): ?StatutUser
@@ -773,8 +876,8 @@ class PlatformAdminController extends Controller
         if (! empty($roleId)) {
             $role = Role::withoutGlobalScopes()->whereNull('deleted_at')->find($roleId);
             if ($role) {
-                // Un rôle d'association peut remplacer un rôle global de même nom :
-                // on filtre par nom pour retrouver tous les utilisateurs concernés.
+                // Un rÃ´le d'association peut remplacer un rÃ´le global de mÃªme nom :
+                // on filtre par nom pour retrouver tous les utilisateurs concernÃ©s.
                 $roleIds = Role::withoutGlobalScopes()
                     ->where('nom', $role->nom)
                     ->pluck('id');
@@ -834,7 +937,7 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * Gérer les Types de Pièces d'Identité au niveau Super Admin (pièces de base + pièces créées par les associations)
+     * GÃ©rer les Types de PiÃ¨ces d'IdentitÃ© au niveau Super Admin (piÃ¨ces de base + piÃ¨ces crÃ©Ã©es par les associations)
      */
     public function typesPieces()
     {
@@ -861,7 +964,7 @@ class PlatformAdminController extends Controller
         ]);
 
         $piece = TypePieceIdentite::create([
-            'association_id' => null, // Pièce globale prédéfinie
+            'association_id' => null, // PiÃ¨ce globale prÃ©dÃ©finie
             'code_piece' => strtoupper(trim($validated['code_piece'])),
             'nom_piece' => $validated['nom_piece'],
             'description' => $validated['description'] ?? null,
@@ -873,7 +976,7 @@ class PlatformAdminController extends Controller
             'nom_piece' => $piece->nom_piece,
         ], 'TypePieceIdentite');
 
-        return back()->with('success', 'Nouveau type de pièce de base enregistré.');
+        return back()->with('success', 'Nouveau type de piÃ¨ce de base enregistrÃ©.');
     }
 
     public function updateTypePiece(Request $request, $id)
@@ -896,7 +999,7 @@ class PlatformAdminController extends Controller
             'statut' => (bool) $piece->statut,
         ], 'TypePieceIdentite');
 
-        return back()->with('success', 'Type de pièce mis à jour avec succès.');
+        return back()->with('success', 'Type de piÃ¨ce mis Ã  jour avec succÃ¨s.');
     }
 
     /**
@@ -950,7 +1053,7 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', 'Moyen de paiement global créé avec succès.');
+        return back()->with('success', 'Moyen de paiement global crÃ©Ã© avec succÃ¨s.');
     }
 
     public function updateMoyenPaiement(Request $request, MoyenPaiement $moyen)
@@ -972,7 +1075,7 @@ class PlatformAdminController extends Controller
             'statut' => $moyen->statut,
         ], 'MoyenPaiement');
 
-        return back()->with('success', 'Moyen de paiement mis à jour.');
+        return back()->with('success', 'Moyen de paiement mis Ã  jour.');
     }
 
     public function toggleMoyenPaiement(MoyenPaiement $moyen)
@@ -989,11 +1092,11 @@ class PlatformAdminController extends Controller
             'MoyenPaiement'
         );
 
-        return back()->with('success', 'Statut du moyen de paiement mis à jour.');
+        return back()->with('success', 'Statut du moyen de paiement mis Ã  jour.');
     }
 
     /**
-     * Super Admin : Gestion centralisée des Devises
+     * Super Admin : Gestion centralisÃ©e des Devises
      */
     public function devises()
     {
@@ -1022,7 +1125,7 @@ class PlatformAdminController extends Controller
 
         $code = strtoupper(trim($validated['code_devise']));
         if (Devise::whereNull('association_id')->where('code_devise', $code)->exists()) {
-            return back()->with('error', "La devise {$code} existe déjà dans le référentiel plateforme.");
+            return back()->with('error', "La devise {$code} existe dÃ©jÃ  dans le rÃ©fÃ©rentiel plateforme.");
         }
 
         $devise = Devise::create([
@@ -1044,7 +1147,7 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', "Devise {$code} ajoutée au référentiel.");
+        return back()->with('success', "Devise {$code} ajoutÃ©e au rÃ©fÃ©rentiel.");
     }
 
     public function updateDevise(Request $request, Devise $devise)
@@ -1071,7 +1174,7 @@ class PlatformAdminController extends Controller
             'statut' => $devise->statut,
         ], 'Devise');
 
-        return back()->with('success', "Devise {$devise->code_devise} mise à jour.");
+        return back()->with('success', "Devise {$devise->code_devise} mise Ã  jour.");
     }
 
     public function toggleDevise(Devise $devise)
@@ -1088,7 +1191,7 @@ class PlatformAdminController extends Controller
             'Devise'
         );
 
-        return back()->with('success', "Statut de la devise {$devise->code_devise} mis à jour.");
+        return back()->with('success', "Statut de la devise {$devise->code_devise} mis Ã  jour.");
     }
 
     /**
@@ -1139,7 +1242,7 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', 'Formule d\'abonnement créée avec succès.');
+        return back()->with('success', 'Formule d\'abonnement crÃ©Ã©e avec succÃ¨s.');
     }
 
     public function updateAbonnement(Request $request, Abonnement $abonnement)
@@ -1167,7 +1270,7 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', 'Formule d\'abonnement mise à jour.');
+        return back()->with('success', 'Formule d\'abonnement mise Ã  jour.');
     }
 
     public function toggleAbonnement(Request $request, Abonnement $abonnement)
@@ -1186,17 +1289,17 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', 'Statut de l\'abonnement mis à jour.');
+        return back()->with('success', 'Statut de l\'abonnement mis Ã  jour.');
     }
 
     /**
-     * Super Admin : Liste des souscriptions vendues & gestion des clés
+     * Super Admin : Liste des souscriptions vendues & gestion des clÃ©s
      */
     public function souscriptions(Request $request)
     {
         $this->checkSuperAdmin();
 
-        $souscriptions = SouscriptionAbonnement::with(['abonnement', 'cleAcces.association'])
+        $souscriptions = SouscriptionAbonnement::with(['abonnement', 'cleAcces.association', 'association'])
             ->latest('id')
             ->paginate(PerPage::resolve($request))
             ->withQueryString();
@@ -1254,13 +1357,13 @@ class PlatformAdminController extends Controller
             MailNotification::route('mail', $validated['email'])
                 ->notify(new SubscriptionAccessKeyNotification($cle->cle));
         } catch (\Throwable $e) {
-            Log::warning("Échec d'envoi de la clé de souscription pour {$validated['email']} : {$e->getMessage()}");
+            Log::warning("Ã‰chec d'envoi de la clÃ© de souscription pour {$validated['email']} : {$e->getMessage()}");
         }
 
         Notification::create([
             'type' => 'cle_envoyee',
-            'titre' => 'Souscription enregistrée en entreprise',
-            'message' => "Souscription {$abonnement->nom} enregistrée pour {$validated['prenom']} {$validated['nom']} ({$validated['email']}). Clé {$cle->cle} attribuée.",
+            'titre' => 'Souscription enregistrÃ©e en entreprise',
+            'message' => "Souscription {$abonnement->nom} enregistrÃ©e pour {$validated['prenom']} {$validated['nom']} ({$validated['email']}). ClÃ© {$cle->cle} attribuÃ©e.",
             'lue' => false,
         ]);
 
@@ -1278,7 +1381,7 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', "Souscription enregistrée. La clé d'activation a été envoyée à {$validated['email']}.");
+        return back()->with('success', "Souscription enregistrÃ©e. La clÃ© d'activation a Ã©tÃ© envoyÃ©e Ã  {$validated['email']}.");
     }
 
     public function renvoyerCleSouscription(Request $request, SouscriptionAbonnement $souscription)
@@ -1287,22 +1390,22 @@ class PlatformAdminController extends Controller
 
         $souscription->load('cleAcces');
         if (! $souscription->cleAcces) {
-            return back()->with('error', 'Aucune clé associée à cette souscription.');
+            return back()->with('error', 'Aucune clÃ© associÃ©e Ã  cette souscription.');
         }
 
         try {
             MailNotification::route('mail', $souscription->email)
                 ->notify(new SubscriptionAccessKeyNotification($souscription->cleAcces->cle));
         } catch (\Throwable $e) {
-            Log::warning("Échec du renvoi de clé pour {$souscription->email} : {$e->getMessage()}");
+            Log::warning("Ã‰chec du renvoi de clÃ© pour {$souscription->email} : {$e->getMessage()}");
 
-            return back()->with('error', "Impossible d'envoyer la clé à {$souscription->email}. Vérifiez la configuration email puis réessayez.");
+            return back()->with('error', "Impossible d'envoyer la clÃ© Ã  {$souscription->email}. VÃ©rifiez la configuration email puis rÃ©essayez.");
         }
 
         Notification::create([
             'type' => 'cle_envoyee',
-            'titre' => 'Clé d\'activation renvoyée',
-            'message' => "La clé d'activation a été renvoyée à {$souscription->email}.",
+            'titre' => 'ClÃ© d\'activation renvoyÃ©e',
+            'message' => "La clÃ© d'activation a Ã©tÃ© renvoyÃ©e Ã  {$souscription->email}.",
             'lue' => false,
         ]);
 
@@ -1319,7 +1422,7 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', "La clé d'activation a été renvoyée à {$souscription->email}.");
+        return back()->with('success', "La clÃ© d'activation a Ã©tÃ© renvoyÃ©e Ã  {$souscription->email}.");
     }
 
     public function regenererCleSouscription(Request $request, SouscriptionAbonnement $souscription)
@@ -1327,10 +1430,10 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         if ($souscription->cleAcces && $souscription->cleAcces->statut === 'utilise') {
-            return back()->with('error', 'Impossible de régénérer : cette clé a déjà été utilisée pour créer une association.');
+            return back()->with('error', 'Impossible de rÃ©gÃ©nÃ©rer : cette clÃ© a dÃ©jÃ  Ã©tÃ© utilisÃ©e pour crÃ©er une association.');
         }
 
-        // Révoquer l'ancienne clé si elle existe
+        // RÃ©voquer l'ancienne clÃ© si elle existe
         if ($souscription->cleAcces) {
             $souscription->cleAcces->update(['statut' => 'revoque']);
             AuditLog::create([
@@ -1338,7 +1441,7 @@ class PlatformAdminController extends Controller
                 'action' => 'revocation_cle',
                 'model_type' => 'CleAcces',
                 'model_id' => $souscription->cleAcces->id,
-                'nouvelles_valeurs' => ['statut' => 'revoque', 'motif' => 'Régénération'],
+                'nouvelles_valeurs' => ['statut' => 'revoque', 'motif' => 'RÃ©gÃ©nÃ©ration'],
                 'ip_address' => $request->ip(),
             ]);
         }
@@ -1353,8 +1456,8 @@ class PlatformAdminController extends Controller
 
         Notification::create([
             'type' => 'cle_generee',
-            'titre' => 'Nouvelle clé régénérée',
-            'message' => "Une nouvelle clé d'activation a été régénérée pour {$souscription->email}.",
+            'titre' => 'Nouvelle clÃ© rÃ©gÃ©nÃ©rÃ©e',
+            'message' => "Une nouvelle clÃ© d'activation a Ã©tÃ© rÃ©gÃ©nÃ©rÃ©e pour {$souscription->email}.",
             'lue' => false,
         ]);
 
@@ -1371,16 +1474,16 @@ class PlatformAdminController extends Controller
             MailNotification::route('mail', $souscription->email)
                 ->notify(new SubscriptionAccessKeyNotification($nouvelleCle->cle));
         } catch (\Throwable $e) {
-            Log::warning("Échec d'envoi de la nouvelle clé pour {$souscription->email} : {$e->getMessage()}");
+            Log::warning("Ã‰chec d'envoi de la nouvelle clÃ© pour {$souscription->email} : {$e->getMessage()}");
 
-            return back()->with('error', "La nouvelle clé a été générée, mais son envoi à {$souscription->email} a échoué. Vérifiez la configuration email puis utilisez \"Renvoyer la clé\".");
+            return back()->with('error', "La nouvelle clÃ© a Ã©tÃ© gÃ©nÃ©rÃ©e, mais son envoi Ã  {$souscription->email} a Ã©chouÃ©. VÃ©rifiez la configuration email puis utilisez \"Renvoyer la clÃ©\".");
         }
 
-        return back()->with('success', "Une nouvelle clé d'activation a été générée et envoyée à {$souscription->email}.");
+        return back()->with('success', "Une nouvelle clÃ© d'activation a Ã©tÃ© gÃ©nÃ©rÃ©e et envoyÃ©e Ã  {$souscription->email}.");
     }
 
     /**
-     * Module « Administration Association » : sélection de l'association à administrer.
+     * Module Â« Administration Association Â» : sÃ©lection de l'association Ã  administrer.
      */
     public function administrationAssociation(Request $request)
     {
@@ -1410,7 +1513,7 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * Définir l'association active en session pour le Super Administrateur et ouvrir son espace.
+     * DÃ©finir l'association active en session pour le Super Administrateur et ouvrir son espace.
      */
     public function selectionnerAssociation(Request $request)
     {
@@ -1419,8 +1522,8 @@ class PlatformAdminController extends Controller
         $validated = $request->validate([
             'association_id' => 'required|integer|exists:associations,id',
         ], [
-            'association_id.required' => 'Veuillez sélectionner une association.',
-            'association_id.exists' => 'L\'association sélectionnée est introuvable.',
+            'association_id.required' => 'Veuillez sÃ©lectionner une association.',
+            'association_id.exists' => 'L\'association sÃ©lectionnÃ©e est introuvable.',
         ]);
 
         $association = Association::findOrFail((int) $validated['association_id']);
@@ -1446,12 +1549,12 @@ class PlatformAdminController extends Controller
 
         return redirect('/dashboard')->with(
             'success',
-            "Mode Administration Association activé pour {$association->nom}."
+            "Mode Administration Association activÃ© pour {$association->nom}."
         );
     }
 
     /**
-     * Quitter le contexte d'administration d'association et revenir à l'espace Super Administrateur.
+     * Quitter le contexte d'administration d'association et revenir Ã  l'espace Super Administrateur.
      */
     public function quitterAdministrationAssociation(Request $request)
     {
@@ -1483,7 +1586,75 @@ class PlatformAdminController extends Controller
         $request->session()->forget('active_association_id');
 
         return redirect('/super-admin/administration-association')
-            ->with('success', "Vous avez quitté le contexte de l'association.");
+            ->with('success', "Vous avez quittÃ© le contexte de l'association.");
+    }
+
+    public function bloquerSouscription(Request $request, SouscriptionAbonnement $souscription)
+    {
+        $this->checkSuperAdmin();
+        $souscription->load('association');
+
+        $souscription->update(['statut' => 'annule']);
+
+        if ($souscription->association) {
+            $ancien = $souscription->association->statut;
+            $souscription->association->update(['statut' => 'suspendue']);
+            AuditLog::create([
+                'association_id' => $souscription->association_id,
+                'user_id' => auth()->id(),
+                'action' => 'suspension_association_souscription',
+                'model_type' => 'Association',
+                'model_id' => $souscription->association_id,
+                'anciennes_valeurs' => ['statut' => $ancien],
+                'nouvelles_valeurs' => ['statut' => 'suspendue', 'souscription_id' => $souscription->id],
+                'ip_address' => $request->ip(),
+            ]);
+        }
+
+        AuditLog::create([
+            'user_id' => auth()->id(),
+            'action' => 'blocage_souscription',
+            'model_type' => 'SouscriptionAbonnement',
+            'model_id' => $souscription->id,
+            'nouvelles_valeurs' => ['statut' => 'annule', 'effet' => 'association_suspendue'],
+            'ip_address' => $request->ip(),
+        ]);
+
+        return back()->with('success', "Souscription bloquÃ©e. L'association liÃ©e (si elle existe) est suspendue : ses utilisateurs/membres ne pourront plus se connecter.");
+    }
+
+    public function reactiverSouscription(Request $request, SouscriptionAbonnement $souscription)
+    {
+        $this->checkSuperAdmin();
+        $souscription->load('association');
+
+        $souscription->update(['statut' => 'paye']);
+
+        if ($souscription->association) {
+            $ancien = $souscription->association->statut;
+            $souscription->association->update(['statut' => 'en_activite']);
+            AuditLog::create([
+                'association_id' => $souscription->association_id,
+                'user_id' => auth()->id(),
+                'action' => 'reactivation_association_souscription',
+                'model_type' => 'Association',
+                'model_id' => $souscription->association_id,
+                'anciennes_valeurs' => ['statut' => $ancien],
+                'nouvelles_valeurs' => ['statut' => 'en_activite', 'souscription_id' => $souscription->id],
+                'ip_address' => $request->ip(),
+            ]);
+        }
+
+        AuditLog::create([
+            'user_id' => auth()->id(),
+            'action' => 'reactivation_souscription',
+            'model_type' => 'SouscriptionAbonnement',
+            'model_id' => $souscription->id,
+            'nouvelles_valeurs' => ['statut' => 'paye'],
+            'ip_address' => $request->ip(),
+        ]);
+
+        return back()->with('success', "Souscription rÃ©activÃ©e. L'association liÃ©e (si elle existe) a Ã©tÃ© remise en activitÃ©.");
     }
 
     public function revoquerCleSouscription(Request $request, SouscriptionAbonnement $souscription)
@@ -1491,7 +1662,7 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         if (! $souscription->cleAcces) {
-            return back()->with('error', 'Aucune clé à révoquer.');
+            return back()->with('error', 'Aucune clÃ© Ã  rÃ©voquer.');
         }
 
         $souscription->cleAcces->update(['statut' => 'revoque']);
@@ -1505,6 +1676,6 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', 'Clé révoquée avec succès.');
+        return back()->with('success', 'ClÃ© rÃ©voquÃ©e avec succÃ¨s.');
     }
 }
