@@ -2,18 +2,19 @@
 
 namespace Database\Seeders;
 
+use App\Models\Users;
+use App\Services\TemporaryPasswordService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
-use App\Models\Users;
+use Illuminate\Support\Str;
 use Modules\Association\Models\CleAcces;
-use Modules\Association\Models\Role;
+use Modules\Association\Models\Devise;
+use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Permission;
+use Modules\Association\Models\Role;
+use Modules\Association\Models\RolePermission;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\StatutUser;
-use Modules\Association\Models\Periodicite;
-use Modules\Association\Models\Devise;
-use Modules\Association\Models\RolePermission;
 
 class PlatformDefaultSeeder extends Seeder
 {
@@ -22,7 +23,8 @@ class PlatformDefaultSeeder extends Seeder
         // Assouplir la colonne role de users si elle était un enum restreint
         try {
             DB::statement('ALTER TABLE users MODIFY COLUMN role VARCHAR(50) NULL');
-        } catch (\Exception $e) {}
+        } catch (\Exception $e) {
+        }
 
         // 1. Clés d'accès entreprise pour créer des associations
         $cles = [
@@ -95,7 +97,7 @@ class PlatformDefaultSeeder extends Seeder
             if (isset($roleModels['gestionnaire']) && in_array($p['nom'], [
                 'creer_membre', 'modifier_membre', 'creer_cycle', 'demarrer_cycle',
                 'cloturer_cycle', 'cloturer_tour', 'changer_beneficiaire', 'relancer_cycle',
-                'retirer_membre', 'penalite.consulter', 'consulter'
+                'retirer_membre', 'penalite.consulter', 'consulter',
             ])) {
                 RolePermission::firstOrCreate(['role_id' => $roleModels['gestionnaire']->id, 'permission_id' => $perm->id]);
             }
@@ -104,7 +106,7 @@ class PlatformDefaultSeeder extends Seeder
                 'enregistrer_paiement', 'corriger_paiement', 'annuler_paiement',
                 'payer_penalite', 'annuler_penalite',
                 'penalite.consulter', 'penalite.appliquer', 'penalite.annuler',
-                'consulter'
+                'consulter',
             ])) {
                 RolePermission::firstOrCreate(['role_id' => $roleModels['tresorier']->id, 'permission_id' => $perm->id]);
             }
@@ -168,16 +170,19 @@ class PlatformDefaultSeeder extends Seeder
 
         // 8. Super Administrateur de la plateforme (association_id = null)
         $superAdmin = Users::whereNull('association_id')->where('email', 'superadmin@gesttontine.com')->first();
-        if (!$superAdmin) {
-            Users::create([
+        if (! $superAdmin) {
+            $superAdmin = Users::create([
                 'association_id' => null,
                 'role_id' => $roleModels['administrateur']->id ?? null,
                 'name' => 'Super Administrateur Plateforme',
                 'email' => 'superadmin@gesttontine.com',
-                'password' => Hash::make('SuperAdmin2026!#'),
+                'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
                 'role' => 'administrateur',
-                'force_password_change' => false,
+                'force_password_change' => true,
+                'mfa_enabled' => true,
             ]);
+
+            app(TemporaryPasswordService::class)->issue($superAdmin);
         }
     }
 }

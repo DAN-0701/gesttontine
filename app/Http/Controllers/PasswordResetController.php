@@ -3,13 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\Users;
-use App\Notifications\TempPasswordNotification;
+use App\Services\MfaChallengeService;
+use App\Services\TemporaryPasswordService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Notification as MailNotification;
-use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\MemberAccount;
@@ -25,7 +23,7 @@ class PasswordResetController extends Controller
      * - Envoie la notification par email + journalisation
      * - Message générique systématique (ne jamais afficher le mot de passe)
      */
-    public function forgotPassword(Request $request)
+    public function forgotPassword(Request $request, TemporaryPasswordService $temporaryPasswords)
     {
         $request->validate([
             'email' => 'required|email',
@@ -35,19 +33,7 @@ class PasswordResetController extends Controller
         $user = Users::where('email', $email)->first();
 
         if ($user) {
-            $tempPassword = Str::password(10, letters: true, numbers: true, symbols: false, spaces: false);
-
-            $user->update([
-                'password' => Hash::make($tempPassword),
-                'force_password_change' => true,
-            ]);
-
-            try {
-                $user->notify(new TempPasswordNotification($tempPassword));
-            } catch (\Throwable $e) {
-                // Ne jamais journaliser un mot de passe en clair.
-                Log::warning("Impossible d'envoyer le mot de passe temporaire à l'utilisateur {$email}.");
-            }
+            $temporaryPasswords->issue($user);
 
             AuditLog::create([
                 'association_id' => $user->association_id,
@@ -73,19 +59,7 @@ class PasswordResetController extends Controller
             }
 
             if ($memberAccount) {
-                $tempPassword = Str::password(10, letters: true, numbers: true, symbols: false, spaces: false);
-
-                $memberAccount->update([
-                    'password' => Hash::make($tempPassword),
-                    'force_password_change' => true,
-                ]);
-
-                try {
-                    MailNotification::route('mail', $email)->notify(new TempPasswordNotification($tempPassword));
-                } catch (\Throwable $e) {
-                    // Ne jamais journaliser un mot de passe en clair.
-                    Log::warning("Impossible d'envoyer le mot de passe temporaire au membre {$email}.");
-                }
+                $temporaryPasswords->issue($memberAccount);
 
                 AuditLog::create([
                     'association_id' => $member?->association_id,
@@ -116,7 +90,7 @@ class PasswordResetController extends Controller
     /**
      * Enregistrer le nouveau mot de passe choisi par l'utilisateur ou le membre
      */
-    public function updateChangeRequired(Request $request)
+    public function updateChangeRequired(Request $request, MfaChallengeService $mfa)
     {
         $request->validate([
             'password' => 'required|string|min:8|confirmed',
@@ -127,7 +101,21 @@ class PasswordResetController extends Controller
             $user->update([
                 'password' => Hash::make($request->input('password')),
                 'force_password_change' => false,
+                'temporary_password_expires_at' => null,
+                'mfa_code_hash' => null,
+                'mfa_expires_at' => null,
             ]);
+
+            if ($user->requiresMfa()) {
+                $mfa->issue($user, 'web', $request);
+                Auth::guard('web')->logout();
+                Auth::guard('member')->logout();
+                $request->session()->regenerate();
+
+                return redirect()->route('mfa.challenge');
+            }
+
+            $request->session()->regenerate();
 
             return redirect()->route('dashboard')->with('success', 'Votre mot de passe a été mis à jour avec succès.');
         }
@@ -137,7 +125,21 @@ class PasswordResetController extends Controller
             $memberAccount->update([
                 'password' => Hash::make($request->input('password')),
                 'force_password_change' => false,
+                'temporary_password_expires_at' => null,
+                'mfa_code_hash' => null,
+                'mfa_expires_at' => null,
             ]);
+
+            if ($memberAccount->requiresMfa()) {
+                $mfa->issue($memberAccount, 'member', $request);
+                Auth::guard('member')->logout();
+                Auth::guard('web')->logout();
+                $request->session()->regenerate();
+
+                return redirect()->route('mfa.challenge');
+            }
+
+            $request->session()->regenerate();
 
             return redirect()->route('membre.dashboard')->with('success', 'Votre mot de passe a été mis à jour avec succès.');
         }

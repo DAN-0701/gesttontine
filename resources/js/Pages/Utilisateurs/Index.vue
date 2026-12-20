@@ -378,29 +378,9 @@
                             <p v-if="form.errors.email" class="mt-1 text-xs text-red-600">{{ form.errors.email }}</p>
                         </div>
 
-                        <div>
-                            <label class="block text-xs font-semibold text-gray-800 mb-1.5">Mot de passe <span class="text-red-500 font-bold">*</span></label>
-                            <div class="relative">
-                                <input
-                                    v-model="form.password"
-                                    :type="showPassword ? 'text' : 'password'"
-                                    required
-                                    placeholder="•••••••• (min. 8 caractères)"
-                                    minlength="8"
-                                    class="w-full pl-3.5 pr-10 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                                />
-                                <button
-                                    type="button"
-                                    @click="showPassword = !showPassword"
-                                    class="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 focus:outline-none cursor-pointer"
-                                    :title="showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'"
-                                >
-                                    <Eye v-if="!showPassword" class="w-4 h-4" />
-                                    <EyeOff v-else class="w-4 h-4 text-[#1B6B4A]" />
-                                </button>
-                            </div>
-                            <p v-if="form.errors.password" class="mt-1 text-xs text-red-600">{{ form.errors.password }}</p>
-                        </div>
+                        <p class="rounded-lg bg-emerald-50 border border-emerald-100 p-3 text-xs text-emerald-800">
+                            Le mot de passe temporaire sécurisé sera envoyé par e-mail. L’utilisateur devra le changer à la première connexion.
+                        </p>
 
                         <div>
                             <label class="block text-xs font-semibold text-gray-800 mb-1.5">Rôle initial <span class="text-red-500 font-bold">*</span></label>
@@ -542,7 +522,6 @@ const props = defineProps({
 const usersPagination = computed(() => Array.isArray(props.users) ? null : props.users)
 const usersList = computed(() => Array.isArray(props.users) ? props.users : (props.users?.data || []))
 
-const showPassword = ref(false)
 const showCreateModal = ref(false)
 const showRoleModal = ref(false)
 const selectedUser = ref(null)
@@ -634,7 +613,6 @@ function roleBadgeClass(role) {
 const form = useForm({
     name: '',
     email: '',
-    password: '',
     role_id: rolesList.value.length > 0 ? rolesList.value[0].id : null,
     statut_id: null,
 })

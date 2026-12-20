@@ -762,11 +762,14 @@ class MembrePortalController extends Controller
                 'membre_depuis' => DateFr::date($member->date_adhesion),
                 'last_login_at' => null,
                 'is_super_admin' => false,
+                'mfa_enabled' => $account->requiresMfa(),
+                'mfa_mandatory' => false,
             ],
             'initialSection' => $request->query('section', 'infos'),
             'memberMode' => true,
             'updateUrl' => route('membre.profil.update', [], false),
             'passwordUrl' => route('membre.profil.password', [], false),
+            'mfaUrl' => route('membre.profil.mfa', [], false),
         ]);
     }
 
@@ -808,6 +811,9 @@ class MembrePortalController extends Controller
             $account->update([
                 'password' => Hash::make($validated['new_password']),
                 'force_password_change' => false,
+                'temporary_password_expires_at' => null,
+                'mfa_code_hash' => null,
+                'mfa_expires_at' => null,
             ]);
         }
 
@@ -844,6 +850,9 @@ class MembrePortalController extends Controller
         $account->update([
             'password' => Hash::make($data['password']),
             'force_password_change' => false,
+            'temporary_password_expires_at' => null,
+            'mfa_code_hash' => null,
+            'mfa_expires_at' => null,
         ]);
 
         return back()->with('success', 'Votre mot de passe a été modifié avec succès.');

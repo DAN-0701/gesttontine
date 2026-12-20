@@ -18,77 +18,134 @@
                 </button>
             </div>
 
-            <div class="grid md:grid-cols-2 gap-6">
-                <div
-                    v-for="r in regles"
-                    :key="r.id"
-                    class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-3"
-                >
-                    <div class="flex items-start justify-between gap-3 pb-2 border-b border-gray-100">
-                        <div>
-                            <h3 class="text-base font-bold text-gray-900">{{ r.nom }}</h3>
-                            <p class="text-[11px] text-gray-500 mt-0.5">{{ r.mode_parametre?.nom || 'Mode non défini' }}</p>
-                        </div>
-                        <span
-                            :class="[
-                                'px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0',
-                                r.actif ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'
-                            ]"
-                        >
-                            {{ r.actif ? 'Active' : 'Désactivée' }}
-                        </span>
-                    </div>
-
-                    <p class="text-xs text-gray-600">{{ r.description || 'Règle de pénalité de l\'association.' }}</p>
-
-                    <div class="grid grid-cols-2 gap-2 text-xs">
-                        <div class="p-2.5 rounded-lg bg-[#F5F5F0]">
-                            <span class="text-gray-500 text-[10px]">Condition</span>
-                            <p class="font-bold text-gray-900 mt-0.5">{{ r.condition_parametre?.nom || '—' }}</p>
-                            <p v-if="r.seuil !== null && r.seuil !== undefined" class="text-[10px] text-gray-500">
-                                Seuil : {{ r.seuil }} {{ r.condition_parametre?.unite_valeur || '' }}
-                            </p>
-                        </div>
-                        <div class="p-2.5 rounded-lg bg-[#F5F5F0]">
-                            <span class="text-gray-500 text-[10px]">Action & valeur</span>
-                            <p class="font-bold text-gray-900 mt-0.5">{{ r.action_parametre?.nom || '—' }}</p>
-                            <p class="text-[10px] text-gray-500">
-                                {{ formatValeur(r) }} {{ r.action_parametre?.unite_valeur || '' }}
-                            </p>
-                        </div>
-                    </div>
-
-                    <div class="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
-                        <button
-                            type="button"
-                            @click="openEdit(r)"
-                            class="px-2.5 py-1 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 text-xs font-bold cursor-pointer"
-                        >
-                            Modifier
-                        </button>
-                        <button
-                            type="button"
-                            @click="toggle(r)"
-                            class="px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer"
-                            :class="r.actif
-                                ? 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100'
-                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'"
-                        >
-                            {{ r.actif ? 'Désactiver' : 'Activer' }}
-                        </button>
-                        <button
-                            type="button"
-                            @click="supprimer(r)"
-                            class="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
-                        >
-                            Supprimer
-                        </button>
-                    </div>
+            <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs text-gray-700">
+                        <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
+                            <tr>
+                                <th class="p-3.5">Règle</th>
+                                <th class="p-3.5">Condition</th>
+                                <th class="p-3.5">Action / valeur</th>
+                                <th class="p-3.5">Mode</th>
+                                <th class="p-3.5">Statut</th>
+                                <th class="p-3.5 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100">
+                            <tr v-for="r in regles" :key="r.id" class="hover:bg-gray-50/60">
+                                <td class="p-3.5">
+                                    <p class="font-bold text-gray-900">{{ r.nom }}</p>
+                                    <p class="text-[10px] text-gray-500">{{ r.description || '—' }}</p>
+                                </td>
+                                <td class="p-3.5">
+                                    <p class="font-semibold">{{ r.condition_parametre?.nom || '—' }}</p>
+                                    <p v-if="r.seuil !== null && r.seuil !== undefined" class="text-[10px] text-gray-500">
+                                        Seuil : {{ r.seuil }} {{ r.condition_parametre?.unite_valeur || '' }}
+                                    </p>
+                                </td>
+                                <td class="p-3.5">
+                                    <p class="font-semibold">{{ r.action_parametre?.nom || '—' }}</p>
+                                    <p class="text-[10px] text-gray-500">{{ formatValeur(r) }} {{ r.action_parametre?.unite_valeur || '' }}</p>
+                                </td>
+                                <td class="p-3.5">{{ r.mode_parametre?.nom || '—' }}</td>
+                                <td class="p-3.5">
+                                    <span :class="[
+                                        'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                                        r.actif ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'
+                                    ]">
+                                        {{ r.actif ? 'Active' : 'Désactivée' }}
+                                    </span>
+                                </td>
+                                <td class="p-3.5 text-right whitespace-nowrap space-x-1.5">
+                                    <button
+                                        type="button"
+                                        @click="openDetails(r)"
+                                        class="px-2.5 py-1 rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-emerald-50 text-xs font-bold"
+                                    >
+                                        Détail
+                                    </button>
+                                    <button
+                                        type="button"
+                                        @click="openEdit(r)"
+                                        class="px-2.5 py-1 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 text-xs font-bold"
+                                    >
+                                        Modifier
+                                    </button>
+                                    <button
+                                        type="button"
+                                        @click="toggle(r)"
+                                        class="px-2.5 py-1 rounded-lg text-xs font-bold"
+                                        :class="r.actif
+                                            ? 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100'
+                                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'"
+                                    >
+                                        {{ r.actif ? 'Désactiver' : 'Activer' }}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        @click="supprimer(r)"
+                                        class="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold"
+                                    >
+                                        Supprimer
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
 
             <div v-if="regles.length === 0" class="bg-white rounded-2xl border border-gray-200 p-12 text-center text-gray-400 text-sm">
                 Aucune règle de pénalité configurée.
+            </div>
+
+            <div v-if="detailRegle" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" @click.self="detailRegle = null">
+                <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4">
+                    <div class="flex items-start justify-between gap-4 pb-3 border-b border-gray-100">
+                        <div>
+                            <h3 class="text-base font-bold text-gray-900">{{ detailRegle.nom }}</h3>
+                            <p class="text-xs text-gray-500 mt-1">{{ detailRegle.description || 'Aucune description.' }}</p>
+                        </div>
+                        <button type="button" @click="detailRegle = null" class="text-gray-400 hover:text-gray-600 text-lg">&times;</button>
+                    </div>
+                    <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                        <div>
+                            <dt class="text-gray-500">Condition</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailRegle.condition_parametre?.nom || '—' }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Seuil</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">
+                                {{ detailRegle.seuil === null || detailRegle.seuil === undefined
+                                    ? 'Aucun'
+                                    : `${detailRegle.seuil} ${detailRegle.condition_parametre?.unite_valeur || ''}` }}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Action</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailRegle.action_parametre?.nom || '—' }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Valeur</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">
+                                {{ formatValeur(detailRegle) }} {{ detailRegle.action_parametre?.unite_valeur || '' }}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Mode d'application</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailRegle.mode_parametre?.nom || '—' }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Statut</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailRegle.actif ? 'Active' : 'Désactivée' }}</dd>
+                        </div>
+                    </dl>
+                    <div class="flex justify-end pt-3 border-t border-gray-100">
+                        <button type="button" @click="detailRegle = null" class="px-4 py-2 rounded-lg bg-gray-100 text-gray-700 text-xs font-semibold hover:bg-gray-200">
+                            Fermer
+                        </button>
+                    </div>
+                </div>
             </div>
 
             <!-- MODAL -->
@@ -184,6 +241,7 @@ const props = defineProps({
 })
 
 const showModal = ref(false)
+const detailRegle = ref(null)
 const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
 function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
 function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
@@ -207,6 +265,10 @@ const actionSelectionnee = computed(() =>
 function formatValeur(regle) {
     if (regle.valeur === null || regle.valeur === undefined) return '—'
     return Number(regle.valeur).toLocaleString('fr-FR')
+}
+
+function openDetails(regle) {
+    detailRegle.value = regle
 }
 
 function openCreate() {

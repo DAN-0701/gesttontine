@@ -113,16 +113,18 @@ const points = computed(() =>
         const x = padding.left + (index * usableWidth.value) / Math.max(1, safeItems.value.length - 1)
         const y = padding.top + usableHeight.value - (value / maxValue.value) * usableHeight.value
         const formatted = formatValue(value)
-        const details = [item.tooltip, item.caption].filter(Boolean).join(' · ')
+        const details = [item.tooltip, item.caption]
+            .filter(Boolean)
+            .filter((detail) => detail !== item.label && detail !== item.axisLabel)
+            .join(' · ')
+        const titre = item.label ? `${item.label} — ` : ''
 
         return {
             key: item.key ?? index,
             x,
             y,
-            label: item.label,
-            tooltip: details
-                ? `${item.label || ''} — ${formatted} · ${details}`
-                : `${item.label || ''} — ${formatted}`,
+            label: item.axisLabel ?? item.tooltip ?? item.label,
+            tooltip: details ? `${titre}${formatted} · ${details}` : `${titre}${formatted}`,
         }
     }),
 )

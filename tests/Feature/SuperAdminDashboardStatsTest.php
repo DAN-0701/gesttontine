@@ -127,6 +127,48 @@ class SuperAdminDashboardStatsTest extends TestCase
                 ->where('statistiques.renouvellements.non_renouvellements', 0));
     }
 
+    public function test_les_changements_de_formule_comptent_comme_renouvellement(): void
+    {
+        Carbon::setTestNow(Carbon::create(2026, 12, 18, 12));
+
+        try {
+            $superAdmin = $this->superAdmin();
+            $formule = Abonnement::create([
+                'nom' => 'Pack Changement',
+                'description' => 'Formule utilisée pour les changements.',
+                'montant' => 20000,
+                'duree_mois' => 1,
+                'frais_gestion_cycle' => 100,
+                'statut' => 'actif',
+            ]);
+
+            foreach (['montee', 'descente'] as $typeChangement) {
+                $associationId = DB::table('associations')->insertGetId([
+                    'nom' => 'Association '.$typeChangement,
+                    'statut' => 'en_activite',
+                ]);
+                AssociationAbonnement::create([
+                    'association_id' => $associationId,
+                    'abonnement_id' => $formule->id,
+                    'date_debut' => '2026-12-10',
+                    'date_fin' => '2027-01-09',
+                    'statut' => 'actif',
+                    'type_changement' => $typeChangement,
+                ]);
+            }
+
+            $this->actingAs($superAdmin, 'web')
+                ->get('/super-admin/dashboard?periode=mois&reference=2026-12')
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('statistiques.renouvellements.renouvellements', 2)
+                    ->where('statistiques.renouvellements.montees', 1)
+                    ->where('statistiques.renouvellements.non_renouvellements', 0));
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_les_filtres_de_periode_agissent_sur_les_quatre_graphiques_sans_compter_les_echecs(): void
     {
         Carbon::setTestNow(Carbon::create(2026, 12, 18, 12));

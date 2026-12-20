@@ -243,6 +243,7 @@
                         <div class="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-gray-500 border-t border-gray-100 pt-3">
                             <span>Total attendu : <b class="text-gray-900">{{ formatMoney(totalAttenduStats) }} {{ deviseLabel }}</b></span>
                             <span>Total collecté : <b class="text-gray-900">{{ formatMoney(totalCollecteStats) }} {{ deviseLabel }}</b></span>
+                            <span v-if="picCollecteStats.label">Pic : <b class="text-gray-900">{{ picCollecteStats.label }} ({{ formatMoney(picCollecteStats.collecte) }} {{ deviseLabel }} collectés)</b></span>
                         </div>
                     </div>
 
@@ -443,7 +444,7 @@ const cotisationsParTour = computed(() =>
             label: item.label || `Tour ${item.numero}`,
             value: attendu,
             collecte,
-            tooltip: `Attendu : ${formatMoney(attendu)} · Collecté : ${formatMoney(collecte)} ${deviseLabel.value}`,
+            tooltip: `Attendu : ${formatMoney(attendu)} ${deviseLabel.value} · Collecté : ${formatMoney(collecte)} ${deviseLabel.value}`,
         }
     }),
 )
@@ -463,6 +464,15 @@ const totalAttenduStats = computed(() =>
 
 const totalCollecteStats = computed(() =>
     asArray(props.statistiquesCotisations).reduce((sum, item) => sum + Number(item.collecte || 0), 0),
+)
+
+const picCollecteStats = computed(() =>
+    asArray(props.statistiquesCotisations).reduce(
+        (best, item) => (Number(item.collecte || 0) > best.collecte
+            ? { label: item.label || `Tour ${item.numero}`, collecte: Number(item.collecte || 0) }
+            : best),
+        { label: '', collecte: 0 },
+    ),
 )
 
 function getProgressPercentage() {

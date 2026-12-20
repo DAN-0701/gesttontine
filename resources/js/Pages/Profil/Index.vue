@@ -106,6 +106,43 @@
                                     <p class="font-semibold text-emerald-700 mt-1">{{ profil.statut }}</p>
                                 </div>
                             </div>
+
+                            <div class="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+                                <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/60">
+                                    <div>
+                                        <h3 class="text-sm font-bold text-gray-900">Double authentification par e-mail</h3>
+                                        <p class="text-xs text-gray-500 mt-1">Confirmez les nouvelles connexions par une demande Oui/Non envoyée par e-mail.</p>
+                                    </div>
+                                    <span
+                                        :class="[
+                                            'px-2.5 py-1 rounded-full text-[10px] font-bold',
+                                            mfaEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'
+                                        ]"
+                                    >
+                                        {{ mfaEnabled ? 'Activée' : 'Désactivée' }}
+                                    </span>
+                                </div>
+                                <div class="p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                                    <p class="text-xs text-gray-600">
+                                        {{ mfaMandatory
+                                            ? 'Cette protection est obligatoire pour les comptes administrateurs et ne peut pas être désactivée.'
+                                            : 'Vous pouvez choisir de confirmer ou non chaque nouvelle connexion depuis votre e-mail.' }}
+                                    </p>
+                                    <button
+                                        v-if="!mfaMandatory"
+                                        type="button"
+                                        @click="toggleMfa"
+                                        :disabled="mfaForm.processing"
+                                        :class="[
+                                            'px-4 py-2 rounded-lg text-xs font-bold disabled:opacity-50',
+                                            mfaEnabled ? 'border border-amber-200 bg-amber-50 text-amber-800' : 'bg-[#1B6B4A] text-white'
+                                        ]"
+                                    >
+                                        {{ mfaForm.processing ? 'Mise à jour...' : (mfaEnabled ? 'Désactiver' : 'Activer') }}
+                                    </button>
+                                </div>
+                                <p v-if="mfaForm.errors.enabled" class="px-6 pb-4 text-xs text-red-600">{{ mfaForm.errors.enabled }}</p>
+                            </div>
                         </div>
 
                         <!-- Mode édition -->
@@ -298,7 +335,7 @@
                                 class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
                             >
                                 <KeyRound class="w-4 h-4" />
-                                {{ passwordForm.processing ? 'Mise à jour...' : 'Réinitialiser mon mot de passe' }}
+                                {{ passwordForm.processing ? 'Mise à jour...' : 'Mettre à jour mon mot de passe' }}
                             </button>
                         </div>
                     </form>
@@ -345,6 +382,10 @@ const props = defineProps({
     passwordUrl: {
         type: String,
         default: '/profil/password',
+    },
+    mfaUrl: {
+        type: String,
+        default: '/profil/mfa',
     },
 })
 
@@ -396,6 +437,9 @@ const passwordForm = useForm({
     password: '',
     password_confirmation: '',
 })
+const mfaEnabled = ref(props.profil.mfa_enabled ?? false)
+const mfaMandatory = computed(() => props.profil.mfa_mandatory ?? false)
+const mfaForm = useForm({ enabled: mfaEnabled.value })
 
 function startEditInfo() {
     infoForm.name = props.profil.name || ''
@@ -430,6 +474,16 @@ function submitPassword() {
             showOld.value = false
             showNew.value = false
             showConfirm.value = false
+        },
+    })
+}
+
+function toggleMfa() {
+    mfaForm.enabled = !mfaEnabled.value
+    mfaForm.post(props.mfaUrl, {
+        preserveScroll: true,
+        onSuccess: () => {
+            mfaEnabled.value = mfaForm.enabled
         },
     })
 }

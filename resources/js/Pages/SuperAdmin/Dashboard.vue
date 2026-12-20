@@ -13,7 +13,12 @@
             <div class="bg-white rounded-2xl border border-gray-200 p-5 shadow-2xs flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
                 <div>
                     <p class="text-sm font-bold text-gray-900">Période d'analyse</p>
-                    <p class="text-xs text-gray-500 mt-0.5">Filtre appliqué aux quatre graphiques ci-dessous.</p>
+                    <p class="text-xs text-gray-500 mt-0.5">
+                        Filtre appliqué aux graphiques ci-dessous ; les indicateurs ci-dessus restent calculés sur l'ensemble des données.
+                    </p>
+                    <p v-if="filtresStatistiques.libelle" class="text-[11px] text-gray-400 mt-1">
+                        {{ filtresStatistiques.libelle }}
+                    </p>
                 </div>
 
                 <div class="flex flex-wrap items-end gap-3">
@@ -167,6 +172,11 @@
                     <div v-else class="rounded-xl border border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center text-sm text-gray-500">
                         Aucun achat payé sur cette période.
                     </div>
+                    <p v-if="revenusParFormule.length" class="text-[11px] text-gray-500 border-t border-gray-100 pt-3">
+                        Total : <b class="text-gray-900">{{ formatMontant(totalRevenusFormules) }} FCFA</b>
+                        · {{ totalAchatsFormules }} achat{{ totalAchatsFormules > 1 ? 's' : '' }}
+                        · Pic : {{ formatMontant(picRevenusFormule.value) }} FCFA ({{ picRevenusFormule.label }})
+                    </p>
                 </div>
 
                 <div class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
@@ -179,13 +189,21 @@
                         v-if="evolutionRevenus.length"
                         :items="evolutionRevenus"
                         color="#1B6B4A"
-                        label="Revenus abonnements"
+                        label="Revenus abonnements (FCFA)"
                         unit="FCFA"
                         aria-label="Évolution des revenus d'abonnements"
                     />
                     <div v-else class="rounded-xl border border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center text-sm text-gray-500">
                         Aucun revenu enregistré sur cette période.
                     </div>
+                    <p v-if="evolutionRevenus.length" class="text-[11px] text-gray-500 border-t border-gray-100 pt-3">
+                        Total : <b class="text-gray-900">{{ formatMontant(totalRevenusPeriode) }} FCFA</b>
+                        · {{ totalAchatsPeriode }} achat{{ totalAchatsPeriode > 1 ? 's' : '' }}
+                        · Pic : {{ formatMontant(picRevenusPeriode.value) }} FCFA le {{ picRevenusPeriode.tooltip || picRevenusPeriode.label }}
+                    </p>
+                    <p class="text-[11px] text-gray-400">
+                        Chaque point correspond aux paiements payés de la tranche affichée ; survolez-le pour voir la date et le nombre d'achats.
+                    </p>
                 </div>
 
                 <div class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
@@ -204,13 +222,18 @@
                     <div v-else class="rounded-xl border border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center text-sm text-gray-500">
                         Aucune inscription sur cette période.
                     </div>
+                    <p v-if="inscriptionsAssociations.length" class="text-[11px] text-gray-500 border-t border-gray-100 pt-3">
+                        Total : <b class="text-gray-900">{{ totalInscriptions }} association{{ totalInscriptions > 1 ? 's' : '' }}</b>
+                        · Pic : {{ picInscriptions.value }} le {{ picInscriptions.tooltip || picInscriptions.label }}
+                    </p>
                 </div>
 
                 <div class="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
                     <div>
                         <h2 class="text-base font-bold text-gray-900">Renouvellements / non-renouvellements</h2>
                         <p class="text-xs text-gray-500 mt-1">
-                            Renouvellements : nouvelle fiche du même formule. Non-renouvelés : échéance sans abonnement ultérieur.
+                            Renouvellements : nouvelle fiche après renouvellement, montée ou changement de formule.
+                            Non-renouvelés : échéance sans nouvelle fiche. Chaque changement reste visible dans l'historique de l'association.
                         </p>
                     </div>
 
@@ -221,7 +244,10 @@
                         empty-message="Aucun renouvellement ni échéance sur cette période."
                     />
                     <p class="text-[11px] text-gray-500">
-                        Taux de renouvellement calculé : <span class="font-bold text-gray-900">{{ formatTaux(renouvellementsStats.taux_renouvellement) }}</span>
+                        {{ renouvellementsStats.renouvellements || 0 }} renouvelé{{ (renouvellementsStats.renouvellements || 0) > 1 ? 's' : '' }}
+                        (dont {{ renouvellementsStats.montees || 0 }} montée{{ (renouvellementsStats.montees || 0) > 1 ? 's' : '' }})
+                        · {{ renouvellementsStats.non_renouvellements || 0 }} non renouvelé{{ (renouvellementsStats.non_renouvellements || 0) > 1 ? 's' : '' }}
+                        · Taux : <span class="font-bold text-gray-900">{{ formatTaux(renouvellementsStats.taux_renouvellement) }}</span>
                     </p>
                 </div>
             </div>
@@ -365,22 +391,68 @@ const revenusParFormule = computed(() =>
     }),
 )
 
+const totalAchatsFormules = computed(() =>
+    asArray(statistiques.value.revenus_par_formule).reduce((sum, item) => sum + Number(item.achats || 0), 0),
+)
+
+const totalRevenusFormules = computed(() =>
+    revenusParFormule.value.reduce((sum, item) => sum + item.value, 0),
+)
+
+const picRevenusFormule = computed(() =>
+    revenusParFormule.value.reduce(
+        (best, item) => (item.value > best.value ? item : best),
+        { label: '—', value: 0 },
+    ),
+)
+
 const evolutionRevenus = computed(() =>
-    asArray(statistiques.value.evolution_revenus).map((item, index) => ({
-        key: item.tooltip ?? index,
-        label: item.label,
-        value: Number(item.total || 0),
-        tooltip: `${item.tooltip || ''} · ${Number(item.achats || 0)} achat(s)`,
-    })),
+    asArray(statistiques.value.evolution_revenus).map((item, index) => {
+        const achats = Number(item.achats || 0)
+        return {
+            key: item.tooltip ?? index,
+            label: item.label,
+            axisLabel: item.tooltip || item.label,
+            value: Number(item.total || 0),
+            tooltip: `${item.tooltip || ''} · ${achats} achat${achats > 1 ? 's' : ''}`.trim(),
+        }
+    }),
+)
+
+const totalRevenusPeriode = computed(() =>
+    evolutionRevenus.value.reduce((sum, item) => sum + item.value, 0),
+)
+
+const totalAchatsPeriode = computed(() =>
+    asArray(statistiques.value.evolution_revenus).reduce((sum, item) => sum + Number(item.achats || 0), 0),
+)
+
+const picRevenusPeriode = computed(() =>
+    evolutionRevenus.value.reduce(
+        (best, item) => (item.value > best.value ? item : best),
+        { label: '—', tooltip: '', value: 0 },
+    ),
 )
 
 const inscriptionsAssociations = computed(() =>
     asArray(statistiques.value.inscriptions_associations).map((item, index) => ({
         key: item.tooltip ?? index,
         label: item.label,
+        axisLabel: item.tooltip || item.label,
         value: Number(item.total || 0),
         tooltip: item.tooltip,
     })),
+)
+
+const totalInscriptions = computed(() =>
+    inscriptionsAssociations.value.reduce((sum, item) => sum + item.value, 0),
+)
+
+const picInscriptions = computed(() =>
+    inscriptionsAssociations.value.reduce(
+        (best, item) => (item.value > best.value ? item : best),
+        { label: '—', tooltip: '', value: 0 },
+    ),
 )
 
 const renouvellementsStats = computed(() => statistiques.value.renouvellements || {})

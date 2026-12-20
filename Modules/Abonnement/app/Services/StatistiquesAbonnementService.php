@@ -85,20 +85,29 @@ class StatistiquesAbonnementService
      * Renouvellements constatés et abonnements arrivés à échéance sans suite.
      *
      * Un abonnement est considéré comme renouvelé lorsqu'une nouvelle fiche
-     * existe pour la même association après la sienne (type « renouvellement »,
-     * montée ou descente de formule). Cette règle évite de compter comme perdu
-     * un abonnement qui a changé de formule.
+     * existe pour la même association dans la période. Les types comptés sont
+     * « renouvellement », « montee » et « descente » : une montée ou un
+     * changement de formule ne doit pas être compté comme une perte. La
+     * première souscription n'est pas un renouvellement.
      *
      * @param  array<string,mixed>  $periode
-     * @return array{renouvellements:int,non_renouvellements:int,taux_renouvellement:float}
+     * @return array{renouvellements:int,montees:int,non_renouvellements:int,taux_renouvellement:float}
      */
     public function renouvellements(array $periode): array
     {
         $debut = $periode['start']->toDateString();
         $fin = $periode['end']->toDateString();
 
+        $typesRenouvellement = ['renouvellement', 'montee', 'descente'];
+
         $renouvellements = AssociationAbonnement::query()
-            ->where('type_changement', 'renouvellement')
+            ->whereIn('type_changement', $typesRenouvellement)
+            ->whereNotNull('date_debut')
+            ->whereBetween('date_debut', [$debut, $fin])
+            ->count();
+
+        $montees = AssociationAbonnement::query()
+            ->where('type_changement', 'montee')
             ->whereNotNull('date_debut')
             ->whereBetween('date_debut', [$debut, $fin])
             ->count();
@@ -122,6 +131,7 @@ class StatistiquesAbonnementService
 
         return [
             'renouvellements' => (int) $renouvellements,
+            'montees' => (int) $montees,
             'non_renouvellements' => (int) $nonRenouvellements,
             'taux_renouvellement' => $total > 0 ? round(($renouvellements / $total) * 100, 1) : 0.0,
         ];

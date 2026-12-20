@@ -129,6 +129,13 @@
                                 </td>
                                 <td class="p-3.5 text-right whitespace-nowrap space-x-2">
                                     <button
+                                        type="button"
+                                        @click="detailPenalite = p"
+                                        class="px-2.5 py-1 rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-emerald-50 text-xs font-bold"
+                                    >
+                                        Détail
+                                    </button>
+                                    <button
                                         v-if="peutAppliquer && p.montant !== null && p.statut !== 'payee' && p.statut !== 'annulee'"
                                         type="button"
                                         @click="payer(p)"
@@ -165,6 +172,81 @@
                         :per-page="penalites.per_page"
                         @update:per-page="changePerPage"
                     />
+                </div>
+            </div>
+
+            <div v-if="detailPenalite" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" @click.self="detailPenalite = null">
+                <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4 max-h-[90vh] overflow-y-auto">
+                    <div class="flex items-start justify-between gap-4 pb-3 border-b border-gray-100">
+                        <div>
+                            <h3 class="text-base font-bold text-gray-900">Détail de la pénalité</h3>
+                            <p class="text-xs text-gray-500 mt-1">
+                                {{ detailPenalite.membre ? `${detailPenalite.membre.prenom} ${detailPenalite.membre.nom}` : 'Membre inconnu' }}
+                                · {{ detailPenalite.regle_penalite?.nom || 'Pénalité manuelle' }}
+                            </p>
+                        </div>
+                        <button type="button" @click="detailPenalite = null" class="text-gray-400 hover:text-gray-600 text-lg">&times;</button>
+                    </div>
+                    <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                        <div>
+                            <dt class="text-gray-500">Condition</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailPenalite.regle_penalite?.condition_parametre?.nom || '—' }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Action de la règle</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailPenalite.regle_penalite?.action_parametre?.nom || '—' }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Cycle et tour</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">
+                                {{ detailPenalite.cycle?.libelle || '—' }}
+                                <span v-if="detailPenalite.tour"> · Tour n° {{ detailPenalite.tour.numero }}</span>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Montant</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">
+                                {{ detailPenalite.montant === null ? 'Sanction non financière' : `${formatMontant(detailPenalite.montant)} ${detailPenalite.cycle?.devise_symbole || detailPenalite.cycle?.devise?.symbole || 'FCFA'}` }}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Date d'application</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ formatDate(detailPenalite.date_application) }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Date de fin</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ formatDate(detailPenalite.date_fin) }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Date de règlement</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ formatDate(detailPenalite.date_paiement) }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Statut</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ statutLabel(detailPenalite.statut) }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Appliquée par</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailPenalite.applique_par?.name || 'Système' }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Traitée par</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailPenalite.traite_par?.name || '—' }}</dd>
+                        </div>
+                        <div class="sm:col-span-2">
+                            <dt class="text-gray-500">Commentaire</dt>
+                            <dd class="font-semibold text-gray-900 mt-1 whitespace-pre-wrap">{{ detailPenalite.commentaire_application || 'Aucun commentaire.' }}</dd>
+                        </div>
+                        <div v-if="detailPenalite.motif_annulation" class="sm:col-span-2">
+                            <dt class="text-gray-500">Motif d'annulation</dt>
+                            <dd class="font-semibold text-gray-900 mt-1 whitespace-pre-wrap">{{ detailPenalite.motif_annulation }}</dd>
+                        </div>
+                    </dl>
+                    <div class="flex justify-end pt-3 border-t border-gray-100">
+                        <button type="button" @click="detailPenalite = null" class="px-4 py-2 rounded-lg bg-gray-100 text-gray-700 text-xs font-semibold hover:bg-gray-200">
+                            Fermer
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -338,6 +420,7 @@ const recherche = ref(props.filters?.search || '')
 const showApply = ref(false)
 const showCancel = ref(false)
 const selectedPenalite = ref(null)
+const detailPenalite = ref(null)
 
 let searchTimeout = null
 watch(recherche, () => {

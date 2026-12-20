@@ -97,6 +97,13 @@
                                     </span>
                                 </td>
                                 <td class="p-3.5 text-right whitespace-nowrap space-x-2">
+                                    <button
+                                        type="button"
+                                        @click="detailParametre = p"
+                                        class="px-2.5 py-1 rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-emerald-50 text-xs font-bold cursor-pointer"
+                                    >
+                                        Détail
+                                    </button>
                                     <template v-if="!p.est_global">
                                         <button
                                             type="button"
@@ -133,6 +140,53 @@
                             </tr>
                         </tbody>
                     </table>
+                </div>
+            </div>
+
+            <div v-if="detailParametre" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" @click.self="detailParametre = null">
+                <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4">
+                    <div class="flex items-start justify-between gap-4 pb-3 border-b border-gray-100">
+                        <div>
+                            <h3 class="text-base font-bold text-gray-900">{{ detailParametre.nom }}</h3>
+                            <p class="text-xs text-gray-500 mt-1">{{ detailParametre.code }}</p>
+                        </div>
+                        <button type="button" @click="detailParametre = null" class="text-gray-400 hover:text-gray-600 text-lg">&times;</button>
+                    </div>
+                    <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                        <div>
+                            <dt class="text-gray-500">Catégorie</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ tabs.find((tab) => tab.value === detailParametre.categorie)?.label || detailParametre.categorie }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Unité de valeur</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailParametre.unite_valeur || '—' }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Portée</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailParametre.est_global ? 'Global' : 'Association' }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Statut</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailParametre.actif ? 'Actif' : 'Inactif' }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Application automatique</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailParametre.autorise_automatique ? 'Autorisée' : 'Non autorisée' }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-gray-500">Application manuelle</dt>
+                            <dd class="font-semibold text-gray-900 mt-1">{{ detailParametre.autorise_manuelle ? 'Autorisée' : 'Non autorisée' }}</dd>
+                        </div>
+                        <div class="sm:col-span-2">
+                            <dt class="text-gray-500">Description</dt>
+                            <dd class="font-semibold text-gray-900 mt-1 whitespace-pre-wrap">{{ detailParametre.description || 'Aucune description.' }}</dd>
+                        </div>
+                    </dl>
+                    <div class="flex justify-end pt-3 border-t border-gray-100">
+                        <button type="button" @click="detailParametre = null" class="px-4 py-2 rounded-lg bg-gray-100 text-gray-700 text-xs font-semibold hover:bg-gray-200">
+                            Fermer
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -224,6 +278,7 @@ const tabs = [
 
 const activeTab = ref('action')
 const showModal = ref(false)
+const detailParametre = ref(null)
 const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
 function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
 function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }

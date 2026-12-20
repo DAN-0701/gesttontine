@@ -16,14 +16,9 @@ class PeriodeStatistique
 {
     public const TYPES = ['mois', 'trimestre', 'annee', 'personnalise'];
 
-    private const MOIS_COURTS = [
-        'janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin',
-        'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.',
-    ];
-
     /**
      * @param  array<string, mixed>  $filtres
-     * @return array{type:string,start:Carbon,end:Carbon,granularite:string,buckets:array<int,array{key:string,label:string,tooltip:string}>,filtres:array<string,mixed>}
+     * @return array{type:string,start:Carbon,end:Carbon,granularite:string,libelle:string,buckets:array<int,array{key:string,label:string,tooltip:string}>,filtres:array<string,mixed>}
      */
     public static function resoudre(array $filtres): array
     {
@@ -65,14 +60,23 @@ class PeriodeStatistique
             ? 'mois'
             : ($type === 'mois' ? 'jour' : ($type === 'personnalise' ? 'jour' : 'mois'));
 
+        $libelle = sprintf(
+            'Du %s au %s · lecture par %s',
+            $start->format('d/m/Y'),
+            $end->format('d/m/Y'),
+            $granularite === 'jour' ? 'jour' : 'mois',
+        );
+
         return [
             'type' => $type,
             'start' => $start,
             'end' => $end,
             'granularite' => $granularite,
+            'libelle' => $libelle,
             'buckets' => self::buckets($start, $end, $granularite),
             'filtres' => [
                 'periode' => $type,
+                'libelle' => $libelle,
                 'reference' => $start->format('Y-m'),
                 'annee' => $start->year,
                 'trimestre' => (int) ceil($start->month / 3),
@@ -161,7 +165,7 @@ class PeriodeStatistique
             for ($date = $start->copy()->startOfDay(); $date->lessThanOrEqualTo($end); $date->addDay()) {
                 $buckets[] = [
                     'key' => $date->format('Y-m-d'),
-                    'label' => str_pad((string) $date->day, 2, '0', STR_PAD_LEFT),
+                    'label' => $date->format('d/m'),
                     'tooltip' => $date->format('d/m/Y'),
                 ];
             }
@@ -172,7 +176,7 @@ class PeriodeStatistique
         for ($date = $start->copy()->startOfMonth(); $date->lessThanOrEqualTo($end); $date->addMonth()) {
             $buckets[] = [
                 'key' => $date->format('Y-m'),
-                'label' => self::MOIS_COURTS[$date->month - 1],
+                'label' => $date->format('m/Y'),
                 'tooltip' => $date->format('m/Y'),
             ];
         }

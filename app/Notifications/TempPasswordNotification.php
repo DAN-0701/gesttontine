@@ -10,12 +10,7 @@ class TempPasswordNotification extends Notification
 {
     use Queueable;
 
-    protected string $tempPassword;
-
-    public function __construct(string $tempPassword)
-    {
-        $this->tempPassword = $tempPassword;
-    }
+    public function __construct(private readonly string $tempPassword) {}
 
     public function via(object $notifiable): array
     {
@@ -24,14 +19,19 @@ class TempPasswordNotification extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
+        $name = $notifiable->name
+            ?? trim(($notifiable->member?->prenom ?? '').' '.($notifiable->member?->nom ?? ''));
+        $name = $name !== '' ? $name : ($notifiable->login ?? 'utilisateur');
+
         return (new MailMessage)
             ->subject('Votre mot de passe temporaire - Tontine')
-            ->greeting('Bonjour ' . $notifiable->name . ',')
-            ->line('Une demande de réinitialisation de mot de passe a été effectuée pour votre compte.')
-            ->line('Voici votre mot de passe temporaire :')
-            ->line('**' . $this->tempPassword . '**')
-            ->line('Pour des raisons de sécurité, vous serez invité à définir un nouveau mot de passe dès votre prochaine connexion.')
-            ->action('Se connecter', url('/'))
-            ->line('Si vous n\'êtes pas à l\'origine de cette demande, veuillez contacter votre administrateur.');
+            ->view([
+                'html' => 'emails.temporary-password-html',
+                'text' => 'emails.temporary-password-text',
+            ], [
+                'name' => $name,
+                'temporaryPassword' => $this->tempPassword,
+                'loginUrl' => url('/login'),
+            ]);
     }
 }

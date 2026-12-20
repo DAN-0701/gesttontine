@@ -157,7 +157,6 @@ class StatistiquesCotisationService
     private function toursQuery(int $associationId, ?int $cycleId, array $filtres): Builder
     {
         $query = Tours::query()
-            ->where('tours.association_id', $associationId)
             ->where('tours.cycle_id', $cycleId);
 
         if (! empty($filtres['tour_id'])) {
@@ -184,7 +183,6 @@ class StatistiquesCotisationService
             ->join('tours', 'tours.id', '=', 'cotisations.tour_id')
             ->where('paiements.association_id', $associationId)
             ->where('cotisations.association_id', $associationId)
-            ->where('tours.association_id', $associationId)
             ->where('paiements.annule', false);
 
         if ($cycleId) {

@@ -3,6 +3,7 @@
 use App\Http\Middleware\AuditAssistanceActions;
 use App\Http\Middleware\EnsureAccountIsActive;
 use App\Http\Middleware\EnsureAssociationContext;
+use App\Http\Middleware\EnsureMfaIsVerified;
 use App\Http\Middleware\EnsurePasswordIsChanged;
 use App\Http\Middleware\EnsurePaymentSimulationAllowed;
 use App\Http\Middleware\EnsurePermission;
@@ -24,6 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
             HandleInertiaRequests::class,
             EnsurePasswordIsChanged::class,
             EnsureAccountIsActive::class,
+            EnsureMfaIsVerified::class,
         ]);
 
         $middleware->alias([

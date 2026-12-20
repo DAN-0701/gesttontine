@@ -31,8 +31,8 @@
                         {{ errorMessage }}
                     </div>
 
-                    <div v-if="successMessage" class="mb-5 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-700">
-                        {{ successMessage }}
+                    <div v-if="page.props.flash?.error" class="mb-5 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+                        {{ page.props.flash.error }}
                     </div>
 
                     <form @submit.prevent="handleLogin">
@@ -105,6 +105,7 @@
                             </p>
                         </div>
                     </form>
+
                 </div>
 
                 <!-- Mode Mot de passe oublié (Nouveau comportement sécurisé : email uniquement + message générique) -->
@@ -159,7 +160,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { usePage } from '@inertiajs/vue3'
 
 const form = ref({
@@ -174,13 +175,17 @@ const page = usePage()
 const appName = computed(() => page.props.appName || 'Tontine')
 const appLogo = computed(() => page.props.appLogo || null)
 const errorMessage = ref('')
-const successMessage = ref('')
-
 const showForgotPassword = ref(false)
 const resetLoading = ref(false)
 const resetError = ref('')
 const infoMessage = ref('')
 const resetEmail = ref('')
+
+onMounted(() => {
+    if (new URLSearchParams(window.location.search).get('mfa') === 'denied') {
+        errorMessage.value = 'Cette connexion n’est pas autorisée. La tentative a été interrompue.'
+    }
+})
 
 function openForgotPassword() {
     resetEmail.value = form.value.email
@@ -208,16 +213,23 @@ async function handleForgotPassword() {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
             },
+            credentials: 'same-origin',
             body: JSON.stringify({
                 email: resetEmail.value,
             })
         })
 
         const data = await response.json()
-        infoMessage.value = data.message || 'Si cette adresse e-mail existe dans notre système, un mot de passe temporaire a été envoyé.'
-    } catch (e) {
-        infoMessage.value = 'Si cette adresse e-mail existe dans notre système, un mot de passe temporaire a été envoyé.'
+        if (!response.ok) {
+            resetError.value = data.message || 'La demande n’a pas pu être traitée. Veuillez réessayer.'
+            return
+        }
+
+        infoMessage.value = data.message || 'Si cette adresse e-mail existe, un mot de passe temporaire a été envoyé.'
+    } catch {
+        resetError.value = 'Impossible de contacter le serveur. Vérifiez votre connexion et réessayez.'
     } finally {
         resetLoading.value = false
     }
@@ -227,7 +239,6 @@ async function handleForgotPassword() {
 async function handleLogin() {
     loading.value = true
     errorMessage.value = ''
-    successMessage.value = ''
 
     try {
         const response = await fetch('/login', {
@@ -236,7 +247,9 @@ async function handleLogin() {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
             },
+            credentials: 'same-origin',
             body: JSON.stringify({
                 email: form.value.email,
                 password: form.value.password,
@@ -246,6 +259,10 @@ async function handleLogin() {
         const data = await response.json()
 
         if (response.ok) {
+            if (data.mfa_required) {
+                window.location.href = data.redirect || '/mfa/verify'
+                return
+            }
             if (data.user) {
                 localStorage.setItem('auth_user', JSON.stringify(data.user))
             }
@@ -257,10 +274,11 @@ async function handleLogin() {
         } else {
             errorMessage.value = data.message || 'Identifiants incorrects'
         }
-    } catch (e) {
-        window.location.href = '/dashboard'
+    } catch {
+        errorMessage.value = 'La connexion est momentanément indisponible. Veuillez réessayer.'
     } finally {
         loading.value = false
     }
 }
+
 </script>

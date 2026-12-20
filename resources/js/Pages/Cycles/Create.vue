@@ -522,11 +522,9 @@
                                 </select>
                             </div>
                         </div>
-                        <div>
-                            <label class="block text-xs font-semibold text-gray-800 mb-1">Mot de passe (optionnel)</label>
-                            <input v-model="newMemberForm.password" type="text" placeholder="Vide = Tontine2026!# (temporaire)" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
-                            <p class="text-[10px] text-gray-400 mt-1">Le membre devra changer ce mot de passe à la première connexion.</p>
-                        </div>
+                        <p class="rounded-lg bg-emerald-50 border border-emerald-100 p-3 text-xs text-emerald-800">
+                            Le mot de passe temporaire sécurisé sera envoyé par e-mail au membre.
+                        </p>
 
                         <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
                             <button type="button" @click="showCreateMemberModal = false" class="px-4 py-2 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg cursor-pointer">Annuler</button>
@@ -913,7 +911,6 @@ const newMemberForm = ref({
     numero_piece_identite: '',
     date_adhesion: new Date().toISOString().split('T')[0],
     statut_id: defaultStatutId.value,
-    password: '',
 })
 
 const newMemberError = ref('')
@@ -963,7 +960,6 @@ async function submitCreateMember() {
                 numero_piece_identite: '',
                 date_adhesion: new Date().toISOString().split('T')[0],
                 statut_id: defaultStatutId.value,
-                password: '',
             }
         }
     } catch (e) {

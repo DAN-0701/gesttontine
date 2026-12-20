@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Inertia\Testing\AssertableInertia as Assert;
 use Modules\Association\Models\MemberAccount;
 use Tests\TestCase;
@@ -113,7 +114,9 @@ class MemberAuthContextTest extends TestCase
 
     public function test_un_membre_peut_changer_son_mot_de_passe_avec_l_ancien_mot_de_passe(): void
     {
+        Notification::fake();
         $compte = $this->creerCompteMembre();
+        $compte->update(['mfa_enabled' => true]);
 
         $this->actingAs($compte, 'member')
             ->post('/membre/profil/password', [
@@ -121,9 +124,12 @@ class MemberAuthContextTest extends TestCase
                 'password' => 'NouveauMotDePasse456!',
                 'password_confirmation' => 'NouveauMotDePasse456!',
             ])
-            ->assertSessionHasNoErrors();
+            ->assertRedirect()
+            ->assertSessionHas('success', 'Votre mot de passe a été modifié avec succès.');
 
         $this->assertTrue(Hash::check('NouveauMotDePasse456!', $compte->fresh()->password));
+        $this->assertAuthenticatedAs($compte, 'member');
+        Notification::assertNothingSent();
     }
 
     public function test_un_membre_ne_peut_pas_changer_son_mot_de_passe_avec_un_mauvais_ancien_mot_de_passe(): void

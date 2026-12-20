@@ -3,10 +3,12 @@
 namespace Modules\Members\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\Users;
+use App\Services\TemporaryPasswordService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\MemberAccount;
@@ -16,6 +18,13 @@ use Modules\Members\Models\members;
 
 class MembersController extends Controller
 {
+    private function associationIdCourante(): ?int
+    {
+        $user = Auth::user();
+
+        return $user instanceof Users ? $user->effectiveAssociationId() : null;
+    }
+
     private function checkPermission(string $permission)
     {
         $user = Auth::user();
@@ -65,7 +74,7 @@ class MembersController extends Controller
     {
         $this->checkPermission('voir_membres');
 
-        $assocId = Auth::user()?->effectiveAssociationId();
+        $assocId = $this->associationIdCourante();
         $query = members::query();
 
         if ($search = $request->input('search')) {
@@ -123,7 +132,7 @@ class MembersController extends Controller
     {
         $this->checkGestionnaire();
 
-        $assocId = Auth::user()?->effectiveAssociationId();
+        $assocId = $this->associationIdCourante();
         $statuts = $this->statutsDisponibles($assocId);
         $typesPieces = TypePieceIdentite::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
@@ -141,11 +150,11 @@ class MembersController extends Controller
     /**
      * Enregistrer un nouveau membre
      */
-    public function store(Request $request)
+    public function store(Request $request, TemporaryPasswordService $temporaryPasswords)
     {
         $this->checkGestionnaire();
 
-        $assocId = Auth::user()?->effectiveAssociationId();
+        $assocId = $this->associationIdCourante();
 
         $data = $request->validate([
             'nom' => 'required|string|max:100',
@@ -158,11 +167,9 @@ class MembersController extends Controller
             'statut' => 'nullable|in:actif,desactive,radie,suspendu',
             'type_piece_identite' => 'nullable|string',
             'numero_piece_identite' => 'nullable|string',
-            'password' => 'nullable|string|min:8',
         ], [
             'telephone.size' => 'Le numéro de téléphone doit comporter exactement 10 chiffres.',
             'email.required' => 'L\'adresse email est obligatoire pour créer le compte membre.',
-            'password.min' => 'Le mot de passe du membre doit comporter au moins 8 caractères.',
         ]);
 
         $statutCode = $data['statut'] ?? 'actif';
@@ -188,17 +195,16 @@ class MembersController extends Controller
             'user_id' => Auth::id(),
         ]);
 
-        // Mot de passe du compte membre : défini par le gestionnaire ou généré par défaut
-        $memberPassword = ! empty($data['password']) ? $data['password'] : 'Tontine2026!#';
-
         // Création automatique du compte d'accès pour l'espace membre
-        MemberAccount::create([
+        $memberAccount = MemberAccount::create([
             'member_id' => $member->id,
             'login' => $member->email,
-            'password' => Hash::make($memberPassword),
+            'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
             'actif' => true,
-            'force_password_change' => false,
+            'force_password_change' => true,
+            'mfa_enabled' => true,
         ]);
+        $temporaryPasswords->issue($memberAccount);
 
         // Journal d'audit
         AuditLog::create([
@@ -249,7 +255,7 @@ class MembersController extends Controller
 
     private function renderMember(members $member)
     {
-        $assocId = Auth::user()?->effectiveAssociationId();
+        $assocId = $this->associationIdCourante();
         $statuts = $this->statutsDisponibles($assocId);
         $typesPieces = TypePieceIdentite::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
@@ -268,7 +274,7 @@ class MembersController extends Controller
     /**
      * Mettre à jour un membre
      */
-    public function update(Request $request, members $member)
+    public function update(Request $request, members $member, TemporaryPasswordService $temporaryPasswords)
     {
         $this->checkPermission('modifier_membre');
 
@@ -319,14 +325,18 @@ class MembersController extends Controller
                 ) {
                     $account->update(['login' => $nouveauLogin]);
                 }
-            } elseif (! MemberAccount::where('login', $nouveauLogin)->exists()) {
-                MemberAccount::create([
+            } elseif (filter_var($member->email, FILTER_VALIDATE_EMAIL)
+                && ! MemberAccount::where('login', $nouveauLogin)->exists()
+            ) {
+                $memberAccount = MemberAccount::create([
                     'member_id' => $member->id,
                     'login' => $nouveauLogin,
-                    'password' => Hash::make('Tontine2026!#'),
+                    'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
                     'actif' => true,
-                    'force_password_change' => false,
+                    'force_password_change' => true,
+                    'mfa_enabled' => true,
                 ]);
+                $temporaryPasswords->issue($memberAccount);
             }
         }
 
@@ -512,7 +522,7 @@ class MembersController extends Controller
     /**
      * Importer des membres depuis un fichier Excel (.xlsx, .xls) ou CSV
      */
-    public function import(Request $request)
+    public function import(Request $request, TemporaryPasswordService $temporaryPasswords)
     {
         $this->checkPermission('creer_membre');
 
@@ -706,7 +716,7 @@ class MembersController extends Controller
             $numeroPieceIdx = 8;
         }
 
-        $assocId = Auth::user()?->effectiveAssociationId();
+        $assocId = $this->associationIdCourante();
 
         // Normalisation commune pour comparer les statuts / types de pièce saisis
         // sans tenir compte de la casse, des accents ni des espaces superflus.
@@ -865,14 +875,18 @@ class MembersController extends Controller
             ]);
 
             $login = trim((string) ($member->email ?: $member->telephone));
-            if ($login !== '' && ! MemberAccount::where('login', $login)->exists()) {
-                MemberAccount::create([
+            if (filter_var($member->email, FILTER_VALIDATE_EMAIL)
+                && ! MemberAccount::where('login', $login)->exists()
+            ) {
+                $memberAccount = MemberAccount::create([
                     'member_id' => $member->id,
                     'login' => $login,
-                    'password' => Hash::make('Tontine2026!#'),
+                    'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
                     'actif' => true,
-                    'force_password_change' => false,
+                    'mfa_enabled' => true,
+                    'force_password_change' => true,
                 ]);
+                $temporaryPasswords->issue($memberAccount);
             }
 
             $imported++;
@@ -905,7 +919,7 @@ class MembersController extends Controller
 
         if ($imported > 0) {
             AuditLog::create([
-                'association_id' => Auth::user()?->effectiveAssociationId(),
+                'association_id' => $this->associationIdCourante(),
                 'user_id' => Auth::id(),
                 'action' => 'import_membres',
                 'model_type' => 'members',

@@ -117,13 +117,9 @@
                             <input v-model="form.email" type="email" required class="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs" />
                             <p v-if="form.errors.email" class="text-xs text-red-600 mt-1">{{ form.errors.email }}</p>
                         </div>
-                        <div>
-                            <label class="block text-xs font-semibold text-gray-800 mb-1.5">
-                                Mot de passe {{ edite ? '(laisser vide pour conserver)' : '*' }}
-                            </label>
-                            <input v-model="form.password" type="password" :required="!edite" class="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs" />
-                            <p v-if="form.errors.password" class="text-xs text-red-600 mt-1">{{ form.errors.password }}</p>
-                        </div>
+                        <p v-if="!edite" class="rounded-lg bg-emerald-50 border border-emerald-100 p-3 text-xs text-emerald-800">
+                            Un mot de passe temporaire sera envoyé par e-mail. Le nouvel administrateur devra le changer puis confirmer sa connexion.
+                        </p>
 
                         <div class="flex justify-end gap-2 pt-2">
                             <button type="button" @click="closeModal" class="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold hover:bg-gray-50 cursor-pointer">
@@ -163,7 +159,6 @@ const edite = ref(null)
 const form = useForm({
     name: '',
     email: '',
-    password: '',
 })
 
 function openCreate() {
@@ -177,7 +172,6 @@ function openEdit(u) {
     edite.value = u
     form.name = u.name
     form.email = u.email
-    form.password = ''
     form.clearErrors()
     showModal.value = true
 }

@@ -5,12 +5,12 @@ namespace Modules\Administration\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Models\Users;
 use App\Notifications\SubscriptionAccessKeyNotification;
+use App\Services\TemporaryPasswordService;
 use App\Support\AccountStatus;
 use App\Support\PeriodeStatistique;
 use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification as MailNotification;
 use Illuminate\Support\Facades\Storage;
@@ -657,7 +657,7 @@ class PlatformAdminController extends Controller
         ]);
     }
 
-    public function storeSuperAdmin(Request $request)
+    public function storeSuperAdmin(Request $request, TemporaryPasswordService $temporaryPasswords)
     {
         $this->checkSuperAdmin();
 
@@ -667,7 +667,6 @@ class PlatformAdminController extends Controller
                 'required', 'email', 'max:255',
                 Rule::unique('users', 'email')->whereNull('deleted_at'),
             ],
-            'password' => 'required|string|min:8',
         ], [
             'email.unique' => 'Cette adresse email est dÃ©jÃ  utilisÃ©e.',
         ]);
@@ -680,10 +679,12 @@ class PlatformAdminController extends Controller
             'statut_id' => $statutActif?->id,
             'name' => $validated['name'],
             'email' => $validated['email'],
-            'password' => Hash::make($validated['password']),
+            'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
             'role' => 'administrateur',
-            'force_password_change' => false,
+            'force_password_change' => true,
+            'mfa_enabled' => true,
         ]);
+        $temporaryPasswords->issue($user);
 
         $this->journaliser('creation_super_admin', $user->id, ['email' => $user->email]);
 
@@ -702,7 +703,6 @@ class PlatformAdminController extends Controller
                 'required', 'email', 'max:255',
                 Rule::unique('users', 'email')->whereNull('deleted_at')->ignore($cible->id),
             ],
-            'password' => 'nullable|string|min:8',
         ], [
             'email.unique' => 'Cette adresse email est dÃ©jÃ  utilisÃ©e.',
         ]);
@@ -711,11 +711,6 @@ class PlatformAdminController extends Controller
             'name' => $validated['name'],
             'email' => $validated['email'],
         ];
-
-        if (! empty($validated['password'])) {
-            $donnees['password'] = Hash::make($validated['password']);
-            $donnees['force_password_change'] = false;
-        }
 
         $cible->update($donnees);
 

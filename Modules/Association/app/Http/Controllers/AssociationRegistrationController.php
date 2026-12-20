@@ -4,10 +4,12 @@ namespace Modules\Association\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\Users;
+use App\Services\TemporaryPasswordService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\AssociationAbonnement;
@@ -174,23 +176,12 @@ class AssociationRegistrationController extends Controller
     /**
      * Étape 3 : Sauvegarde du premier administrateur (rôle forcé côté serveur)
      */
-    public function postStep2(Request $request, Association $association)
+    public function postStep2(Request $request, Association $association, TemporaryPasswordService $temporaryPasswords)
     {
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
-            'password' => [
-                'required',
-                'string',
-                'min:10',
-                'regex:/[a-z]/',      // au moins une minuscule
-                'regex:/[A-Z]/',      // au moins une majuscule
-                'regex:/[0-9]/',      // au moins un chiffre
-                'regex:/[@$!%*#?&-_]/', // au moins un symbole
-            ],
         ], [
-            'password.min' => 'Le mot de passe doit comporter au moins 10 caractères.',
-            'password.regex' => 'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un symbole spécial (@$!%*#?&-_).',
             'email.unique' => 'Cette adresse email est déjà utilisée.',
         ]);
 
@@ -209,10 +200,12 @@ class AssociationRegistrationController extends Controller
             'role_id' => $adminRole->id,
             'name' => $validated['name'],
             'email' => $validated['email'],
-            'password' => Hash::make($validated['password']),
+            'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
             'role' => 'administrateur',
-            'force_password_change' => false,
+            'force_password_change' => true,
+            'mfa_enabled' => true,
         ]);
+        $temporaryPasswords->issue($admin);
 
         AuditLog::create([
             'association_id' => $association->id,

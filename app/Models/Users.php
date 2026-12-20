@@ -36,12 +36,17 @@ class Users extends Authenticatable
         'password',
         'role',
         'force_password_change',
+        'temporary_password_expires_at',
+        'mfa_enabled',
+        'mfa_code_hash',
+        'mfa_expires_at',
         'last_login_at',
     ];
 
     protected $hidden = [
         'password',
         'remember_token',
+        'mfa_code_hash',
     ];
 
     protected function casts(): array
@@ -49,6 +54,9 @@ class Users extends Authenticatable
         return [
             'password' => 'hashed',
             'force_password_change' => 'boolean',
+            'temporary_password_expires_at' => 'datetime',
+            'mfa_enabled' => 'boolean',
+            'mfa_expires_at' => 'datetime',
             'last_login_at' => 'datetime',
         ];
     }
@@ -206,6 +214,16 @@ class Users extends Authenticatable
         $role = $this->effectiveRole();
 
         return $role !== null && strtolower($role->nom) === 'administrateur';
+    }
+
+    public function isMfaMandatory(): bool
+    {
+        return $this->isSuperAdmin() || $this->isAssociationAdmin();
+    }
+
+    public function requiresMfa(): bool
+    {
+        return $this->isMfaMandatory() || (bool) $this->mfa_enabled;
     }
 
     /**

@@ -30,6 +30,7 @@
             </g>
 
             <g v-for="(item, index) in safeItems" :key="item.key ?? item.label ?? index">
+                <title>{{ tooltipForGroup(item) }}</title>
                 <template v-for="(serie, serieIndex) in safeSeries" :key="serie.key">
                     <rect
                         v-if="Number(item[serie.key] || 0) > 0"
@@ -114,10 +115,11 @@ const maxValue = computed(() => {
 
 const usableHeight = computed(() => props.height - padding.top - padding.bottom)
 const usableWidth = computed(() => width - padding.left - padding.right)
-const groupWidth = computed(() => usableWidth / Math.max(1, safeItems.value.length))
-const barWidth = computed(() =>
-    Math.min(28, Math.max(3, (groupWidth.value * 0.72) / safeSeries.value.length)),
-)
+const groupWidth = computed(() => usableWidth.value / Math.max(1, safeItems.value.length))
+const barWidth = computed(() => {
+    const largeur = (groupWidth.value * 0.72) / Math.max(1, safeSeries.value.length)
+    return Number.isFinite(largeur) ? Math.min(28, Math.max(3, largeur)) : 6
+})
 const labelStep = computed(() => Math.ceil(safeItems.value.length / 12))
 
 const ticks = computed(() => {
@@ -172,5 +174,13 @@ function tooltipFor(item, serie) {
     const details = [item.tooltip, item.caption].filter(Boolean).join(' · ')
     const label = `${item.label || ''} — ${serie.label} : ${formatValue(item[serie.key])}`
     return details ? `${label} · ${details}` : label
+}
+
+function tooltipForGroup(item) {
+    const valeurs = safeSeries.value
+        .map((serie) => `${serie.label} : ${formatValue(item[serie.key])}`)
+        .join(' · ')
+    const caption = item.caption ? ` · ${item.caption}` : ''
+    return `${item.label || ''} — ${valeurs}${caption}`
 }
 </script>

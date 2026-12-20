@@ -3,12 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Models\Users;
+use App\Services\MfaChallengeService;
+use App\Services\TemporaryPasswordService;
 use App\Support\AccountStatus;
 use App\Support\DateFr;
 use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Modules\Association\Models\AuditLog;
@@ -99,7 +102,7 @@ class user extends Controller
     /**
      * Création d'un nouvel utilisateur
      */
-    public function store(Request $request)
+    public function store(Request $request, TemporaryPasswordService $temporaryPasswords)
     {
         $authUser = Auth::user();
         abort_unless($authUser, 401);
@@ -115,7 +118,6 @@ class user extends Controller
         $data = $request->validate([
             'name' => 'required|string',
             'email' => 'required|email|unique:users,email',
-            'password' => 'required|string|min:8',
             'role_id' => [
                 'nullable',
                 // Le rôle doit être global ou appartenir à l'association de l'admin.
@@ -150,12 +152,14 @@ class user extends Controller
             'association_id' => $authUser->effectiveAssociationId(),
             'name' => $data['name'],
             'email' => $data['email'],
-            'password' => Hash::make($data['password']),
+            'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
             'role_id' => $data['role_id'] ?? null,
             'statut_id' => $data['statut_id'] ?? null,
             'role' => $roleName,
-            'force_password_change' => false,
+            'force_password_change' => true,
+            'mfa_enabled' => true,
         ]);
+        $temporaryPasswords->issue($newUser);
 
         // Audit Log
         AuditLog::create([
@@ -373,12 +377,13 @@ class user extends Controller
     /**
      * Connexion multi-portails (Super Admin, Gestionnaires/Admins d'association, Membres)
      */
-    public function login(Request $request)
+    public function login(Request $request, MfaChallengeService $mfa)
     {
         $data = $request->validate([
             'email' => 'required|email',
             'password' => 'required|string',
         ]);
+        $data['email'] = mb_strtolower(trim($data['email']));
 
         // 1. Essayer d'abord la connexion Utilisateur / Super Admin / Gestionnaire (guard 'web')
         if (Auth::guard('web')->attempt(['email' => $data['email'], 'password' => $data['password']])) {
@@ -413,12 +418,35 @@ class user extends Controller
                 ], 403);
             }
 
-            $authUser->update(['last_login_at' => now()]);
-
             // Déterminer la redirection (selon les permissions réelles)
-            $redirect = $authUser->isSuperAdmin()
-                ? '/super-admin/dashboard'
-                : $authUser->homePath();
+            $redirect = $authUser->force_password_change
+                ? '/mot-de-passe-obligatoire'
+                : ($authUser->isSuperAdmin() ? '/super-admin/dashboard' : $authUser->homePath());
+
+            if ($authUser->force_password_change
+                && (! $authUser->temporary_password_expires_at || $authUser->temporary_password_expires_at->isPast())
+            ) {
+                Auth::guard('web')->logout();
+
+                return response()->json([
+                    'message' => 'Votre mot de passe temporaire a expiré. Demandez-en un nouveau par e-mail.',
+                ], 401);
+            }
+
+            if (! $authUser->force_password_change && $authUser->requiresMfa()) {
+                $mfa->issue($authUser, 'web', $request);
+                Auth::guard('web')->logout();
+                Auth::guard('member')->logout();
+                $request->session()->regenerate();
+
+                return response()->json([
+                    'message' => 'Une demande de confirmation a été envoyée à votre adresse e-mail.',
+                    'mfa_required' => true,
+                    'redirect' => '/mfa/verify',
+                ]);
+            }
+
+            $authUser->update(['last_login_at' => now()]);
 
             // Audit log connexion
             AuditLog::create([
@@ -460,6 +488,29 @@ class user extends Controller
                 return response()->json([
                     'message' => AccountStatus::denialMessage(),
                 ], 403);
+            }
+
+            if ($memberAccount->force_password_change
+                && (! $memberAccount->temporary_password_expires_at || $memberAccount->temporary_password_expires_at->isPast())
+            ) {
+                Auth::guard('member')->logout();
+
+                return response()->json([
+                    'message' => 'Votre mot de passe temporaire a expiré. Demandez-en un nouveau par e-mail.',
+                ], 401);
+            }
+
+            if (! $memberAccount->force_password_change && $memberAccount->requiresMfa()) {
+                $mfa->issue($memberAccount, 'member', $request);
+                Auth::guard('member')->logout();
+                Auth::guard('web')->logout();
+                $request->session()->regenerate();
+
+                return response()->json([
+                    'message' => 'Une demande de confirmation a été envoyée à votre adresse e-mail.',
+                    'mfa_required' => true,
+                    'redirect' => '/mfa/verify',
+                ]);
             }
 
             $redirect = $memberAccount->force_password_change ? '/mot-de-passe-obligatoire' : '/membre/dashboard';
@@ -645,8 +696,11 @@ class user extends Controller
                 'created_at' => DateFr::date($authUser->created_at),
                 'last_login_at' => $authUser->last_login_at ? DateFr::dateTime($authUser->last_login_at) : null,
                 'is_super_admin' => $authUser->isSuperAdmin(),
+                'mfa_enabled' => $authUser->requiresMfa(),
+                'mfa_mandatory' => $authUser->isMfaMandatory(),
             ],
             'initialSection' => $request->query('section', 'infos'),
+            'mfaUrl' => route('profil.mfa', [], false),
         ]);
     }
 
@@ -717,6 +771,9 @@ class user extends Controller
         $authUser->update([
             'password' => Hash::make($data['password']),
             'force_password_change' => false,
+            'temporary_password_expires_at' => null,
+            'mfa_code_hash' => null,
+            'mfa_expires_at' => null,
         ]);
 
         AuditLog::create([

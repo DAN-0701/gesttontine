@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AccountSecurityController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PublicController;
 use App\Http\Controllers\user;
@@ -28,11 +29,18 @@ Route::get('/login', function () {
 
 Route::post('/login', [user::class, 'login'])->middleware('throttle:10,1');
 Route::post('/logout', [user::class, 'logout'])->name('logout');
+Route::get('/mfa/verify', [AccountSecurityController::class, 'challenge'])->name('mfa.challenge');
+Route::get('/mfa/status', [AccountSecurityController::class, 'status'])->name('mfa.status');
+Route::post('/mfa/complete', [AccountSecurityController::class, 'complete'])->middleware('throttle:5,1')->name('mfa.complete');
+Route::post('/mfa/resend', [AccountSecurityController::class, 'resend'])->middleware('throttle:3,10')->name('mfa.resend');
+Route::get('/mfa/decision/{token}', [AccountSecurityController::class, 'decision'])->name('mfa.decision');
+Route::post('/mfa/decision/{token}', [AccountSecurityController::class, 'decide'])->middleware('throttle:5,1')->name('mfa.decision.submit');
 
 Route::middleware(['auth:web', 'assistance.audit'])->group(function () {
     Route::get('/profil', [user::class, 'profil'])->name('profil.index');
     Route::post('/profil', [user::class, 'updateProfil'])->name('profil.update');
     Route::post('/profil/password', [user::class, 'updatePassword'])->name('profil.password');
+    Route::post('/profil/mfa', [AccountSecurityController::class, 'updateMfaPreference'])->name('profil.mfa');
 });
 
 Route::middleware(['auth:web', 'association.context', 'assistance.audit'])->group(function () {
@@ -99,6 +107,7 @@ Route::prefix('membre')->middleware(['web', 'auth:member'])->group(function () {
     Route::get('/profil', [MembrePortalController::class, 'profil'])->name('membre.profil');
     Route::post('/profil', [MembrePortalController::class, 'updateProfil'])->name('membre.profil.update');
     Route::post('/profil/password', [MembrePortalController::class, 'updatePassword'])->name('membre.profil.password');
+    Route::post('/profil/mfa', [AccountSecurityController::class, 'updateMfaPreference'])->name('membre.profil.mfa');
 });
 
 // Retour & simulation passerelle en ligne (CinetPay)
