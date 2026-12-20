@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Users;
 use App\Services\MfaChallengeService;
 use App\Services\TemporaryPasswordService;
+use App\Support\AssociationSubscriptionReturn;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -117,7 +118,10 @@ class PasswordResetController extends Controller
 
             $request->session()->regenerate();
 
-            return redirect()->route('dashboard')->with('success', 'Votre mot de passe a été mis à jour avec succès.');
+            $redirect = AssociationSubscriptionReturn::destination($request, $user, consume: true)
+                ?? route('dashboard');
+
+            return redirect($redirect)->with('success', 'Votre mot de passe a été mis à jour avec succès.');
         }
 
         if (Auth::guard('member')->check()) {

@@ -3,6 +3,7 @@
 namespace Modules\Abonnement\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\Users;
 use App\Support\PerPage;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -13,6 +14,7 @@ use Inertia\Inertia;
 use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
+use Modules\Abonnement\Services\AssociationSubscriptionAccessService;
 use Modules\Association\Models\Association;
 use Modules\Cotisation\Services\Gateways\PaymentGatewayManager;
 
@@ -21,6 +23,10 @@ use Modules\Cotisation\Services\Gateways\PaymentGatewayManager;
  */
 class AssociationAbonnementController extends Controller
 {
+    public function __construct(
+        private readonly AssociationSubscriptionAccessService $subscriptionAccess
+    ) {}
+
     /**
      * Affiche l'abonnement en cours, les formules disponibles et l'historique.
      */
@@ -28,7 +34,7 @@ class AssociationAbonnementController extends Controller
     {
         $user = Auth::user();
         abort_if(! $user || ! $user->effectiveAssociationId(), 403);
-        $this->autoriserGestionAbonnement($user);
+        $this->autoriserPermissionAbonnement($user, 'voir_abonnement');
 
         $association = Association::findOrFail($user->effectiveAssociationId());
 
@@ -55,6 +61,7 @@ class AssociationAbonnementController extends Controller
             'joursRestants' => $joursRestants,
             'historique' => $historique,
             'abonnements' => Abonnement::where('statut', 'actif')->orderBy('montant')->get(),
+            'canRenew' => $this->subscriptionAccess->canRenew($user),
         ]);
     }
 
@@ -69,7 +76,7 @@ class AssociationAbonnementController extends Controller
 
         $user = Auth::user();
         abort_if(! $user || ! $user->effectiveAssociationId(), 403);
-        $this->autoriserGestionAbonnement($user);
+        $this->autoriserPermissionAbonnement($user, 'renouveler_abonnement');
 
         $association = Association::findOrFail($user->effectiveAssociationId());
 
@@ -141,16 +148,14 @@ class AssociationAbonnementController extends Controller
      * Seuls l'administrateur de l'association et les gestionnaires autorisés
      * peuvent consulter ou modifier l'abonnement.
      */
-    private function autoriserGestionAbonnement($user): void
+    private function autoriserPermissionAbonnement($user, string $permission): void
     {
-        if ($user->isAssociationAdmin()) {
-            return;
-        }
-
-        $role = $user->effectiveRole();
-        $autorise = $role !== null
-            && in_array(strtolower((string) $role->nom), ['gestionnaire', 'tresorier'], true);
-
-        abort_unless($autorise, 403);
+        abort_unless(
+            $user instanceof Users
+                && ($permission === 'voir_abonnement'
+                    ? $this->subscriptionAccess->canView($user)
+                    : $this->subscriptionAccess->canRenew($user)),
+            403
+        );
     }
 }

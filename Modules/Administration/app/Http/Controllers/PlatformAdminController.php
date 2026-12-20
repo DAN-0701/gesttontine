@@ -26,6 +26,7 @@ use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CleAcces;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\MoyenPaiement;
+use Modules\Association\Models\ParametrePenalite;
 use Modules\Association\Models\ParametrePlateforme;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Permission;
@@ -380,16 +381,21 @@ class PlatformAdminController extends Controller
         return back()->with('success', "Le nom de l'application a Ã©tÃ© mis Ã  jour.");
     }
 
-    public function parametres()
+    public function parametres(string $section = 'overview')
     {
         $this->checkSuperAdmin();
 
-        $roles = Role::whereNull('association_id')->with('permissions')->get();
-        $permissions = Permission::whereNull('association_id')->get();
-        $statutsMembres = StatutMembre::whereNull('association_id')->get();
-        $statutsUsers = StatutUser::whereNull('association_id')->get();
-        $periodicites = Periodicite::whereNull('association_id')->get();
-        $devises = Devise::whereNull('association_id')->get();
+        $roles = Role::withoutGlobalScopes()->whereNull('association_id')->with('permissions')->get();
+        $permissions = Permission::withoutGlobalScopes()->whereNull('association_id')->get();
+        $statutsMembres = StatutMembre::withoutGlobalScopes()->whereNull('association_id')->get();
+        $statutsUsers = StatutUser::withoutGlobalScopes()->whereNull('association_id')->get();
+        $periodicites = Periodicite::withoutGlobalScopes()->whereNull('association_id')->get();
+        $devises = Devise::withoutGlobalScopes()->whereNull('association_id')->get();
+        $parametresPenalites = ParametrePenalite::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->orderBy('categorie')
+            ->orderBy('code')
+            ->get();
 
         return Inertia::render('SuperAdmin/Parametres/Index', [
             'roles' => $roles,
@@ -398,19 +404,115 @@ class PlatformAdminController extends Controller
             'statutsUsers' => $statutsUsers,
             'periodicites' => $periodicites,
             'devises' => $devises,
+            'parametresPenalites' => $parametresPenalites,
+            'activeSection' => $section,
         ]);
     }
 
     /**
      * Active / dÃ©sactive un statut membre global.
      */
+    public function storeStatutMembreGlobal(Request $request)
+    {
+        $this->checkSuperAdmin();
+        $request->merge(['code_statut' => strtolower(trim((string) $request->input('code_statut')))]);
+
+        $validated = $request->validate([
+            'code_statut' => ['required', 'string', 'max:50', 'regex:/^[a-z0-9_-]+$/'],
+            'description_statut' => 'required|string|max:255',
+        ]);
+
+        if (StatutMembre::withoutGlobalScopes()->whereNull('association_id')
+            ->where('code_statut', $validated['code_statut'])->exists()
+        ) {
+            return back()->withErrors(['code_statut' => 'Ce code de statut membre existe déjà.'])->withInput();
+        }
+
+        $statut = StatutMembre::withoutEvents(fn () => StatutMembre::create([
+            'association_id' => null,
+            'code_statut' => $validated['code_statut'],
+            'description_statut' => $validated['description_statut'],
+            'est_defaut' => true,
+            'actif' => true,
+        ]));
+        $this->journaliser('creation_statut_membre_global', $statut->id, $statut->only([
+            'code_statut', 'description_statut', 'actif',
+        ]), 'StatutMembre');
+
+        return back()->with('success', 'Statut membre global créé.');
+    }
+
+    public function updateStatutMembreGlobal(Request $request, int $statut)
+    {
+        $this->checkSuperAdmin();
+        $modele = StatutMembre::withoutGlobalScopes()->whereNull('association_id')->findOrFail($statut);
+        $validated = $request->validate([
+            'description_statut' => 'required|string|max:255',
+        ]);
+
+        $modele->update($validated);
+        $this->journaliser('modification_statut_membre_global', $modele->id, [
+            'code_statut' => $modele->code_statut,
+            'description_statut' => $modele->description_statut,
+        ], 'StatutMembre');
+
+        return back()->with('success', 'Statut membre global mis à jour.');
+    }
+
+    public function storeStatutUserGlobal(Request $request)
+    {
+        $this->checkSuperAdmin();
+        $request->merge(['code_statut' => strtolower(trim((string) $request->input('code_statut')))]);
+
+        $validated = $request->validate([
+            'code_statut' => ['required', 'string', 'max:50', 'regex:/^[a-z0-9_-]+$/'],
+            'description_statut' => 'required|string|max:255',
+        ]);
+
+        if (StatutUser::withoutGlobalScopes()->whereNull('association_id')
+            ->where('code_statut', $validated['code_statut'])->exists()
+        ) {
+            return back()->withErrors(['code_statut' => 'Ce code de statut utilisateur existe déjà.'])->withInput();
+        }
+
+        $statut = StatutUser::withoutEvents(fn () => StatutUser::create([
+            'association_id' => null,
+            'code_statut' => $validated['code_statut'],
+            'description_statut' => $validated['description_statut'],
+            'est_defaut' => true,
+            'actif' => true,
+        ]));
+        $this->journaliser('creation_statut_utilisateur_global', $statut->id, $statut->only([
+            'code_statut', 'description_statut', 'actif',
+        ]), 'StatutUser');
+
+        return back()->with('success', 'Statut utilisateur global créé.');
+    }
+
+    public function updateStatutUserGlobal(Request $request, int $statut)
+    {
+        $this->checkSuperAdmin();
+        $modele = StatutUser::withoutGlobalScopes()->whereNull('association_id')->findOrFail($statut);
+        $validated = $request->validate([
+            'description_statut' => 'required|string|max:255',
+        ]);
+
+        $modele->update($validated);
+        $this->journaliser('modification_statut_utilisateur_global', $modele->id, [
+            'code_statut' => $modele->code_statut,
+            'description_statut' => $modele->description_statut,
+        ], 'StatutUser');
+
+        return back()->with('success', 'Statut utilisateur global mis à jour.');
+    }
+
     public function toggleStatutMembreGlobal($statut)
     {
         $this->checkSuperAdmin();
 
         $modele = StatutMembre::withoutGlobalScopes()->findOrFail($statut);
         if ($modele->association_id !== null) {
-            abort(403, 'Ce statut appartient Ã  une association.');
+            abort(403, 'Ce statut appartient à une association.');
         }
 
         $modele->update(['actif' => ! $modele->actif]);
@@ -423,8 +525,8 @@ class PlatformAdminController extends Controller
         );
 
         return back()->with('success', $modele->actif
-            ? 'Statut membre global activÃ©.'
-            : 'Statut membre global dÃ©sactivÃ©.');
+            ? 'Statut membre global activé.'
+            : 'Statut membre global désactivé.');
     }
 
     /**
@@ -436,7 +538,7 @@ class PlatformAdminController extends Controller
 
         $modele = StatutUser::withoutGlobalScopes()->findOrFail($statut);
         if ($modele->association_id !== null) {
-            abort(403, 'Ce statut appartient Ã  une association.');
+            abort(403, 'Ce statut appartient à une association.');
         }
 
         $modele->update(['actif' => ! $modele->actif]);
@@ -449,20 +551,76 @@ class PlatformAdminController extends Controller
         );
 
         return back()->with('success', $modele->actif
-            ? 'Statut utilisateur global activÃ©.'
-            : 'Statut utilisateur global dÃ©sactivÃ©.');
+            ? 'Statut utilisateur global activé.'
+            : 'Statut utilisateur global désactivé.');
     }
 
     /**
      * Active / dÃ©sactive une pÃ©riodicitÃ© globale.
      */
+    public function storePeriodiciteGlobal(Request $request)
+    {
+        $this->checkSuperAdmin();
+        $request->merge(['code_periodicite' => strtolower(trim((string) $request->input('code_periodicite')))]);
+
+        $validated = $request->validate([
+            'code_periodicite' => ['required', 'string', 'max:50', 'regex:/^[a-z0-9_-]+$/'],
+            'description' => 'required|string|max:255',
+            'duree_jours' => 'required|integer|min:1',
+            'duree_mois' => 'nullable|integer|min:0',
+        ]);
+
+        if (Periodicite::withoutGlobalScopes()->whereNull('association_id')
+            ->where('code_periodicite', $validated['code_periodicite'])->exists()
+        ) {
+            return back()->withErrors(['code_periodicite' => 'Ce code de périodicité existe déjà.'])->withInput();
+        }
+
+        $periodicite = Periodicite::withoutEvents(fn () => Periodicite::create([
+            'association_id' => null,
+            'code_periodicite' => $validated['code_periodicite'],
+            'description' => $validated['description'],
+            'duree_jours' => $validated['duree_jours'],
+            'duree_mois' => $validated['duree_mois'] ?? 0,
+            'est_defaut' => true,
+            'actif' => true,
+        ]));
+        $this->journaliser('creation_periodicite_globale', $periodicite->id, $periodicite->only([
+            'code_periodicite', 'description', 'duree_jours', 'duree_mois', 'actif',
+        ]), 'Periodicite');
+
+        return back()->with('success', 'Périodicité globale créée.');
+    }
+
+    public function updatePeriodiciteGlobal(Request $request, int $periodicite)
+    {
+        $this->checkSuperAdmin();
+        $modele = Periodicite::withoutGlobalScopes()->whereNull('association_id')->findOrFail($periodicite);
+        $validated = $request->validate([
+            'description' => 'required|string|max:255',
+            'duree_jours' => 'required|integer|min:1',
+            'duree_mois' => 'nullable|integer|min:0',
+        ]);
+
+        $modele->update([
+            'description' => $validated['description'],
+            'duree_jours' => $validated['duree_jours'],
+            'duree_mois' => $validated['duree_mois'] ?? 0,
+        ]);
+        $this->journaliser('modification_periodicite_globale', $modele->id, $modele->only([
+            'code_periodicite', 'description', 'duree_jours', 'duree_mois',
+        ]), 'Periodicite');
+
+        return back()->with('success', 'Périodicité globale mise à jour.');
+    }
+
     public function togglePeriodiciteGlobal($periodicite)
     {
         $this->checkSuperAdmin();
 
         $modele = Periodicite::withoutGlobalScopes()->findOrFail($periodicite);
         if ($modele->association_id !== null) {
-            abort(403, 'Cette pÃ©riodicitÃ© appartient Ã  une association.');
+            abort(403, 'Cette périodicité appartient à une association.');
         }
 
         $modele->update(['actif' => ! $modele->actif]);
@@ -475,13 +633,92 @@ class PlatformAdminController extends Controller
         );
 
         return back()->with('success', $modele->actif
-            ? 'PÃ©riodicitÃ© globale activÃ©e.'
-            : 'PÃ©riodicitÃ© globale dÃ©sactivÃ©e.');
+            ? 'Périodicité globale activée.'
+            : 'Périodicité globale désactivée.');
     }
 
     /**
-     * RÃ´les globaux (gÃ©rÃ©s par le Super Administrateur).
+     * Rôles globaux (gérés par le Super Administrateur).
      */
+    public function storeParametrePenaliteGlobal(Request $request)
+    {
+        $this->checkSuperAdmin();
+        $request->merge(['code' => strtoupper(trim((string) $request->input('code')))]);
+
+        $validated = $request->validate([
+            'categorie' => ['required', Rule::in(['action', 'condition', 'mode'])],
+            'code' => ['required', 'string', 'max:80', 'regex:/^[A-Z0-9_]+$/'],
+            'nom' => 'required|string|max:150',
+            'description' => 'nullable|string|max:2000',
+            'unite_valeur' => 'nullable|string|max:20',
+            'autorise_automatique' => 'sometimes|boolean',
+            'autorise_manuelle' => 'sometimes|boolean',
+        ]);
+
+        if (ParametrePenalite::withoutGlobalScopes()->whereNull('association_id')
+            ->where('categorie', $validated['categorie'])
+            ->where('code', $validated['code'])
+            ->exists()
+        ) {
+            return back()->withErrors(['code' => 'Ce code existe déjà dans cette catégorie du catalogue global.'])->withInput();
+        }
+
+        $parametre = ParametrePenalite::create([
+            'association_id' => null,
+            'categorie' => $validated['categorie'],
+            'code' => $validated['code'],
+            'nom' => $validated['nom'],
+            'description' => $validated['description'] ?? null,
+            'unite_valeur' => $validated['unite_valeur'] ?? null,
+            'autorise_automatique' => $request->boolean('autorise_automatique'),
+            'autorise_manuelle' => $request->boolean('autorise_manuelle', true),
+            'actif' => true,
+        ]);
+        $this->journaliser('creation_parametre_penalite_global', $parametre->id, $parametre->toArray(), 'ParametrePenalite');
+
+        return back()->with('success', 'Paramètre de pénalité global créé.');
+    }
+
+    public function updateParametrePenaliteGlobal(Request $request, int $parametre)
+    {
+        $this->checkSuperAdmin();
+        $modele = ParametrePenalite::withoutGlobalScopes()->whereNull('association_id')->findOrFail($parametre);
+        $validated = $request->validate([
+            'nom' => 'required|string|max:150',
+            'description' => 'nullable|string|max:2000',
+            'unite_valeur' => 'nullable|string|max:20',
+            'autorise_automatique' => 'required|boolean',
+            'autorise_manuelle' => 'required|boolean',
+        ]);
+
+        $modele->update($validated);
+        $this->journaliser('modification_parametre_penalite_global', $modele->id, [
+            'categorie' => $modele->categorie,
+            'code' => $modele->code,
+            ...$validated,
+        ], 'ParametrePenalite');
+
+        return back()->with('success', 'Paramètre de pénalité global mis à jour.');
+    }
+
+    public function toggleParametrePenaliteGlobal(int $parametre)
+    {
+        $this->checkSuperAdmin();
+        $modele = ParametrePenalite::withoutGlobalScopes()->whereNull('association_id')->findOrFail($parametre);
+        $modele->update(['actif' => ! $modele->actif]);
+
+        $this->journaliser(
+            $modele->actif ? 'activation_parametre_penalite_global' : 'desactivation_parametre_penalite_global',
+            $modele->id,
+            ['categorie' => $modele->categorie, 'code' => $modele->code, 'actif' => $modele->actif],
+            'ParametrePenalite'
+        );
+
+        return back()->with('success', $modele->actif
+            ? 'Paramètre de pénalité global activé.'
+            : 'Paramètre de pénalité global désactivé.');
+    }
+
     public function roles()
     {
         $this->checkSuperAdmin();
@@ -519,16 +756,16 @@ class PlatformAdminController extends Controller
             'permission_ids' => 'nullable|array',
             'permission_ids.*' => 'exists:permissions,id',
         ], [
-            'nom.unique' => 'Un rÃ´le global portant ce nom existe dÃ©jÃ .',
+            'nom.unique' => 'Un rôle global portant ce nom existe déjà.',
         ]);
 
-        $role = Role::create([
+        $role = Role::withoutEvents(fn () => Role::create([
             'association_id' => null,
             'nom' => strtolower(trim($validated['nom'])),
             'description' => $validated['description'] ?? null,
             'statut' => true,
             'est_defaut' => false,
-        ]);
+        ]));
 
         foreach ($validated['permission_ids'] ?? [] as $permissionId) {
             RolePermission::create([
@@ -539,7 +776,7 @@ class PlatformAdminController extends Controller
 
         $this->journaliser('creation_role_global', $role->id, ['nom' => $role->nom], 'Role');
 
-        return back()->with('success', 'RÃ´le global crÃ©Ã© avec succÃ¨s.');
+        return back()->with('success', 'Rôle global créé avec succès.');
     }
 
     public function updateRole(Request $request, Role $role)
@@ -547,7 +784,7 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         if ($role->association_id !== null) {
-            abort(403, 'Ce rÃ´le appartient Ã  une association.');
+            abort(403, 'Ce rôle appartient à une association.');
         }
 
         $validated = $request->validate([
@@ -561,7 +798,7 @@ class PlatformAdminController extends Controller
             'permission_ids' => 'present|array',
             'permission_ids.*' => 'exists:permissions,id',
         ], [
-            'nom.unique' => 'Un rÃ´le global portant ce nom existe dÃ©jÃ .',
+            'nom.unique' => 'Un rôle global portant ce nom existe déjà.',
         ]);
 
         $role->update([
@@ -579,7 +816,7 @@ class PlatformAdminController extends Controller
 
         $this->journaliser('modification_role_global', $role->id, ['nom' => $role->nom], 'Role');
 
-        return back()->with('success', 'RÃ´le global mis Ã  jour.');
+        return back()->with('success', 'Rôle global mis à jour.');
     }
 
     public function toggleRole(Role $role)
@@ -587,7 +824,7 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         if ($role->association_id !== null) {
-            abort(403, 'Ce rÃ´le appartient Ã  une association.');
+            abort(403, 'Ce rôle appartient à une association.');
         }
 
         $role->update(['statut' => ! $role->statut]);
@@ -600,8 +837,8 @@ class PlatformAdminController extends Controller
         );
 
         return back()->with('success', $role->statut
-            ? 'RÃ´le global activÃ©.'
-            : 'RÃ´le global dÃ©sactivÃ©.');
+            ? 'Rôle global activé.'
+            : 'Rôle global désactivé.');
     }
 
     public function destroyRole(Role $role)
@@ -609,7 +846,7 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         if ($role->association_id !== null) {
-            abort(403, 'Ce rÃ´le appartient Ã  une association.');
+            abort(403, 'Ce rôle appartient à une association.');
         }
 
         $nom = $role->nom;
@@ -617,7 +854,7 @@ class PlatformAdminController extends Controller
 
         $this->journaliser('suppression_role_global', $role->id, ['nom' => $nom], 'Role');
 
-        return back()->with('success', 'RÃ´le global supprimÃ© (suppression logique).');
+        return back()->with('success', 'Rôle global supprimé (suppression logique).');
     }
 
     /**
@@ -953,18 +1190,23 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $validated = $request->validate([
-            'code_piece' => 'required|string|max:50',
+            'code_piece' => ['required', 'string', 'max:50', 'regex:/^[A-Za-z0-9_-]+$/'],
             'nom_piece' => 'required|string|max:100',
             'description' => 'nullable|string|max:255',
         ]);
 
-        $piece = TypePieceIdentite::create([
+        $codePiece = strtoupper(trim($validated['code_piece']));
+        if (TypePieceIdentite::withoutGlobalScopes()->whereNull('association_id')->where('code_piece', $codePiece)->exists()) {
+            return back()->withErrors(['code_piece' => 'Ce code de pièce existe déjà dans le référentiel global.'])->withInput();
+        }
+
+        $piece = TypePieceIdentite::withoutEvents(fn () => TypePieceIdentite::create([
             'association_id' => null, // PiÃ¨ce globale prÃ©dÃ©finie
-            'code_piece' => strtoupper(trim($validated['code_piece'])),
+            'code_piece' => $codePiece,
             'nom_piece' => $validated['nom_piece'],
             'description' => $validated['description'] ?? null,
             'statut' => true,
-        ]);
+        ]));
 
         $this->journaliser('creation_type_piece_global', $piece->id, [
             'code_piece' => $piece->code_piece,
@@ -985,6 +1227,12 @@ class PlatformAdminController extends Controller
             'description' => 'nullable|string|max:255',
             'statut' => 'sometimes|required|boolean',
         ]);
+
+        if ($piece->association_id !== null
+            && (array_key_exists('nom_piece', $validated) || array_key_exists('description', $validated))
+        ) {
+            abort(403, 'Seuls les types de pièces globaux peuvent être modifiés.');
+        }
 
         $piece->update($validated);
 

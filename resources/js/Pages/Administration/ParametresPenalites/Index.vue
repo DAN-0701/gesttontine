@@ -11,6 +11,7 @@
                 </div>
 
                 <button
+                    v-if="can('creer_parametre_penalite')"
                     type="button"
                     @click="openCreate()"
                     class="px-4 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold shadow-sm transition-all"
@@ -106,6 +107,7 @@
                                     </button>
                                     <template v-if="!p.est_global">
                                         <button
+                                            v-if="can('modifier_parametre_penalite')"
                                             type="button"
                                             @click="openEdit(p)"
                                             class="px-2.5 py-1 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 text-xs font-bold cursor-pointer"
@@ -113,6 +115,7 @@
                                             Modifier
                                         </button>
                                         <button
+                                            v-if="p.actif ? can('desactiver_parametre_penalite') : can('activer_parametre_penalite')"
                                             type="button"
                                             @click="toggle(p)"
                                             class="px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer"
@@ -123,14 +126,28 @@
                                             {{ p.actif ? 'Désactiver' : 'Activer' }}
                                         </button>
                                         <button
+                                            v-if="can('supprimer_parametre_penalite')"
                                             type="button"
                                             @click="supprimer(p)"
                                             class="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
                                         >
                                             Supprimer
                                         </button>
+                                        <span v-if="!peutAgir(p)" class="text-[10px] text-gray-400">
+                                            Action non autorisée
+                                        </span>
                                     </template>
-                                    <span v-else class="text-[10px] text-gray-400">Lecture seule</span>
+                                    <template v-else>
+                                        <button
+                                            v-if="can('creer_parametre_penalite') || can('modifier_parametre_penalite')"
+                                            type="button"
+                                            @click="personnaliser(p)"
+                                            class="px-2.5 py-1 rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-emerald-50 text-xs font-bold cursor-pointer"
+                                        >
+                                            Personnaliser
+                                        </button>
+                                        <span v-else class="text-[10px] text-gray-400">Lecture seule</span>
+                                    </template>
                                 </td>
                             </tr>
                             <tr v-if="parametresParCategorie(activeTab).length === 0">
@@ -262,13 +279,14 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { router, useForm } from '@inertiajs/vue3'
+import { router, useForm, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
 
 const props = defineProps({
     parametres: { type: Array, default: () => [] },
 })
+const page = usePage()
 
 const tabs = [
     { value: 'action', label: 'Actions' },
@@ -283,6 +301,19 @@ const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer
 function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
 function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
 const editing = ref(null)
+
+function can(permission) {
+    const user = page.props.auth?.user
+    if (!user) return false
+    if (user.is_association_admin || user.is_super_admin) return true
+    return !!user.permissions?.[permission]
+}
+
+function peutAgir(parametre) {
+    return can('modifier_parametre_penalite')
+        || (parametre.actif ? can('desactiver_parametre_penalite') : can('activer_parametre_penalite'))
+        || can('supprimer_parametre_penalite')
+}
 
 const form = useForm({
     categorie: 'action',
@@ -347,6 +378,10 @@ function submit() {
 
 function toggle(parametre) {
     router.post(`/administration/parametres-penalites/${parametre.id}/toggle`, {}, { preserveScroll: true })
+}
+
+function personnaliser(parametre) {
+    router.post(`/administration/parametres-penalites/${parametre.id}/personnaliser`, {}, { preserveScroll: true })
 }
 
 function supprimer(parametre) {

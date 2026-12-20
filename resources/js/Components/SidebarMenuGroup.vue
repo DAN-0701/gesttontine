@@ -19,8 +19,8 @@
         <template v-else>
             <button
                 type="button"
-                @click="$emit('toggle')"
-                :aria-expanded="open"
+                @click="toggleGroup"
+                :aria-expanded="alwaysOpen || open"
                 :aria-controls="`sidebar-group-${group.key}`"
                 :class="[
                     'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer',
@@ -32,6 +32,7 @@
                 <component :is="group.icon" class="w-5 h-5 shrink-0" />
                 <span class="flex-1 text-left leading-snug">{{ group.label }}</span>
                 <ChevronDown
+                    v-if="!alwaysOpen"
                     class="w-4 h-4 shrink-0 transition-transform duration-200"
                     :class="{ 'rotate-180': open }"
                 />
@@ -39,7 +40,7 @@
 
             <Transition name="sidebar-group">
                 <div
-                    v-if="open"
+                    v-if="open || alwaysOpen"
                     :id="`sidebar-group-${group.key}`"
                     class="mt-1 ml-4 pl-3 border-l border-gray-300/80 space-y-1"
                 >
@@ -71,17 +72,29 @@ import { ChevronDown } from 'lucide-vue-next'
 const props = defineProps({
     group: { type: Object, required: true },
     open: { type: Boolean, default: false },
+    alwaysOpen: { type: Boolean, default: false },
 })
 
-defineEmits(['toggle'])
+const emit = defineEmits(['toggle'])
 
 const page = usePage()
+const alwaysOpen = computed(() => props.alwaysOpen || props.group.alwaysOpen)
 
 function isActive(href) {
-    return page.url === href || page.url.startsWith(href)
+    if (href === '/super-admin/parametres') {
+        return page.url === href
+    }
+
+    return page.url === href || page.url.startsWith(`${href}/`)
 }
 
 const hasActive = computed(() => props.group.items.some((item) => isActive(item.href)))
+
+function toggleGroup() {
+    if (!alwaysOpen.value) {
+        emit('toggle')
+    }
+}
 </script>
 
 <style scoped>

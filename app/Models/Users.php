@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\Permission;
 use Modules\Association\Models\Role;
@@ -195,6 +196,17 @@ class Users extends Authenticatable
             }
         }
 
+        if ($assigned->association_id === null && $this->association_id !== null) {
+            $associationStatus = DB::table('association_role_settings')
+                ->where('association_id', $this->association_id)
+                ->where('role_id', $assigned->id)
+                ->value('actif');
+
+            if ($associationStatus !== null && ! (bool) $associationStatus) {
+                return null;
+            }
+        }
+
         if (! $assigned->statut) {
             return null;
         }
@@ -207,6 +219,13 @@ class Users extends Authenticatable
         if ($this->isSuperAdmin()) {
             return true;
         }
+
+        if ($this->role_id) {
+            $role = $this->effectiveRole();
+
+            return $role !== null && strtolower($role->nom) === 'administrateur';
+        }
+
         if ($this->role === 'administrateur') {
             return true;
         }
@@ -289,6 +308,21 @@ class Users extends Authenticatable
         // 5. Vérification via le rôle dynamique (table roles_permissions)
         $effectiveRole = $this->effectiveRole();
         if ($effectiveRole) {
+            if ($effectiveRole->association_id === null && $this->association_id !== null) {
+                $roleSettings = DB::table('association_role_settings')
+                    ->where('association_id', $this->association_id)
+                    ->where('role_id', $effectiveRole->id)
+                    ->first();
+
+                if ($roleSettings && $roleSettings->permissions_customized) {
+                    return ! empty($permissionIds) && DB::table('association_role_permissions')
+                        ->where('association_id', $this->association_id)
+                        ->where('role_id', $effectiveRole->id)
+                        ->whereIn('permission_id', $permissionIds)
+                        ->exists();
+                }
+            }
+
             $hasRolePerm = Role::withoutGlobalScopes()
                 ->where('id', $effectiveRole->id)
                 ->whereHas('permissions', fn ($q) => $q->withoutGlobalScopes()->where('nom', $permissionNom))
@@ -347,6 +381,7 @@ class Users extends Authenticatable
             'voir_cotisations' => '/cotisations',
             'penalite.consulter' => '/penalites',
             'voir_utilisateurs' => '/utilisateurs',
+            'voir_abonnement' => '/mon-abonnement',
             'voir_moyens_paiement' => '/administration/moyens-paiement',
         ];
 
@@ -376,9 +411,9 @@ class Users extends Authenticatable
             'penalite.consulter', 'penalite.appliquer', 'penalite.annuler',
             'parametre_penalite.gerer', 'regle_penalite.gerer',
             'voir_membres', 'voir_cycles', 'voir_parametres_cycle', 'voir_cotisations', 'voir_utilisateurs',
-            'voir_roles', 'voir_statuts_membres', 'voir_statuts_utilisateurs',
+            'voir_roles', 'personnaliser_role', 'voir_statuts_membres', 'voir_statuts_utilisateurs',
             'voir_types_pieces', 'voir_periodicites', 'voir_devises', 'voir_charte',
-            'voir_abonnement', 'voir_moyens_paiement', 'voir_parametres_penalites',
+            'voir_abonnement', 'renouveler_abonnement', 'voir_moyens_paiement', 'voir_parametres_penalites',
             'voir_regles_penalites',
             'consulter',
         ];

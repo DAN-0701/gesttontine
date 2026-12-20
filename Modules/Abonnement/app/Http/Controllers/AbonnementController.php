@@ -4,8 +4,10 @@ namespace Modules\Abonnement\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Notifications\SubscriptionAccessKeyNotification;
+use App\Support\AssociationSubscriptionReturn;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification as MailNotification;
@@ -15,6 +17,7 @@ use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
 use Modules\Abonnement\Services\AbonnementNotificationService;
+use Modules\Abonnement\Services\AssociationSubscriptionAccessService;
 use Modules\Administration\Models\Notification;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
@@ -23,6 +26,10 @@ use Modules\Cotisation\Services\Gateways\PaymentGatewayManager;
 
 class AbonnementController extends Controller
 {
+    public function __construct(
+        private readonly AssociationSubscriptionAccessService $subscriptionAccess
+    ) {}
+
     /**
      * Initier une souscription publique + paiement en ligne (CinetPay)
      */
@@ -180,6 +187,12 @@ class AbonnementController extends Controller
         }
 
         if ($souscription->association_id) {
+            if (! Auth::guard('web')->check()) {
+                AssociationSubscriptionReturn::remember($request, (int) $souscription->association_id);
+
+                return redirect()->route('login');
+            }
+
             return redirect()->route('abonnement.index');
         }
 
@@ -384,6 +397,8 @@ class AbonnementController extends Controller
             return;
         }
 
+        $reactivateAssociation = $this->subscriptionAccess->isExpired($association);
+
         $ancien = AssociationAbonnement::with('abonnement')
             ->where('association_id', $association->id)
             ->where('statut', 'actif')
@@ -408,6 +423,10 @@ class AbonnementController extends Controller
             ->update(['statut' => 'expire']);
 
         $dateDebut = Carbon::today();
+        if ($type === 'renouvellement' && $ancien?->date_fin?->greaterThanOrEqualTo($dateDebut)) {
+            $dateDebut = $ancien->date_fin->copy()->addDay();
+        }
+
         $dateFin = $dateDebut->copy()->addMonths(max(1, (int) $nouvelleFormule->duree_mois));
 
         AssociationAbonnement::create([
@@ -421,7 +440,7 @@ class AbonnementController extends Controller
         ]);
 
         // Rétablissement automatique de l'accès après une souscription valide
-        if ($association->statut === 'suspendue') {
+        if ($association->statut === 'suspendue' && $reactivateAssociation) {
             $association->update(['statut' => 'en_activite']);
 
             AuditLog::create([

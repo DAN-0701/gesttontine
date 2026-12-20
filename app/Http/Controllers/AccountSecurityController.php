@@ -6,6 +6,7 @@ use App\Models\MfaLoginChallenge;
 use App\Models\Users;
 use App\Services\MfaChallengeService;
 use App\Support\AccountStatus;
+use App\Support\AssociationSubscriptionReturn;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
+use Modules\Abonnement\Services\AssociationSubscriptionAccessService;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\MemberAccount;
 
@@ -57,7 +59,7 @@ class AccountSecurityController extends Controller
         ]);
     }
 
-    public function status(Request $request)
+    public function status(Request $request, AssociationSubscriptionAccessService $subscriptionAccess)
     {
         foreach (['web', 'member'] as $guard) {
             $account = Auth::guard($guard)->user();
@@ -67,7 +69,7 @@ class AccountSecurityController extends Controller
                 return response()->json([
                     'status' => 'authenticated',
                     'redirect' => $account instanceof Users
-                        ? ($account->isSuperAdmin() ? '/super-admin/dashboard' : $account->homePath())
+                        ? $this->userPostLoginRedirect($request, $account, $subscriptionAccess)
                         : route('membre.dashboard'),
                 ]);
             }
@@ -86,7 +88,7 @@ class AccountSecurityController extends Controller
         return response()->json(['status' => $state]);
     }
 
-    public function complete(Request $request): RedirectResponse
+    public function complete(Request $request, AssociationSubscriptionAccessService $subscriptionAccess): RedirectResponse
     {
         $pending = $request->session()->get('mfa.pending');
         if (! is_array($pending) || ! in_array($pending['guard'] ?? null, ['web', 'member'], true)) {
@@ -95,16 +97,18 @@ class AccountSecurityController extends Controller
                 if ($account
                     && (int) $request->session()->get("mfa.verified.{$guard}") === (int) $account->getAuthIdentifier()
                 ) {
-                    return redirect($account instanceof Users
-                        ? ($account->isSuperAdmin() ? '/super-admin/dashboard' : $account->homePath())
-                        : route('membre.dashboard'));
+                    $redirect = $account instanceof Users
+                        ? $this->userPostLoginRedirect($request, $account, $subscriptionAccess, consume: true)
+                        : route('membre.dashboard');
+
+                    return redirect($redirect);
                 }
             }
 
             return redirect()->route('login');
         }
 
-        $account = DB::transaction(function () use ($pending) {
+        $account = DB::transaction(function () use ($pending, $subscriptionAccess) {
             $challenge = $this->pendingChallenge($pending, lock: true);
             if (! $challenge
                 || $challenge->decision !== 'approved'
@@ -115,7 +119,7 @@ class AccountSecurityController extends Controller
             }
 
             $account = $this->accountForPending($pending);
-            if (! $account || ! $this->accountCanLogin($account)) {
+            if (! $account || ! $this->accountCanLogin($account, $subscriptionAccess)) {
                 return null;
             }
 
@@ -148,7 +152,9 @@ class AccountSecurityController extends Controller
                 'ip_address' => $request->ip(),
             ]);
 
-            return redirect($account->isSuperAdmin() ? '/super-admin/dashboard' : $account->homePath());
+            $redirect = $this->userPostLoginRedirect($request, $account, $subscriptionAccess, consume: true);
+
+            return redirect($redirect);
         }
 
         return redirect()->route('membre.dashboard');
@@ -179,8 +185,11 @@ class AccountSecurityController extends Controller
         ]);
     }
 
-    public function decide(Request $request, string $token): RedirectResponse
-    {
+    public function decide(
+        Request $request,
+        string $token,
+        AssociationSubscriptionAccessService $subscriptionAccess
+    ): RedirectResponse {
         $validated = $request->validate([
             'decision' => ['required', 'in:approved,denied'],
         ]);
@@ -208,7 +217,7 @@ class AccountSecurityController extends Controller
         if ($challenge->decision === 'approved' && $validated['decision'] === 'approved'
             && $this->sessionOwnsChallenge($request, $challenge)
         ) {
-            return $this->complete($request);
+            return $this->complete($request, $subscriptionAccess);
         }
 
         if ($challenge->decision === 'denied' || $challenge->expires_at->isPast()) {
@@ -375,22 +384,43 @@ class AccountSecurityController extends Controller
         return null;
     }
 
-    private function accountCanLogin(Users|MemberAccount $account): bool
-    {
+    private function accountCanLogin(
+        Users|MemberAccount $account,
+        AssociationSubscriptionAccessService $subscriptionAccess
+    ): bool {
         if (! $account->requiresMfa() || $account->force_password_change) {
             return false;
         }
 
         if ($account instanceof Users) {
-            return ! AccountStatus::isAssociationSuspended($account->association)
+            $subscriptionExpired = $subscriptionAccess->isExpired($account->association);
+            $subscriptionRecovery = $subscriptionExpired && $subscriptionAccess->canRecover($account);
+
+            return ((! $subscriptionExpired && ! AccountStatus::isAssociationSuspended($account->association))
+                    || $subscriptionRecovery)
                 && AccountStatus::isUserAllowed($account)
                 && AccountStatus::isRoleAllowed($account);
         }
 
         return $account->actif
             && $account->member
+            && ! $subscriptionAccess->isExpired($account->member->association)
             && ! AccountStatus::isAssociationSuspended($account->member->association)
             && AccountStatus::isMemberAllowed($account->member);
+    }
+
+    private function userPostLoginRedirect(
+        Request $request,
+        Users $user,
+        AssociationSubscriptionAccessService $subscriptionAccess,
+        bool $consume = false
+    ): string {
+        if ($subscriptionAccess->isExpired($user->association) && $subscriptionAccess->canRecover($user)) {
+            AssociationSubscriptionReturn::remember($request, (int) $user->effectiveAssociationId());
+        }
+
+        return AssociationSubscriptionReturn::destination($request, $user, consume: $consume)
+            ?? ($user->isSuperAdmin() ? '/super-admin/dashboard' : $user->homePath());
     }
 
     private function accountName(Users|MemberAccount $account): string

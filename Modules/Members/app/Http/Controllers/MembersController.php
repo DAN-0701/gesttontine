@@ -9,6 +9,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\MemberAccount;
@@ -52,7 +53,7 @@ class MembersController extends Controller
      */
     private function statutsDisponibles(?int $assocId)
     {
-        return StatutMembre::withoutGlobalScopes()
+        $statuts = StatutMembre::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
                 $q->whereNull('association_id');
                 if ($assocId !== null) {
@@ -61,9 +62,16 @@ class MembersController extends Controller
             })
             ->orderByRaw('association_id IS NULL')
             ->orderBy('id')
-            ->get()
-            ->where('actif', true)
+            ->get();
+        $codesGlobalementDesactives = $statuts
+            ->whereNull('association_id')
+            ->where('actif', false)
+            ->pluck('code_statut');
+
+        return $statuts
+            ->reject(fn (StatutMembre $statut) => $codesGlobalementDesactives->contains($statut->code_statut))
             ->unique('code_statut')
+            ->where('actif', true)
             ->values();
     }
 
@@ -155,6 +163,7 @@ class MembersController extends Controller
         $this->checkGestionnaire();
 
         $assocId = $this->associationIdCourante();
+        $statutIdsDisponibles = $this->statutsDisponibles($assocId)->pluck('id')->all();
 
         $data = $request->validate([
             'nom' => 'required|string|max:100',
@@ -163,7 +172,7 @@ class MembersController extends Controller
             'telephone' => 'required|string|size:10|unique:members,telephone',
             'adresse' => 'required|string',
             'date_adhesion' => 'required|date',
-            'statut_id' => 'nullable|exists:statuts_membres,id',
+            'statut_id' => ['required', 'integer', Rule::in($statutIdsDisponibles)],
             'statut' => 'nullable|in:actif,desactive,radie,suspendu',
             'type_piece_identite' => 'nullable|string',
             'numero_piece_identite' => 'nullable|string',

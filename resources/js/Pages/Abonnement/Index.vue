@@ -107,6 +107,7 @@
                         </div>
 
                         <button
+                            v-if="canRenew"
                             type="button"
                             :disabled="enCours"
                             @click="choisirFormule(plan)"
@@ -117,6 +118,9 @@
                     </div>
                 </div>
 
+                <p v-if="!canRenew" class="mt-3 text-xs text-gray-500">
+                    Vous pouvez consulter l’abonnement, mais vous n’avez pas la permission de renouveler ou de changer la formule.
+                </p>
                 <p v-if="errorMessage" class="mt-3 text-xs font-semibold text-red-600">{{ errorMessage }}</p>
             </div>
 
@@ -195,6 +199,7 @@ const props = defineProps({
     joursRestants: { type: Number, default: null },
     historique: { type: [Array, Object], default: () => [] },
     abonnements: { type: Array, default: () => [] },
+    canRenew: { type: Boolean, default: false },
 })
 
 const historiqueList = computed(() =>

@@ -23,7 +23,6 @@ use Modules\Association\Models\Devise;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Permission;
 use Modules\Association\Models\Role;
-use Modules\Association\Models\RolePermission;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\StatutUser;
 
@@ -159,8 +158,10 @@ class AssociationRegistrationController extends Controller
      */
     public function showStep2(Association $association)
     {
-        $adminRole = Role::where('association_id', $association->id)
+        $adminRole = Role::withoutGlobalScopes()
+            ->whereNull('association_id')
             ->where('nom', 'administrateur')
+            ->whereNull('deleted_at')
             ->first();
 
         return Inertia::render('Landing/CreerAssociationStep2', [
@@ -185,8 +186,10 @@ class AssociationRegistrationController extends Controller
             'email.unique' => 'Cette adresse email est déjà utilisée.',
         ]);
 
-        $adminRole = Role::where('association_id', $association->id)
+        $adminRole = Role::withoutGlobalScopes()
+            ->whereNull('association_id')
             ->where('nom', 'administrateur')
+            ->whereNull('deleted_at')
             ->first();
 
         if (! $adminRole) {
@@ -283,22 +286,9 @@ class AssociationRegistrationController extends Controller
      */
     private function seedDefaultAssociationData(int $associationId): void
     {
-        // 1. Rôles
-        $defaultRoles = Role::whereNull('association_id')->get();
-        $roleMap = [];
-        foreach ($defaultRoles as $defRole) {
-            $newRole = Role::create([
-                'association_id' => $associationId,
-                'nom' => $defRole->nom,
-                'description' => $defRole->description,
-                'statut' => true,
-                'est_defaut' => false,
-            ]);
-            $roleMap[$defRole->id] = $newRole->id;
-        }
-
-        // 2. Permissions
-        $defaultPerms = Permission::whereNull('association_id')->get();
+        // Les rôles restent globaux et sont personnalisés par association via
+        // association_role_settings ; seules les permissions sont clonées.
+        $defaultPerms = Permission::withoutGlobalScopes()->whereNull('association_id')->get();
         $permMap = [];
         foreach ($defaultPerms as $defPerm) {
             $newPerm = Permission::create([
@@ -311,41 +301,32 @@ class AssociationRegistrationController extends Controller
             $permMap[$defPerm->id] = $newPerm->id;
         }
 
-        // 3. Liaison Rôles - Permissions
-        $defaultRolePerms = RolePermission::whereIn('role_id', array_keys($roleMap))->get();
-        foreach ($defaultRolePerms as $rp) {
-            if (isset($roleMap[$rp->role_id]) && isset($permMap[$rp->permission_id])) {
-                RolePermission::create([
-                    'role_id' => $roleMap[$rp->role_id],
-                    'permission_id' => $permMap[$rp->permission_id],
-                ]);
-            }
-        }
-
-        // 4. Statuts membres
-        $defaultStatutsMembres = StatutMembre::whereNull('association_id')->get();
+        // 3. Statuts membres
+        $defaultStatutsMembres = StatutMembre::withoutGlobalScopes()->whereNull('association_id')->get();
         foreach ($defaultStatutsMembres as $sm) {
             StatutMembre::create([
                 'association_id' => $associationId,
                 'code_statut' => $sm->code_statut,
                 'description_statut' => $sm->description_statut,
                 'est_defaut' => false,
+                'actif' => $sm->actif,
             ]);
         }
 
         // 5. Statuts Users
-        $defaultStatutsUsers = StatutUser::whereNull('association_id')->get();
+        $defaultStatutsUsers = StatutUser::withoutGlobalScopes()->whereNull('association_id')->get();
         foreach ($defaultStatutsUsers as $su) {
             StatutUser::create([
                 'association_id' => $associationId,
                 'code_statut' => $su->code_statut,
                 'description_statut' => $su->description_statut,
                 'est_defaut' => false,
+                'actif' => $su->actif,
             ]);
         }
 
         // 6. Périodicités
-        $defaultPeriodicites = Periodicite::whereNull('association_id')->get();
+        $defaultPeriodicites = Periodicite::withoutGlobalScopes()->whereNull('association_id')->get();
         foreach ($defaultPeriodicites as $p) {
             Periodicite::create([
                 'association_id' => $associationId,
@@ -354,11 +335,12 @@ class AssociationRegistrationController extends Controller
                 'duree_jours' => $p->duree_jours,
                 'duree_mois' => $p->duree_mois,
                 'est_defaut' => false,
+                'actif' => $p->actif,
             ]);
         }
 
         // 7. Devises
-        $defaultDevises = Devise::whereNull('association_id')->get();
+        $defaultDevises = Devise::withoutGlobalScopes()->whereNull('association_id')->get();
         foreach ($defaultDevises as $d) {
             Devise::create([
                 'association_id' => $associationId,

@@ -90,7 +90,9 @@
                                         class="px-2.5 py-1.5 border border-gray-200 rounded-lg text-[11px] font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize cursor-pointer"
                                         title="Modifier le rôle directement"
                                     >
-                                        <option v-for="r in rolesList" :key="r.id" :value="r.id">{{ r.nom }}</option>
+                                        <option v-for="r in rolesList" :key="r.id" :value="r.id">
+                                            {{ r.nom }} — {{ r.association_id === null ? 'Base' : 'Local' }}
+                                        </option>
                                         <option v-if="u.role_id && !rolesList.some(r => r.id === u.role_id)" :value="u.role_id">{{ u.role }}</option>
                                     </select>
                                     <span v-else :class="['inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold capitalize', roleBadgeClass(u.role)]">
@@ -301,7 +303,7 @@
                                 class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize"
                             >
                                 <option v-for="r in rolesList" :key="r.id" :value="r.id">
-                                    {{ r.nom }} {{ r.id === selectedUser.role_id ? '(Actuel)' : '' }}
+                                    {{ r.nom }} — {{ r.association_id === null ? 'Base' : 'Local' }} {{ r.id === selectedUser.role_id ? '(Actuel)' : '' }}
                                 </option>
                             </select>
                         </div>
@@ -390,7 +392,7 @@
                                 class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize"
                             >
                                 <option v-for="r in rolesList" :key="r.id" :value="r.id">
-                                    {{ r.nom }} - {{ r.description || 'Rôle standard' }}
+                                    {{ r.nom }} — {{ r.association_id === null ? 'Base' : 'Local' }} - {{ r.description || 'Rôle standard' }}
                                 </option>
                             </select>
                             <p v-if="form.errors.role_id" class="mt-1 text-xs text-red-600">{{ form.errors.role_id }}</p>

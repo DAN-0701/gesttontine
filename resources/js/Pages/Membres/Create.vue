@@ -131,13 +131,16 @@
                             <select
                                 v-model="form.statut_id"
                                 required
+                                :disabled="statutsList.length === 0"
                                 class="w-full px-4 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent capitalize"
                             >
+                                <option v-if="statutsList.length === 0" value="">Aucun statut actif disponible</option>
                                 <option v-for="s in statutsList" :key="s.id" :value="s.id">
                                     {{ s.code_statut }} - {{ s.description_statut || s.code_statut }}
                                 </option>
                             </select>
                             <p v-if="form.errors.statut_id" class="mt-1 text-xs text-red-600">{{ form.errors.statut_id }}</p>
+                            <p v-else-if="statutsList.length === 0" class="mt-1 text-xs text-amber-700">Aucun statut actif ne permet de créer un membre. Contactez un administrateur.</p>
                         </div>
                     </div>
 
@@ -149,8 +152,8 @@
                     <div class="flex items-center gap-4 pt-4 border-t border-gray-100">
                         <button
                             type="submit"
-                            :disabled="form.processing"
-                            class="px-5 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+                            :disabled="form.processing || statutsList.length === 0"
+                            class="px-5 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                         >
                             {{ form.processing ? 'Enregistrement...' : 'Enregistrer le membre' }}
                         </button>
@@ -191,14 +194,7 @@ const typesPiecesList = computed(() => {
 })
 
 const statutsList = computed(() => {
-    if (props.statuts && props.statuts.length > 0) {
-        return props.statuts
-    }
-    return [
-        { id: 1, code_statut: 'actif', description_statut: 'Membre actif' },
-        { id: 2, code_statut: 'desactive', description_statut: 'Membre désactivé' },
-        { id: 3, code_statut: 'radie', description_statut: 'Membre radié' },
-    ]
+    return props.statuts || []
 })
 
 const form = useForm({

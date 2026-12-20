@@ -79,7 +79,10 @@ class PlatformDefaultSeeder extends Seeder
             ['nom' => 'regle_penalite.gerer', 'description' => 'Gérer les règles de pénalités de l\'association', 'groupe' => 'penalites'],
             ['nom' => 'creer_utilisateur', 'description' => 'Créer un utilisateur pour l\'association', 'groupe' => 'utilisateurs'],
             ['nom' => 'gerer_roles', 'description' => 'Gérer les rôles et permissions', 'groupe' => 'administration'],
+            ['nom' => 'personnaliser_role', 'description' => 'Personnaliser les permissions des rôles de l’association', 'groupe' => 'administration'],
             ['nom' => 'gerer_charte', 'description' => 'Gérer la charte et organigramme', 'groupe' => 'administration'],
+            ['nom' => 'voir_abonnement', 'description' => 'Voir l’abonnement de l’association', 'groupe' => 'abonnements'],
+            ['nom' => 'renouveler_abonnement', 'description' => 'Renouveler ou changer la formule de l’abonnement', 'groupe' => 'abonnements'],
             ['nom' => 'consulter', 'description' => 'Consulter les données générales', 'groupe' => 'general'],
         ];
 
@@ -88,6 +91,13 @@ class PlatformDefaultSeeder extends Seeder
                 ['nom' => $p['nom'], 'association_id' => null],
                 array_merge($p, ['est_defaut' => true])
             );
+            if (in_array($p['nom'], ['voir_abonnement', 'renouveler_abonnement'], true)) {
+                $perm->forceFill([
+                    'description' => $p['description'],
+                    'groupe' => $p['groupe'],
+                    'est_defaut' => true,
+                ])->save();
+            }
 
             // Associer aux rôles par défaut
             if (isset($roleModels['administrateur'])) {

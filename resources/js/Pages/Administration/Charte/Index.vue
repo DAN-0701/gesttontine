@@ -38,16 +38,45 @@
 
                     <!-- Charte -->
                     <div class="p-5 space-y-2">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
                             <p class="text-[11px] uppercase text-gray-400 font-bold">Charte de l'association</p>
-                            <a
-                                v-if="charte?.doc_charte_url || charte?.doc_charte"
-                                :href="charte?.doc_charte_url || `/storage/${charte.doc_charte}`"
-                                target="_blank"
-                                class="text-xs font-bold text-[#1B6B4A] hover:underline"
-                            >
-                                Ouvrir le PDF →
-                            </a>
+                        </div>
+                        <div
+                            v-if="charte?.doc_charte"
+                            class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4"
+                        >
+                            <div class="flex items-center gap-3">
+                                <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-[#1B6B4A] shadow-sm">
+                                    <FileText class="h-5 w-5" />
+                                </span>
+                                <div>
+                                    <p class="text-sm font-bold text-gray-900">Document de la charte enregistré</p>
+                                    <p class="mt-0.5 text-xs text-gray-600">Le fichier PDF de l'association est disponible.</p>
+                                </div>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <a
+                                    :href="urlDocument(charte.doc_charte_url, charte.doc_charte)"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#1B6B4A] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#145338]"
+                                >
+                                    <span>Consulter le document</span>
+                                    <ExternalLink class="h-3.5 w-3.5" />
+                                </a>
+                                <a
+                                    v-if="canDownloadDocuments"
+                                    href="/administration/charte/documents/charte/telecharger"
+                                    class="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-white px-4 py-2.5 text-xs font-bold text-[#1B6B4A] transition-colors hover:bg-emerald-50"
+                                >
+                                    <Download class="h-3.5 w-3.5" />
+                                    <span>Télécharger</span>
+                                </a>
+                            </div>
+                        </div>
+                        <div v-else class="flex items-center gap-3 rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-3.5">
+                            <FileText class="h-5 w-5 shrink-0 text-gray-400" />
+                            <p class="text-xs text-gray-500">Aucun document PDF de charte n'a été importé.</p>
                         </div>
                         <p v-if="charte?.contenu" class="text-xs text-gray-700 whitespace-pre-line leading-relaxed">{{ charte.contenu }}</p>
                         <p v-else class="text-xs text-gray-400 italic">Aucun texte de charte enregistré.</p>
@@ -55,16 +84,45 @@
 
                     <!-- Organigramme -->
                     <div class="p-5 space-y-2">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
                             <p class="text-[11px] uppercase text-gray-400 font-bold">Organigramme de l'association</p>
-                            <a
-                                v-if="charte?.doc_organigramme_url || charte?.doc_organigramme"
-                                :href="charte?.doc_organigramme_url || `/storage/${charte.doc_organigramme}`"
-                                target="_blank"
-                                class="text-xs font-bold text-[#1B6B4A] hover:underline"
-                            >
-                                Ouvrir le PDF →
-                            </a>
+                        </div>
+                        <div
+                            v-if="charte?.doc_organigramme"
+                            class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-blue-200 bg-blue-50/70 p-4"
+                        >
+                            <div class="flex items-center gap-3">
+                                <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-blue-700 shadow-sm">
+                                    <FileText class="h-5 w-5" />
+                                </span>
+                                <div>
+                                    <p class="text-sm font-bold text-gray-900">Document de l'organigramme enregistré</p>
+                                    <p class="mt-0.5 text-xs text-gray-600">Le fichier PDF de l'organisation est disponible.</p>
+                                </div>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <a
+                                    :href="urlDocument(charte.doc_organigramme_url, charte.doc_organigramme)"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-blue-800"
+                                >
+                                    <span>Consulter le document</span>
+                                    <ExternalLink class="h-3.5 w-3.5" />
+                                </a>
+                                <a
+                                    v-if="canDownloadDocuments"
+                                    href="/administration/charte/documents/organigramme/telecharger"
+                                    class="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-blue-200 bg-white px-4 py-2.5 text-xs font-bold text-blue-700 transition-colors hover:bg-blue-50"
+                                >
+                                    <Download class="h-3.5 w-3.5" />
+                                    <span>Télécharger</span>
+                                </a>
+                            </div>
+                        </div>
+                        <div v-else class="flex items-center gap-3 rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-3.5">
+                            <FileText class="h-5 w-5 shrink-0 text-gray-400" />
+                            <p class="text-xs text-gray-500">Aucun document PDF d'organigramme n'a été importé.</p>
                         </div>
                         <p v-if="charte?.contenu_organigramme" class="text-xs text-gray-700 whitespace-pre-line leading-relaxed">{{ charte.contenu_organigramme }}</p>
                         <p v-else class="text-xs text-gray-400 italic">Aucune description de l'organigramme enregistrée.</p>
@@ -293,6 +351,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useForm, router } from '@inertiajs/vue3'
+import { Download, ExternalLink, FileText } from 'lucide-vue-next'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
 
@@ -300,6 +359,7 @@ const props = defineProps({
     charte: Object,
     association: Object,
     canEdit: { type: Boolean, default: false },
+    canDownloadDocuments: { type: Boolean, default: false },
     utilisationAutomatiqueCaution: { type: Boolean, default: false },
 })
 
@@ -310,6 +370,12 @@ const initiales = computed(() =>
 /* --------------------------- Consultation --------------------------- */
 
 const logoPreview = ref(props.association?.logo_url || null)
+
+function urlDocument(url, path) {
+    if (url) return url
+    if (!path) return null
+    return path.startsWith('/storage/') ? path : `/storage/${path}`
+}
 
 /* --------------------------- Bloc identité --------------------------- */
 

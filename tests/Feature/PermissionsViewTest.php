@@ -117,6 +117,298 @@ class PermissionsViewTest extends TestCase
         $this->actingAs($admin, 'web')->get('/administration/roles')->assertSuccessful();
     }
 
+    public function test_les_roles_locaux_et_de_base_de_meme_nom_sont_visibles_separement(): void
+    {
+        $admin = $this->createUserWithRole('administrateur', []);
+        $globalRoleId = DB::table('roles')->insertGetId([
+            'association_id' => null,
+            'nom' => 'administrateur',
+            'statut' => true,
+            'est_defaut' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->actingAs($admin, 'web')
+            ->get('/administration/roles')
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('roles.0.nom', 'administrateur')
+                ->where('roles.0.is_global', false)
+                ->where('roles.1.nom', 'administrateur')
+                ->where('roles.1.is_global', true)
+            );
+
+        $this->actingAs($admin, 'web')
+            ->get('/utilisateurs')
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('roles.0.id', (int) $admin->role_id)
+                ->where('roles.1.id', $globalRoleId)
+            );
+    }
+
+    public function test_la_personnalisation_des_roles_est_protegee_par_sa_permission_dediee(): void
+    {
+        $viewer = $this->createUserWithRole('lecteur_roles', ['voir_roles']);
+        $customizer = $this->createUserWithRole('personnaliseur_roles', ['voir_roles', 'personnaliser_role']);
+        $globalRoleId = DB::table('roles')->insertGetId([
+            'association_id' => null,
+            'nom' => 'lecteur_base',
+            'statut' => true,
+            'est_defaut' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $permissionId = (int) DB::table('permissions')
+            ->whereNull('association_id')
+            ->where('nom', 'voir_membres')
+            ->value('id');
+
+        $this->actingAs($viewer, 'web')
+            ->get('/administration/roles')
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page->where('canCustomizeRoles', false));
+
+        $this->actingAs($viewer, 'web')
+            ->post("/administration/roles/base/{$globalRoleId}/permissions", [
+                'permission_ids' => [$permissionId],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($customizer, 'web')
+            ->get('/administration/roles')
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('canCustomizeRoles', true)
+                ->where('canManageRoles', false));
+
+        $this->actingAs($customizer, 'web')
+            ->post("/administration/roles/base/{$globalRoleId}/permissions", [
+                'permission_ids' => [$permissionId],
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('association_role_settings', [
+            'association_id' => $this->associationId,
+            'role_id' => $globalRoleId,
+            'permissions_customized' => true,
+        ]);
+    }
+
+    public function test_les_roles_locaux_par_defaut_sont_consolides_et_leurs_droits_personnalises_sont_conserves(): void
+    {
+        $permissionIds = DB::table('permissions')
+            ->whereNull('association_id')
+            ->whereIn('nom', ['voir_membres', 'voir_cycles'])
+            ->pluck('id', 'nom');
+        $this->assertCount(2, $permissionIds);
+
+        $localPermissionIds = [];
+        foreach (['voir_membres', 'voir_cycles'] as $name) {
+            $globalPermission = DB::table('permissions')->where('id', $permissionIds[$name])->first();
+            $localPermissionIds[$name] = DB::table('permissions')->insertGetId([
+                'association_id' => $this->associationId,
+                'nom' => $name,
+                'description' => $globalPermission->description,
+                'groupe' => $globalPermission->groupe,
+                'est_defaut' => false,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $baseRoleId = DB::table('roles')->insertGetId([
+            'association_id' => null,
+            'nom' => 'gestionnaire',
+            'description' => 'Gestionnaire des cycles et des membres',
+            'statut' => true,
+            'est_defaut' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $localRoleId = DB::table('roles')->insertGetId([
+            'association_id' => $this->associationId,
+            'nom' => 'gestionnaire',
+            'description' => 'Gestionnaire des cycles et des membres',
+            'statut' => true,
+            'est_defaut' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('roles_permissions')->insert([
+            [
+                'role_id' => $baseRoleId,
+                'permission_id' => $permissionIds['voir_membres'],
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'role_id' => $localRoleId,
+                'permission_id' => $localPermissionIds['voir_membres'],
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'role_id' => $localRoleId,
+                'permission_id' => $localPermissionIds['voir_cycles'],
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+        $user = Users::create([
+            'association_id' => $this->associationId,
+            'role_id' => $localRoleId,
+            'name' => 'Gestionnaire Test',
+            'email' => 'gestionnaire-consolide@example.test',
+            'password' => bcrypt('secret'),
+            'role' => 'gestionnaire',
+        ]);
+
+        $migration = require database_path('migrations/2026_12_20_183000_collapse_default_association_roles.php');
+        $migration->up();
+
+        $this->assertSame($baseRoleId, (int) $user->fresh()->role_id);
+        $this->assertNotNull(DB::table('roles')->where('id', $localRoleId)->value('deleted_at'));
+        $this->assertDatabaseHas('association_role_settings', [
+            'association_id' => $this->associationId,
+            'role_id' => $baseRoleId,
+            'permissions_customized' => true,
+        ]);
+        $this->assertTrue($user->fresh()->hasPermission('voir_cycles'));
+    }
+
+    public function test_un_role_de_base_peut_etre_desactive_uniquement_pour_une_association(): void
+    {
+        $admin = $this->createUserWithRole('administrateur', []);
+        $globalRoleId = DB::table('roles')->insertGetId([
+            'association_id' => null,
+            'nom' => 'lecteur_base',
+            'statut' => true,
+            'est_defaut' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $target = Users::create([
+            'association_id' => $this->associationId,
+            'role_id' => $globalRoleId,
+            'name' => 'Lecteur',
+            'email' => 'lecteur@example.test',
+            'password' => bcrypt('secret'),
+            'role' => 'lecteur_base',
+        ]);
+
+        $this->assertSame($globalRoleId, $target->effectiveRole()->id);
+
+        $this->actingAs($admin, 'web')
+            ->post("/administration/roles/base/{$globalRoleId}/toggle")
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('roles', ['id' => $globalRoleId, 'statut' => true]);
+        $this->assertDatabaseHas('association_role_settings', [
+            'association_id' => $this->associationId,
+            'role_id' => $globalRoleId,
+            'actif' => false,
+        ]);
+        $this->assertNull($target->fresh()->effectiveRole());
+
+        $this->actingAs($admin, 'web')
+            ->post("/utilisateurs/{$target->id}/role", ['role_id' => $globalRoleId])
+            ->assertSessionHas('error');
+    }
+
+    public function test_une_association_peut_personnaliser_puis_restaurer_les_permissions_d_un_role_de_base(): void
+    {
+        $admin = $this->createUserWithRole('administrateur', []);
+        $permissionIds = DB::table('permissions')
+            ->whereNull('association_id')
+            ->whereIn('nom', ['voir_membres', 'voir_cycles'])
+            ->pluck('id', 'nom');
+        $this->assertCount(2, $permissionIds);
+
+        $globalRoleId = DB::table('roles')->insertGetId([
+            'association_id' => null,
+            'nom' => 'lecteur_base',
+            'statut' => true,
+            'est_defaut' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('roles_permissions')->insert([
+            [
+                'role_id' => $globalRoleId,
+                'permission_id' => $permissionIds['voir_membres'],
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'role_id' => $globalRoleId,
+                'permission_id' => $permissionIds['voir_cycles'],
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+        $target = Users::create([
+            'association_id' => $this->associationId,
+            'role_id' => $globalRoleId,
+            'name' => 'Lecteur Base',
+            'email' => 'lecteur-base@example.test',
+            'password' => bcrypt('secret'),
+            'role' => 'lecteur_base',
+        ]);
+
+        $this->assertTrue($target->hasPermission('voir_membres'));
+        $this->assertTrue($target->hasPermission('voir_cycles'));
+
+        $this->actingAs($admin, 'web')
+            ->post("/administration/roles/base/{$globalRoleId}/permissions", [
+                'permission_ids' => [$permissionIds['voir_membres']],
+            ])
+            ->assertRedirect();
+
+        $target->refresh();
+        $this->assertTrue($target->hasPermission('voir_membres'));
+        $this->assertFalse($target->hasPermission('voir_cycles'));
+        $this->assertDatabaseHas('roles_permissions', [
+            'role_id' => $globalRoleId,
+            'permission_id' => $permissionIds['voir_cycles'],
+        ]);
+
+        $this->actingAs($admin, 'web')
+            ->post("/administration/roles/base/{$globalRoleId}/permissions/reset")
+            ->assertRedirect();
+
+        $target->refresh();
+        $this->assertTrue($target->hasPermission('voir_cycles'));
+        $this->assertDatabaseHas('association_role_settings', [
+            'association_id' => $this->associationId,
+            'role_id' => $globalRoleId,
+            'permissions_customized' => false,
+        ]);
+    }
+
+    public function test_la_creation_d_un_role_global_reste_globale_en_mode_association_et_affiche_un_message_utf8(): void
+    {
+        $superAdmin = Users::create([
+            'association_id' => null,
+            'name' => 'Super Admin',
+            'email' => 'superadmin-roles@example.test',
+            'password' => bcrypt('secret'),
+            'role' => 'superadmin',
+        ]);
+
+        $this->actingAs($superAdmin, 'web')
+            ->withSession(['active_association_id' => $this->associationId])
+            ->post('/super-admin/roles', ['nom' => 'auditeur_global'])
+            ->assertRedirect()
+            ->assertSessionHas('success', 'Rôle global créé avec succès.');
+
+        $this->assertDatabaseHas('roles', [
+            'association_id' => null,
+            'nom' => 'auditeur_global',
+        ]);
+    }
+
     public function test_la_page_de_permissions_individuelles_expose_les_droits_du_role(): void
     {
         $admin = $this->createUserWithRole('administrateur', []);
@@ -198,6 +490,57 @@ class PermissionsViewTest extends TestCase
             ->assertRedirect();
 
         $this->assertSame($statutId, (int) $member->fresh()->statut_id);
+    }
+
+    public function test_un_statut_global_desactive_est_masque_et_refuse_a_la_creation_dun_membre(): void
+    {
+        $gestionnaire = $this->createUserWithRole('gestionnaire', ['creer_membre']);
+
+        DB::table('statuts_membres')->insert([
+            [
+                'association_id' => null,
+                'code_statut' => 'global_suspendu_test',
+                'description_statut' => 'Statut suspendu par la plateforme',
+                'est_defaut' => true,
+                'actif' => false,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'association_id' => $this->associationId,
+                'code_statut' => 'global_suspendu_test',
+                'description_statut' => 'Copie locale encore active',
+                'est_defaut' => false,
+                'actif' => true,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+        $statutLocalId = (int) DB::table('statuts_membres')
+            ->where('association_id', $this->associationId)
+            ->where('code_statut', 'global_suspendu_test')
+            ->value('id');
+
+        $this->actingAs($gestionnaire, 'web')
+            ->get('/members/create')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Membres/Create')
+                ->where('statuts', fn ($statuts) => collect($statuts)->every(
+                    fn ($statut) => data_get($statut, 'code_statut') !== 'global_suspendu_test'
+                )));
+
+        $this->actingAs($gestionnaire, 'web')
+            ->post('/members', [
+                'nom' => 'Test',
+                'prenom' => 'Membre',
+                'email' => 'membre-statut-desactive@example.test',
+                'telephone' => '0102030499',
+                'adresse' => 'Adresse de test',
+                'date_adhesion' => '2026-01-01',
+                'statut_id' => $statutLocalId,
+            ])
+            ->assertSessionHasErrors('statut_id');
     }
 
     public function test_le_changement_de_statut_d_un_membre_est_refuse_sans_modifier_membre(): void

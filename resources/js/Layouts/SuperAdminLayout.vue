@@ -305,12 +305,17 @@ const menuGroups = [
         key: 'configuration',
         label: 'Configuration',
         icon: Settings,
+        alwaysOpen: true,
         items: [
             { href: '/super-admin/moyens-paiement', label: 'Moyens de paiement', icon: Wallet },
             { href: '/super-admin/devises', label: 'Devises', icon: Coins },
             { href: '/super-admin/types-pieces', label: 'Types de Pièces', icon: IdCard },
             { href: '/super-admin/roles', label: 'Rôles Utilisateurs', icon: ShieldCheck },
             { href: '/super-admin/parametres', label: 'Paramètres Plateforme', icon: Settings },
+            { href: '/super-admin/parametres/penalites', label: 'Pénalités', icon: Settings },
+            { href: '/super-admin/parametres/statuts-membres', label: 'Statuts des membres', icon: Users },
+            { href: '/super-admin/parametres/statuts-utilisateurs', label: 'Statuts des utilisateurs', icon: UserCheck },
+            { href: '/super-admin/parametres/periodicites', label: 'Périodicités', icon: RefreshCw },
             { href: '/super-admin/configuration-app', label: "Configuration de l'application", icon: Wrench },
         ],
     },
@@ -324,10 +329,14 @@ const allNavItems = [
 ]
 
 function isActive(href) {
-    return page.url === href || page.url.startsWith(href)
+    if (href === '/super-admin/parametres') {
+        return page.url === href
+    }
+
+    return page.url === href || page.url.startsWith(`${href}/`)
 }
 
-const openGroups = ref({})
+const openGroups = ref({ configuration: true })
 const showSidebar = ref(false)
 
 const activeGroupKey = computed(() =>

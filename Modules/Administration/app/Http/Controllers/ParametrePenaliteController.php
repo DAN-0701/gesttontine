@@ -50,7 +50,15 @@ class ParametrePenaliteController extends Controller
 
     public function index()
     {
-        $this->checkPermission('parametre_penalite.gerer', 'voir_parametres_penalites');
+        $this->checkPermission(
+            'parametre_penalite.gerer',
+            'voir_parametres_penalites',
+            'creer_parametre_penalite',
+            'modifier_parametre_penalite',
+            'activer_parametre_penalite',
+            'desactiver_parametre_penalite',
+            'supprimer_parametre_penalite'
+        );
         $associationId = $this->associationId();
 
         $parametres = ParametrePenalite::visiblesPour($associationId)
@@ -78,7 +86,7 @@ class ParametrePenaliteController extends Controller
 
     public function store(Request $request)
     {
-        $this->checkPermission('parametre_penalite.gerer');
+        $this->checkPermission('creer_parametre_penalite');
         $associationId = $this->associationId();
 
         $request->merge(['code' => strtoupper(trim((string) $request->input('code')))]);
@@ -103,9 +111,42 @@ class ParametrePenaliteController extends Controller
         return back()->with('success', 'Paramètre de pénalité créé.');
     }
 
+    public function personnaliser($id)
+    {
+        $this->checkPermission('creer_parametre_penalite', 'modifier_parametre_penalite');
+        $associationId = $this->associationId();
+        $parametre = ParametrePenalite::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->findOrFail($id);
+
+        $existe = ParametrePenalite::withoutGlobalScopes()
+            ->where('association_id', $associationId)
+            ->where('categorie', $parametre->categorie)
+            ->where('code', $parametre->code)
+            ->exists();
+
+        if ($existe) {
+            return back()->with('error', 'Ce paramètre est déjà personnalisé pour votre association.');
+        }
+
+        ParametrePenalite::create([
+            'association_id' => $associationId,
+            'categorie' => $parametre->categorie,
+            'code' => $parametre->code,
+            'nom' => $parametre->nom,
+            'description' => $parametre->description,
+            'unite_valeur' => $parametre->unite_valeur,
+            'autorise_automatique' => $parametre->autorise_automatique,
+            'autorise_manuelle' => $parametre->autorise_manuelle,
+            'actif' => $parametre->actif,
+        ]);
+
+        return back()->with('success', 'Une version personnalisée du paramètre a été créée pour votre association.');
+    }
+
     public function update(Request $request, ParametrePenalite $parametre)
     {
-        $this->checkPermission('parametre_penalite.gerer');
+        $this->checkPermission('modifier_parametre_penalite');
         $associationId = $this->associationId();
 
         if ($parametre->association_id !== $associationId) {
@@ -135,13 +176,13 @@ class ParametrePenaliteController extends Controller
 
     public function toggle(ParametrePenalite $parametre)
     {
-        $this->checkPermission('parametre_penalite.gerer');
         $associationId = $this->associationId();
 
         if ($parametre->association_id !== $associationId) {
             abort(403, 'Seuls les paramètres propres à votre association peuvent être modifiés.');
         }
 
+        $this->checkPermission($parametre->actif ? 'desactiver_parametre_penalite' : 'activer_parametre_penalite');
         $parametre->update(['actif' => ! $parametre->actif]);
 
         return back()->with('success', $parametre->actif
@@ -151,7 +192,7 @@ class ParametrePenaliteController extends Controller
 
     public function destroy(ParametrePenalite $parametre)
     {
-        $this->checkPermission('parametre_penalite.gerer');
+        $this->checkPermission('supprimer_parametre_penalite');
         $associationId = $this->associationId();
 
         if ($parametre->association_id !== $associationId) {
@@ -185,7 +226,6 @@ class ParametrePenaliteController extends Controller
             'unite_valeur' => ['nullable', 'string', 'max:20'],
             'autorise_automatique' => ['sometimes', 'boolean'],
             'autorise_manuelle' => ['sometimes', 'boolean'],
-            'actif' => ['sometimes', 'boolean'],
         ];
     }
 }

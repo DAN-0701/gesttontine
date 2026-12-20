@@ -56,8 +56,9 @@
                                     </span>
                                 </td>
                                 <td class="p-3.5 text-right">
-                                    <div v-if="p.peut_modifier && can('modifier_type_piece')" class="inline-flex items-center gap-2">
+                                    <div v-if="p.peut_modifier" class="inline-flex items-center gap-2">
                                         <button
+                                            v-if="can('modifier_type_piece')"
                                             type="button"
                                             @click="openModifier(p)"
                                             class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
@@ -65,15 +66,35 @@
                                             Modifier
                                         </button>
                                         <button
+                                            v-if="p.statut ? can('desactiver_type_piece') : can('activer_type_piece')"
                                             type="button"
                                             @click="toggleStatut(p)"
                                             class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
                                         >
                                             {{ p.statut ? 'Désactiver' : 'Activer' }}
                                         </button>
+                                        <button
+                                            v-if="can('supprimer_type_piece')"
+                                            type="button"
+                                            @click="supprimer(p)"
+                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
+                                        >
+                                            Supprimer
+                                        </button>
                                     </div>
-                                    <span v-else class="text-[10px] text-gray-400">
-                                        {{ p.peut_modifier ? 'Action non autorisée' : 'Géré par la plateforme' }}
+                                    <div v-else class="inline-flex items-center gap-2">
+                                        <button
+                                            v-if="can('creer_type_piece') || can('modifier_type_piece')"
+                                            type="button"
+                                            @click="personnaliser(p)"
+                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-emerald-50 cursor-pointer"
+                                        >
+                                            Personnaliser
+                                        </button>
+                                        <span v-else class="text-[10px] text-gray-400">Géré par la plateforme</span>
+                                    </div>
+                                    <span v-if="p.peut_modifier && !can('modifier_type_piece') && !(p.statut ? can('desactiver_type_piece') : can('activer_type_piece')) && !can('supprimer_type_piece')" class="text-[10px] text-gray-400">
+                                        Action non autorisée
                                     </span>
                                 </td>
                             </tr>
@@ -160,6 +181,15 @@
                 </form>
             </div>
         </div>
+        <ConfirmModal
+            :show="confirmState.show"
+            :title="confirmState.title"
+            :message="confirmState.message"
+            :confirm-text="confirmState.confirmText"
+            :is-danger="confirmState.isDanger"
+            @confirm="confirmAction"
+            @cancel="confirmState.show = false"
+        />
     </AppLayout>
 </template>
 
@@ -167,6 +197,7 @@
 import { ref } from 'vue'
 import { useForm, router, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import ConfirmModal from '@/Components/ConfirmModal.vue'
 
 defineProps({
     pieces: Array,
@@ -176,6 +207,17 @@ const page = usePage()
 
 const showModal = ref(false)
 const pieceEnEdition = ref(null)
+const confirmState = ref({ show: false, title: '', message: '', confirmText: 'Confirmer', isDanger: false, action: null })
+
+function askConfirm({ title, message, confirmText = 'Confirmer', isDanger = false, action }) {
+    confirmState.value = { show: true, title, message, confirmText, isDanger, action }
+}
+
+function confirmAction() {
+    const action = confirmState.value.action
+    confirmState.value.show = false
+    if (action) action()
+}
 
 const form = useForm({
     code_piece: '',
@@ -227,8 +269,20 @@ function soumettre() {
 }
 
 function toggleStatut(p) {
-    router.post(`/administration/types-pieces/${p.id}`, {
-        statut: !p.statut
-    }, { preserveScroll: true })
+    router.post(`/administration/types-pieces/${p.id}/toggle`, {}, { preserveScroll: true })
+}
+
+function personnaliser(piece) {
+    router.post(`/administration/types-pieces/${piece.id}/personnaliser`, {}, { preserveScroll: true })
+}
+
+function supprimer(piece) {
+    askConfirm({
+        title: 'Confirmer la suppression',
+        message: `Supprimer « ${piece.nom_piece} » ?`,
+        confirmText: 'Supprimer',
+        isDanger: true,
+        action: () => router.post(`/administration/types-pieces/${piece.id}/supprimer`, {}, { preserveScroll: true }),
+    })
 }
 </script>

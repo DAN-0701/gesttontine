@@ -6,14 +6,17 @@ use App\Models\Users;
 use App\Services\MfaChallengeService;
 use App\Services\TemporaryPasswordService;
 use App\Support\AccountStatus;
+use App\Support\AssociationSubscriptionReturn;
 use App\Support\DateFr;
 use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
+use Modules\Abonnement\Services\AssociationSubscriptionAccessService;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Role;
 use Modules\Association\Models\StatutUser;
@@ -65,13 +68,25 @@ class user extends Controller
                 'last_login_at' => $u->last_login_at ? DateFr::dateTime($u->last_login_at) : 'Jamais',
             ]);
 
-        $roles = Role::withoutGlobalScopes()->where(function ($q) use ($authUser) {
-            $q->where('association_id', $authUser?->effectiveAssociationId())
+        $associationId = $authUser->effectiveAssociationId();
+        $roles = Role::withoutGlobalScopes()->where(function ($q) use ($associationId) {
+            $q->where('association_id', $associationId)
                 ->orWhereNull('association_id');
         })->whereNull('deleted_at')->where('statut', true)
             ->orderByRaw('association_id IS NULL')
             ->get()
-            ->unique('nom')
+            ->filter(function ($role) use ($associationId) {
+                if ($role->association_id !== null || $associationId === null) {
+                    return true;
+                }
+
+                $associationStatus = DB::table('association_role_settings')
+                    ->where('association_id', $associationId)
+                    ->where('role_id', $role->id)
+                    ->value('actif');
+
+                return $associationStatus === null || (bool) $associationStatus;
+            })
             ->values();
 
         $statutsUsers = StatutUser::withoutGlobalScopes()->where(function ($q) use ($authUser) {
@@ -122,10 +137,12 @@ class user extends Controller
                 'nullable',
                 // Le rôle doit être global ou appartenir à l'association de l'admin.
                 Rule::exists('roles', 'id')->where(function ($query) use ($authUser) {
-                    $query->whereNull('association_id');
-                    if ($authUser->effectiveAssociationId() !== null) {
-                        $query->orWhere('association_id', $authUser->effectiveAssociationId());
-                    }
+                    $query->whereNull('deleted_at')->where(function ($roleQuery) use ($authUser) {
+                        $roleQuery->whereNull('association_id');
+                        if ($authUser->effectiveAssociationId() !== null) {
+                            $roleQuery->orWhere('association_id', $authUser->effectiveAssociationId());
+                        }
+                    });
                 }),
             ],
             'role' => 'nullable|string',
@@ -139,6 +156,11 @@ class user extends Controller
             if ($role && ! $role->statut) {
                 return back()->withErrors([
                     'role_id' => "Le rôle « {$role->nom} » est suspendu et ne peut pas être attribué.",
+                ])->withInput();
+            }
+            if ($role && ! $this->roleAvailableForAssociation($role, $authUser->effectiveAssociationId())) {
+                return back()->withErrors([
+                    'role_id' => "Le rôle de base « {$role->nom} » est désactivé pour cette association.",
                 ])->withInput();
             }
             if ($role) {
@@ -200,10 +222,12 @@ class user extends Controller
                 'required',
                 // Le rôle doit être global ou appartenir à l'association ciblée.
                 Rule::exists('roles', 'id')->where(function ($query) use ($authUser) {
-                    $query->whereNull('association_id');
-                    if ($authUser->effectiveAssociationId() !== null) {
-                        $query->orWhere('association_id', $authUser->effectiveAssociationId());
-                    }
+                    $query->whereNull('deleted_at')->where(function ($roleQuery) use ($authUser) {
+                        $roleQuery->whereNull('association_id');
+                        if ($authUser->effectiveAssociationId() !== null) {
+                            $roleQuery->orWhere('association_id', $authUser->effectiveAssociationId());
+                        }
+                    });
                 }),
             ],
             'statut_id' => 'nullable|exists:statuts_users,id',
@@ -214,6 +238,9 @@ class user extends Controller
 
         if (! $role->statut) {
             return back()->with('error', "Le rôle « {$role->nom} » est suspendu et ne peut pas être attribué.");
+        }
+        if (! $this->roleAvailableForAssociation($role, $user->association_id)) {
+            return back()->with('error', "Le rôle de base « {$role->nom} » est désactivé pour cette association.");
         }
 
         $user->update([
@@ -234,6 +261,20 @@ class user extends Controller
         ]);
 
         return back()->with('success', "Rôle « {$role->nom} » attribué à {$user->name}.");
+    }
+
+    private function roleAvailableForAssociation(Role $role, ?int $associationId): bool
+    {
+        if ($role->association_id !== null || $associationId === null) {
+            return true;
+        }
+
+        $associationStatus = DB::table('association_role_settings')
+            ->where('association_id', $associationId)
+            ->where('role_id', $role->id)
+            ->value('actif');
+
+        return $associationStatus === null || (bool) $associationStatus;
     }
 
     /**
@@ -377,7 +418,7 @@ class user extends Controller
     /**
      * Connexion multi-portails (Super Admin, Gestionnaires/Admins d'association, Membres)
      */
-    public function login(Request $request, MfaChallengeService $mfa)
+    public function login(Request $request, MfaChallengeService $mfa, AssociationSubscriptionAccessService $subscriptionAccess)
     {
         $data = $request->validate([
             'email' => 'required|email',
@@ -391,13 +432,21 @@ class user extends Controller
             $request->session()->regenerate();
             $authUser = Auth::guard('web')->user();
 
-            // Vérifier si l'association est suspendue
-            if (AccountStatus::isAssociationSuspended($authUser->association)) {
+            $subscriptionExpired = $subscriptionAccess->isExpired($authUser->association);
+            $subscriptionRecovery = $subscriptionExpired && $subscriptionAccess->canRecover($authUser);
+
+            if (($subscriptionExpired || AccountStatus::isAssociationSuspended($authUser->association))
+                && ! $subscriptionRecovery
+            ) {
                 Auth::guard('web')->logout();
 
                 return response()->json([
                     'message' => AccountStatus::suspendedMessage(),
                 ], 403);
+            }
+
+            if ($subscriptionRecovery) {
+                AssociationSubscriptionReturn::remember($request, (int) $authUser->effectiveAssociationId());
             }
 
             // Vérifier le statut du compte (bloqué, désactivé, radié...)
@@ -446,6 +495,10 @@ class user extends Controller
                 ]);
             }
 
+            if (! $authUser->force_password_change) {
+                $redirect = AssociationSubscriptionReturn::destination($request, $authUser, consume: true) ?? $redirect;
+            }
+
             $authUser->update(['last_login_at' => now()]);
 
             // Audit log connexion
@@ -473,7 +526,10 @@ class user extends Controller
             $member = $memberAccount->member;
 
             // Vérifier si l'association du membre est suspendue
-            if ($member && AccountStatus::isAssociationSuspended($member->association)) {
+            if ($member && (
+                $subscriptionAccess->isExpired($member->association)
+                || AccountStatus::isAssociationSuspended($member->association)
+            )) {
                 Auth::guard('member')->logout();
 
                 return response()->json([

@@ -2,10 +2,12 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Users;
 use App\Support\AccountStatus;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Modules\Abonnement\Services\AssociationSubscriptionAccessService;
 use Modules\Members\Models\members;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -15,6 +17,10 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class EnsureAccountIsActive
 {
+    public function __construct(
+        private readonly AssociationSubscriptionAccessService $subscriptionAccess
+    ) {}
+
     public function handle(Request $request, Closure $next): Response
     {
         $guards = $this->requiredGuards($request);
@@ -28,16 +34,20 @@ class EnsureAccountIsActive
             $user = Auth::guard('web')->user();
 
             if ($user) {
-                if (AccountStatus::isAssociationSuspended($user->association)) {
-                    return $this->deny($request, AccountStatus::suspendedMessage());
+                $response = $this->checkUserAccess($request, $user);
+                if ($response) {
+                    return $response;
                 }
+            }
+        }
 
-                if (! AccountStatus::isUserAllowed($user)) {
-                    return $this->deny($request, AccountStatus::denialMessage());
-                }
+        if (in_array('sanctum', $guards, true)) {
+            $user = $request->user('sanctum');
 
-                if (! AccountStatus::isRoleAllowed($user)) {
-                    return $this->deny($request, AccountStatus::roleSuspendedMessage());
+            if ($user instanceof Users) {
+                $response = $this->checkUserAccess($request, $user);
+                if ($response) {
+                    return $response;
                 }
             }
         }
@@ -52,7 +62,9 @@ class EnsureAccountIsActive
                     return $this->deny($request, AccountStatus::denialMessage());
                 }
 
-                if (AccountStatus::isAssociationSuspended($member->association)) {
+                if ($this->subscriptionAccess->isExpired($member->association)
+                    || AccountStatus::isAssociationSuspended($member->association)
+                ) {
                     return $this->deny($request, AccountStatus::suspendedMessage());
                 }
 
@@ -94,6 +106,41 @@ class EnsureAccountIsActive
         }
 
         return array_values(array_unique($guards));
+    }
+
+    private function checkUserAccess(Request $request, Users $user): ?Response
+    {
+        $routeName = $request->route()?->getName();
+
+        $subscriptionExpired = $this->subscriptionAccess->isExpired($user->association);
+        if ($subscriptionExpired) {
+            if (! $this->subscriptionAccess->canRecover($user)) {
+                return $this->deny($request, AccountStatus::suspendedMessage());
+            }
+
+            if (! in_array($routeName, ['abonnement.index', 'abonnement.souscrire'], true)) {
+                if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+                    return response()->json([
+                        'message' => 'Votre abonnement a expiré. Vous devez le renouveler pour continuer.',
+                        'redirect' => route('abonnement.index'),
+                    ], 403);
+                }
+
+                return redirect()->route('abonnement.index');
+            }
+        } elseif (AccountStatus::isAssociationSuspended($user->association)) {
+            return $this->deny($request, AccountStatus::suspendedMessage());
+        }
+
+        if (! AccountStatus::isUserAllowed($user)) {
+            return $this->deny($request, AccountStatus::denialMessage());
+        }
+
+        if (! AccountStatus::isRoleAllowed($user)) {
+            return $this->deny($request, AccountStatus::roleSuspendedMessage());
+        }
+
+        return null;
     }
 
     private function deny(Request $request, string $message): Response

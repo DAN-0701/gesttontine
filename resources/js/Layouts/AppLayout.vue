@@ -421,7 +421,7 @@ const menuGroups = computed(() => {
     if (admin || userPerms.voir_statuts_membres) {
         administration.push({ href: '/administration/statuts-membres', label: 'Statuts Membres', icon: Tags })
     }
-    if (admin || userPerms.voir_types_pieces) {
+    if (admin || userPerms.voir_types_pieces || userPerms.creer_type_piece || userPerms.modifier_type_piece || userPerms.activer_type_piece || userPerms.desactiver_type_piece || userPerms.supprimer_type_piece) {
         administration.push({ href: '/administration/types-pieces', label: 'Types de Pièces', icon: IdCard })
     }
     if (admin || userPerms.voir_periodicites) {
@@ -433,7 +433,7 @@ const menuGroups = computed(() => {
     if (admin || userPerms.voir_cautions) {
         administration.push({ href: '/administration/modeles-cautions', label: 'Modèles de cautions', icon: ShieldCheck })
     }
-    if (admin || userPerms.voir_charte) {
+    if (admin || userPerms.voir_charte || userPerms.gerer_charte || userPerms.telecharger_documents_charte) {
         administration.push({ href: '/administration/charte', label: 'Charte & Organisation', icon: Building2 })
     }
     if (admin || userPerms.voir_abonnement) {
@@ -448,10 +448,10 @@ const menuGroups = computed(() => {
 
     // Paramétrage des pénalités : catalogue et règles
     const penalites = []
-    if (admin || userPerms['parametre_penalite.gerer'] || userPerms.voir_parametres_penalites) {
+    if (admin || userPerms['parametre_penalite.gerer'] || userPerms.voir_parametres_penalites || userPerms.creer_parametre_penalite || userPerms.modifier_parametre_penalite || userPerms.activer_parametre_penalite || userPerms.desactiver_parametre_penalite || userPerms.supprimer_parametre_penalite) {
         penalites.push({ href: '/administration/parametres-penalites', label: 'Paramètres Pénalités', icon: Settings })
     }
-    if (admin || userPerms['regle_penalite.gerer'] || userPerms.voir_regles_penalites) {
+    if (admin || userPerms['regle_penalite.gerer'] || userPerms.voir_regles_penalites || userPerms.creer_regle_penalite || userPerms.modifier_regle_penalite || userPerms.activer_regle_penalite || userPerms.desactiver_regle_penalite) {
         penalites.push({ href: '/administration/penalites-regles', label: 'Règles Pénalités', icon: Scale })
     }
     if (penalites.length > 0) {

@@ -56,6 +56,14 @@
                                 </td>
                                 <td class="p-3.5 text-right">
                                     <button
+                                        v-if="!p.association_id"
+                                        type="button"
+                                        @click="openEdit(p)"
+                                        class="mr-2 px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
+                                    >
+                                        Modifier
+                                    </button>
+                                    <button
                                         type="button"
                                         @click="toggleStatut(p)"
                                         class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
@@ -83,7 +91,7 @@
                 <div class="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
                     <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between shrink-0">
                         <div>
-                            <h3 class="text-base font-bold text-gray-900">Ajouter une pièce de base</h3>
+                            <h3 class="text-base font-bold text-gray-900">{{ editingPiece ? 'Modifier une pièce de base' : 'Ajouter une pièce de base' }}</h3>
                             <p class="text-xs text-gray-500 mt-0.5">Applicable à toutes les associations de la plateforme.</p>
                         </div>
                         <button
@@ -97,15 +105,17 @@
 
                     <form id="add-piece-form" @submit.prevent="submit" class="p-6 space-y-4 overflow-y-auto flex-1">
                         <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">Code de la pièce *</label>
-                            <input
-                                v-model="form.code_piece"
-                                type="text"
-                                required
-                                placeholder="Ex: CARTE_REFUGIE"
-                                class="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs uppercase font-mono focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                            />
-                            <p v-if="form.errors.code_piece" class="text-[11px] text-red-600 mt-1">{{ form.errors.code_piece }}</p>
+                            <template v-if="!editingPiece">
+                                <label class="block text-xs font-bold text-gray-700 mb-1">Code de la pièce *</label>
+                                <input
+                                    v-model="form.code_piece"
+                                    type="text"
+                                    required
+                                    placeholder="Ex: CARTE_REFUGIE"
+                                    class="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs uppercase font-mono focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                                />
+                                <p v-if="form.errors.code_piece" class="text-[11px] text-red-600 mt-1">{{ form.errors.code_piece }}</p>
+                            </template>
                         </div>
 
                         <div>
@@ -146,7 +156,7 @@
                             :disabled="form.processing"
                             class="px-5 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
                         >
-                            {{ form.processing ? 'Enregistrement...' : 'Enregistrer la pièce' }}
+                            {{ form.processing ? 'Enregistrement...' : editingPiece ? 'Enregistrer les modifications' : 'Enregistrer la pièce' }}
                         </button>
                     </div>
                 </div>
@@ -165,6 +175,7 @@ defineProps({
 })
 
 const showModal = ref(false)
+const editingPiece = ref(null)
 
 const form = useForm({
     code_piece: '',
@@ -173,21 +184,36 @@ const form = useForm({
 })
 
 function openModal() {
+    editingPiece.value = null
     form.reset()
     form.clearErrors()
     showModal.value = true
 }
 
+function openEdit(piece) {
+    editingPiece.value = piece
+    form.clearErrors()
+    form.nom_piece = piece.nom_piece
+    form.description = piece.description || ''
+    showModal.value = true
+}
+
 function closeModal() {
     showModal.value = false
+    editingPiece.value = null
     form.clearErrors()
 }
 
 function submit() {
-    form.post('/super-admin/types-pieces', {
+    const url = editingPiece.value
+        ? `/super-admin/types-pieces/${editingPiece.value.id}`
+        : '/super-admin/types-pieces'
+
+    form.post(url, {
         preserveScroll: true,
         onSuccess: () => {
             form.reset()
+            editingPiece.value = null
             showModal.value = false
         },
     })

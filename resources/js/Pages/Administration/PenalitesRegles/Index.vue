@@ -10,6 +10,7 @@
                 </div>
 
                 <button
+                    v-if="can('creer_regle_penalite')"
                     type="button"
                     @click="openCreate()"
                     class="px-4 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold shadow-sm transition-all"
@@ -65,6 +66,7 @@
                                         Détail
                                     </button>
                                     <button
+                                        v-if="can('modifier_regle_penalite')"
                                         type="button"
                                         @click="openEdit(r)"
                                         class="px-2.5 py-1 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 text-xs font-bold"
@@ -72,6 +74,7 @@
                                         Modifier
                                     </button>
                                     <button
+                                        v-if="r.actif ? can('desactiver_regle_penalite') : can('activer_regle_penalite')"
                                         type="button"
                                         @click="toggle(r)"
                                         class="px-2.5 py-1 rounded-lg text-xs font-bold"
@@ -81,13 +84,9 @@
                                     >
                                         {{ r.actif ? 'Désactiver' : 'Activer' }}
                                     </button>
-                                    <button
-                                        type="button"
-                                        @click="supprimer(r)"
-                                        class="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold"
-                                    >
-                                        Supprimer
-                                    </button>
+                                    <span v-if="!peutAgir(r)" class="text-[10px] text-gray-400">
+                                        Action non autorisée
+                                    </span>
                                 </td>
                             </tr>
                         </tbody>
@@ -206,11 +205,6 @@
                             </select>
                             <p v-if="form.errors.mode_parametre_id" class="text-[11px] text-red-600 mt-1">{{ form.errors.mode_parametre_id }}</p>
                         </div>
-                        <label class="flex items-center gap-2 text-xs font-semibold text-gray-700">
-                            <input v-model="form.actif" type="checkbox" class="rounded" />
-                            Règle active
-                        </label>
-
                         <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
                             <button type="button" @click="showModal = false" class="px-4 py-2 border rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50">
                                 Annuler
@@ -223,15 +217,13 @@
                 </div>
             </div>
         </div>
-        <ConfirmModal :show="confirmState.show" :title="confirmState.title" :message="confirmState.message" :confirm-text="confirmState.confirmText" :is-danger="confirmState.isDanger" @confirm="confirmAction" @cancel="confirmState.show = false" />
     </AppLayout>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
-import { router, useForm } from '@inertiajs/vue3'
+import { router, useForm, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
-import ConfirmModal from '@/Components/ConfirmModal.vue'
 
 const props = defineProps({
     regles: { type: Array, default: () => [] },
@@ -239,13 +231,23 @@ const props = defineProps({
     conditions: { type: Array, default: () => [] },
     modes: { type: Array, default: () => [] },
 })
+const page = usePage()
 
 const showModal = ref(false)
 const detailRegle = ref(null)
-const confirmState = ref({ show:false,title:'',message:'',confirmText:'Confirmer',isDanger:false,action:null })
-function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action}){ confirmState.value={show:true,title,message,confirmText,isDanger,action} }
-function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
 const editing = ref(null)
+
+function can(permission) {
+    const user = page.props.auth?.user
+    if (!user) return false
+    if (user.is_association_admin || user.is_super_admin) return true
+    return !!user.permissions?.[permission]
+}
+
+function peutAgir(regle) {
+    return can('modifier_regle_penalite')
+        || (regle.actif ? can('desactiver_regle_penalite') : can('activer_regle_penalite'))
+}
 
 const form = useForm({
     nom: '',
@@ -255,7 +257,6 @@ const form = useForm({
     mode_parametre_id: null,
     seuil: null,
     valeur: 0,
-    actif: true,
 })
 
 const actionSelectionnee = computed(() =>
@@ -281,7 +282,6 @@ function openCreate() {
     form.mode_parametre_id = null
     form.seuil = null
     form.valeur = 0
-    form.actif = true
     showModal.value = true
 }
 
@@ -295,7 +295,6 @@ function openEdit(regle) {
     form.mode_parametre_id = regle.mode_parametre_id
     form.seuil = regle.seuil
     form.valeur = regle.valeur !== null ? Number(regle.valeur) : 0
-    form.actif = !!regle.actif
     showModal.value = true
 }
 
@@ -319,14 +318,4 @@ function toggle(regle) {
     router.post(`/administration/penalites-regles/${regle.id}/toggle`, {}, { preserveScroll: true })
 }
 
-function supprimer(regle) {
-    const label = regle.nom || 'cet élément'
-    askConfirm({
-        title: 'Confirmer la suppression',
-        message: `Supprimer « ${label} » ?`,
-        confirmText: 'Supprimer',
-        isDanger: true,
-        action: () => router.post(`/administration/penalites-regles/${regle.id}/supprimer`, {}, { preserveScroll: true }),
-    })
-}
 </script>
