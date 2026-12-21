@@ -3,7 +3,9 @@
 namespace Modules\Abonnement\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Modules\Association\Models\Association;
 use Modules\Association\Models\CleAcces;
+use Modules\Association\Models\MoyenPaiement;
 
 class SouscriptionAbonnement extends Model
 {
@@ -12,6 +14,7 @@ class SouscriptionAbonnement extends Model
     protected $fillable = [
         'abonnement_id',
         'association_id',
+        'moyen_paiement_id',
         'nom',
         'prenom',
         'email',
@@ -24,7 +27,7 @@ class SouscriptionAbonnement extends Model
     ];
 
     protected $casts = [
-        'montant_paye'      => 'decimal:2',
+        'montant_paye' => 'decimal:2',
         'date_souscription' => 'datetime',
     ];
 
@@ -40,6 +43,11 @@ class SouscriptionAbonnement extends Model
 
     public function association()
     {
-        return $this->belongsTo(\Modules\Association\Models\Association::class, 'association_id');
+        return $this->belongsTo(Association::class, 'association_id');
+    }
+
+    public function moyenPaiement()
+    {
+        return $this->belongsTo(MoyenPaiement::class, 'moyen_paiement_id');
     }
 }

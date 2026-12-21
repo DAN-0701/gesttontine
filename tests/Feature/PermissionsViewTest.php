@@ -543,6 +543,61 @@ class PermissionsViewTest extends TestCase
             ->assertSessionHasErrors('statut_id');
     }
 
+    public function test_les_formulaires_membre_n_affichent_qu_un_type_de_piece_par_code(): void
+    {
+        $gestionnaire = $this->createUserWithRole('gestionnaire', ['creer_membre', 'modifier_membre']);
+        $codePiece = 'PIECE_DUPLIQUEE_TEST';
+
+        DB::table('types_pieces_identite')->insert([
+            [
+                'association_id' => null,
+                'code_piece' => $codePiece,
+                'nom_piece' => 'Type global',
+                'statut' => true,
+            ],
+            [
+                'association_id' => $this->associationId,
+                'code_piece' => $codePiece,
+                'nom_piece' => 'Type personnalisé',
+                'statut' => true,
+            ],
+        ]);
+        $typeLocalId = (int) DB::table('types_pieces_identite')
+            ->where('association_id', $this->associationId)
+            ->where('code_piece', $codePiece)
+            ->value('id');
+        $member = members::create([
+            'association_id' => $this->associationId,
+            'nom' => 'Membre',
+            'prenom' => 'Test',
+            'telephone' => '0102030498',
+            'adresse' => 'Adresse de test',
+            'date_adhesion' => '2026-01-01',
+            'statut' => 'actif',
+        ]);
+        $pieceUniqueEtLocale = fn ($typesPieces) => collect($typesPieces)
+            ->where('code_piece', $codePiece)
+            ->count() === 1
+            && (int) data_get(
+                collect($typesPieces)->firstWhere('code_piece', $codePiece),
+                'id'
+            ) === $typeLocalId;
+
+        $this->actingAs($gestionnaire, 'web')
+            ->get('/members/create')
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Membres/Create')
+                ->where('typesPieces', $pieceUniqueEtLocale));
+
+        $this->actingAs($gestionnaire, 'web')
+            ->get("/members/{$member->id}/edit")
+            ->assertSuccessful()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Membres/Edit')
+                ->where('typesPieces', $pieceUniqueEtLocale));
+    }
+
     public function test_le_changement_de_statut_d_un_membre_est_refuse_sans_modifier_membre(): void
     {
         $auditeur = $this->createUserWithRole('auditeur', ['voir_membres']);

@@ -43,21 +43,21 @@
                 </div>
 
                 <form @submit.prevent="submit" class="space-y-6">
-                    <!-- Clé d'accès requise -->
-                    <div>
-                        <label class="block text-sm font-bold text-gray-900 mb-1">
-                            Clé d'accès entreprise <span class="text-red-500">*</span>
-                        </label>
-                        <input
-                            v-model="form.cle_acces"
-                            type="text"
-                            required
-                            placeholder="Ex: KEY-DEMO-2026-001"
-                            class="w-full px-4 py-3 rounded-xl border border-gray-300 font-mono text-sm uppercase focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent uppercase"
-                        />
-                        <p class="text-xs text-gray-500 mt-1">Clé unique distribuée par l'entreprise permettant la création d'une tontine.</p>
-                        <p v-if="form.errors.cle_acces" class="text-xs text-red-600 mt-1 font-semibold">{{ form.errors.cle_acces }}</p>
-                    </div>
+                <!-- Clé d'accès requise -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-900 mb-1">
+                        Clé d'accès entreprise <span class="text-red-500">*</span>
+                    </label>
+                    <input
+                        v-model="form.cle_acces"
+                        type="text"
+                        required
+                        placeholder="Ex: KEY-DEMO-2026-001"
+                        class="w-full px-4 py-3 rounded-xl border border-gray-300 font-mono text-sm uppercase focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent uppercase"
+                    />
+                    <p class="text-xs text-gray-500 mt-1">Clé unique distribuée par l'entreprise permettant la création d'une tontine.</p>
+                    <p v-if="form.errors.cle_acces" class="text-xs text-red-600 mt-1 font-semibold">{{ form.errors.cle_acces }}</p>
+                </div>
 
                     <!-- Nom de l'association -->
                     <div>

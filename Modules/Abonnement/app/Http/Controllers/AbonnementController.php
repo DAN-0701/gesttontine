@@ -22,6 +22,7 @@ use Modules\Administration\Models\Notification;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CleAcces;
+use Modules\Association\Models\MoyenPaiement;
 use Modules\Cotisation\Services\Gateways\PaymentGatewayManager;
 
 class AbonnementController extends Controller
@@ -37,6 +38,7 @@ class AbonnementController extends Controller
     {
         $validated = $request->validate([
             'abonnement_id' => 'required|exists:abonnements,id',
+            'moyen_paiement_id' => 'nullable|exists:moyens_paiement,id',
             'nom' => 'required|string|max:120',
             'prenom' => 'required|string|max:120',
             'email' => 'required|email|max:190',
@@ -47,10 +49,13 @@ class AbonnementController extends Controller
             ->where('statut', 'actif')
             ->firstOrFail();
 
+        $moyenPaiement = $this->resolveMoyenPaiement($validated['moyen_paiement_id'] ?? null);
+
         $reference = 'SUB_'.date('YmdHis').'_'.strtoupper(Str::random(6));
 
         $souscription = SouscriptionAbonnement::create([
             'abonnement_id' => $abonnement->id,
+            'moyen_paiement_id' => $moyenPaiement?->id,
             'nom' => $validated['nom'],
             'prenom' => $validated['prenom'],
             'email' => trim(strtolower($validated['email'])),
@@ -68,6 +73,17 @@ class AbonnementController extends Controller
             'message' => "{$validated['prenom']} {$validated['nom']} ({$souscription->email}) a initié une souscription au {$abonnement->nom} ({$abonnement->montant} FCFA).",
             'lue' => false,
         ]);
+
+        // Paiement en main propre : aucun gateway en ligne, validation par le superadmin.
+        if ($moyenPaiement?->code_paiement === 'MAIN_EN_MAIN') {
+            return response()->json([
+                'success' => true,
+                'reference' => $reference,
+                'payment_url' => null,
+                'main_en_main' => true,
+                'message' => 'Souscription enregistrǸe. Le superadmin finalisera le paiement en main propre.',
+            ]);
+        }
 
         $gateway = PaymentGatewayManager::driver('cinetpay');
         $result = $gateway->initiatePayment([
@@ -112,11 +128,12 @@ class AbonnementController extends Controller
     public function simulate(string $reference)
     {
         $souscription = SouscriptionAbonnement::where('reference_paiement', $reference)
-            ->with(['abonnement', 'cleAcces'])
+            ->with(['abonnement', 'cleAcces', 'moyenPaiement'])
             ->firstOrFail();
 
         return Inertia::render('Landing/AbonnementSimulate', [
             'souscription' => $souscription,
+            'moyenPaiement' => $souscription->moyenPaiement,
         ]);
     }
 
@@ -153,7 +170,7 @@ class AbonnementController extends Controller
         // La clé d'accès n'est jamais transmise au navigateur : elle est
         // envoyée exclusivement par email après validation du paiement.
         $souscription = SouscriptionAbonnement::where('reference_paiement', $reference)
-            ->with('abonnement')
+            ->with(['abonnement', 'moyenPaiement'])
             ->firstOrFail();
 
         return Inertia::render('Landing/AbonnementResultat', [
@@ -193,7 +210,18 @@ class AbonnementController extends Controller
                 return redirect()->route('login');
             }
 
-            return redirect()->route('abonnement.index');
+            $souscription->refresh();
+            if ($souscription->statut === 'paye') {
+                return redirect()->route('abonnement.index')
+                    ->with('success', 'Paiement confirmé ! Votre abonnement a été renouvelé avec succès.');
+            }
+            if ($souscription->statut === 'annule') {
+                return redirect()->route('abonnement.index')
+                    ->with('error', 'Le paiement a été annulé ou refusé. Votre abonnement reste inchangé.');
+            }
+
+            return redirect()->route('abonnement.index')
+                ->with('error', 'Le paiement est encore en attente de confirmation.');
         }
 
         return redirect()->route('abonnements.resultat', ['reference' => $reference]);
@@ -226,6 +254,60 @@ class AbonnementController extends Controller
         $this->finaliserSouscription($souscription, $check['status'], $request->ip());
 
         return response()->json(['status' => 'ok', 'souscription_statut' => $souscription->fresh()->statut]);
+    }
+
+    /**
+     * RǸsolve un moyen de paiement global actif. Les moyens de paiement
+     * "main en main" ne sont accessibles qu'au superadmin (et seulement si
+     * le moyen global est actif) : un moyen désactivǸ ne peut jamais ȇtre utilisǸ.
+     */
+    private function resolveMoyenPaiement(?int $moyenPaiementId): ?MoyenPaiement
+    {
+        if (! $moyenPaiementId) {
+            return null;
+        }
+
+        $moyen = MoyenPaiement::pourAbonnement(Auth::check() && Auth::user()->isSuperAdmin())
+            ->firstWhere('id', $moyenPaiementId);
+
+        abort_if(! $moyen, 422, 'Ce moyen de paiement n\'est pas disponible pour un abonnement.');
+
+        return $moyen;
+    }
+
+    /**
+     * Finalise c\xF4t\xE9 superadmin une souscription r\xE9gl\xE9e en main propre.
+     */
+    public function finaliserMainEnMain(SouscriptionAbonnement $souscription, ?string $ip = null): void
+    {
+        $souscription->loadMissing('moyenPaiement', 'abonnement');
+
+        abort_if(
+            $souscription->moyenPaiement?->code_paiement !== 'MAIN_EN_MAIN',
+            422,
+            'Cette souscription n\'est pas un paiement en main propre.'
+        );
+
+        $this->finaliserPaiementManuel($souscription, $ip);
+    }
+
+    /**
+     * Finalise une souscription dont le moyen de paiement manuel a ǸtǸ encaissǸ
+     * par le superadministrateur (main en main, espǨces, virement...).
+     */
+    public function finaliserPaiementManuel(SouscriptionAbonnement $souscription, ?string $ip = null): void
+    {
+        $souscription->loadMissing('moyenPaiement', 'abonnement');
+
+        abort_if(
+            $souscription->moyenPaiement?->type_paiement !== 'manuel'
+                || ! $souscription->moyenPaiement->est_global
+                || $souscription->moyenPaiement->statut !== 'actif',
+            422,
+            'Ce moyen de paiement manuel n\'est pas disponible pour un abonnement.'
+        );
+
+        $this->finaliserSouscription($souscription, 'ACCEPTED', $ip);
     }
 
     /**

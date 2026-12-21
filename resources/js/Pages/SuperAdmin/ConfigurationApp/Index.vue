@@ -59,6 +59,43 @@
             </div>
           </div>
 
+          <!-- Moyens de paiement de l'entreprise (abonnements & renouvellements) -->
+          <div class="pt-4 border-t border-gray-100">
+            <label class="block text-xs font-bold text-gray-700 mb-1">
+              Moyens de paiement acceptés par l'entreprise (abonnements & renouvellements)
+            </label>
+            <p class="text-[11px] text-gray-500 mb-3">
+              Sélectionnez parmi les moyens de paiement globaux ceux qui seront proposés lors d'une souscription ou d'un renouvellement d'abonnement.
+            </p>
+            <div v-if="moyensPaiementGlobaux.length > 0" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label
+                v-for="mp in moyensPaiementGlobaux"
+                :key="mp.id"
+                :class="[
+                  'flex items-center justify-between gap-2 p-3 rounded-xl border cursor-pointer transition-all text-xs',
+                  form.abonnement_moyens_paiement_ids.includes(mp.id)
+                    ? 'border-[#1B6B4A] bg-[#1B6B4A]/5 text-gray-900'
+                    : 'border-gray-200 hover:bg-gray-50 text-gray-700'
+                ]"
+              >
+                <div class="flex items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    :value="mp.id"
+                    v-model="form.abonnement_moyens_paiement_ids"
+                    class="rounded text-[#1B6B4A] focus:ring-[#1B6B4A]"
+                  />
+                  <span class="font-bold">{{ mp.nom_paiement }}</span>
+                </div>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white border border-gray-200 text-gray-500">
+                  {{ mp.type_paiement === 'en_ligne' ? 'En ligne' : 'Manuel' }}
+                </span>
+              </label>
+            </div>
+            <p v-else class="text-xs text-gray-400">Aucun moyen de paiement global actif.</p>
+            <p v-if="form.errors.abonnement_moyens_paiement_ids" class="text-xs text-red-600 mt-1">{{ form.errors.abonnement_moyens_paiement_ids }}</p>
+          </div>
+
           <div class="flex justify-end">
             <button type="submit" :disabled="form.processing" class="px-5 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-sm font-bold disabled:opacity-60">
               Enregistrer
@@ -78,6 +115,8 @@ import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 const props = defineProps({
   appNom: { type: String, default: 'Tontine' },
   appLogo: { type: String, default: null },
+  moyensPaiementGlobaux: { type: Array, default: () => [] },
+  abonnementMoyensPaiementIds: { type: Array, default: () => [] },
 })
 
 const fileInput = ref(null)
@@ -87,6 +126,7 @@ const form = useForm({
   app_nom: props.appNom || 'Tontine',
   logo: null,
   remove_logo: false,
+  abonnement_moyens_paiement_ids: [...(props.abonnementMoyensPaiementIds || [])],
 })
 
 function onFileChange(e) {

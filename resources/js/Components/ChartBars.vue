@@ -15,7 +15,7 @@
                     :x2="width - padding.right"
                     :y1="tick.y"
                     :y2="tick.y"
-                    stroke="#E5E7EB"
+                    stroke="#E8EDF0"
                     stroke-width="1"
                 />
                 <text
@@ -23,7 +23,7 @@
                     :y="tick.y + 4"
                     text-anchor="end"
                     font-size="10"
-                    fill="#6B7280"
+                    fill="#64748B"
                 >
                     {{ formatCompact(tick.value) }}
                 </text>
@@ -39,7 +39,7 @@
                         :width="barWidth"
                         :height="barHeight(item[serie.key])"
                         :fill="serie.color"
-                        rx="3"
+                        rx="4"
                     >
                         <title>{{ tooltipFor(item, serie) }}</title>
                     </rect>
@@ -51,9 +51,9 @@
                     :y="height - padding.bottom + 16"
                     text-anchor="middle"
                     font-size="10"
-                    fill="#4B5563"
+                    fill="#475569"
                 >
-                    {{ item.label }}
+                    {{ displayLabel(item.label) }}
                 </text>
                 <text
                     v-if="item.caption && shouldShowLabel(index)"
@@ -61,7 +61,7 @@
                     :y="height - padding.bottom + 30"
                     text-anchor="middle"
                     font-size="9"
-                    fill="#9CA3AF"
+                    fill="#94A3B8"
                 >
                     {{ item.caption }}
                 </text>
@@ -110,7 +110,7 @@ const maxValue = computed(() => {
     const values = safeItems.value.flatMap((item) =>
         safeSeries.value.map((serie) => Number(item[serie.key] || 0)),
     )
-    return Math.max(1, ...values)
+    return Math.max(0, ...values)
 })
 
 const usableHeight = computed(() => props.height - padding.top - padding.bottom)
@@ -118,15 +118,18 @@ const usableWidth = computed(() => width - padding.left - padding.right)
 const groupWidth = computed(() => usableWidth.value / Math.max(1, safeItems.value.length))
 const barWidth = computed(() => {
     const largeur = (groupWidth.value * 0.72) / Math.max(1, safeSeries.value.length)
-    return Number.isFinite(largeur) ? Math.min(28, Math.max(3, largeur)) : 6
+    return Number.isFinite(largeur) ? Math.min(28, Math.max(1, largeur)) : 6
 })
-const labelStep = computed(() => Math.ceil(safeItems.value.length / 12))
+const labelStep = computed(() => Math.ceil(safeItems.value.length / 8))
+const scaleMax = computed(() => {
+    if (maxValue.value <= 0) return 1
+    return niceStep(maxValue.value / 4) * 4
+})
 
 const ticks = computed(() => {
-    const fractions = [0, 0.25, 0.5, 0.75, 1]
-    return fractions.map((fraction) => ({
-        value: maxValue.value * fraction,
-        y: padding.top + usableHeight.value * (1 - fraction),
+    return [0, 1, 2, 3, 4].map((index) => ({
+        value: (scaleMax.value / 4) * index,
+        y: padding.top + usableHeight.value * (1 - index / 4),
     }))
 })
 
@@ -141,7 +144,7 @@ function barX(index, serieIndex) {
 }
 
 function barHeight(value) {
-    return Math.max(0, (Number(value || 0) / maxValue.value) * usableHeight.value)
+    return Math.max(0, (Number(value || 0) / scaleMax.value) * usableHeight.value)
 }
 
 function barY(value) {
@@ -149,8 +152,20 @@ function barY(value) {
 }
 
 function shouldShowLabel(index) {
-    if (safeItems.value.length <= 12) return true
+    if (safeItems.value.length <= 8) return true
     return index % labelStep.value === 0 || index === safeItems.value.length - 1
+}
+
+function displayLabel(label) {
+    const text = String(label || '')
+    return text.length > 12 ? `${text.slice(0, 11)}…` : text
+}
+
+function niceStep(value) {
+    const magnitude = 10 ** Math.floor(Math.log10(value))
+    const normalized = value / magnitude
+    const rounded = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10
+    return rounded * magnitude
 }
 
 function formatValue(value) {
@@ -167,7 +182,7 @@ function formatCompact(value) {
     if (number >= 1000) {
         return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(number / 1000)} k`
     }
-    return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(number)
+    return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: number < 1 ? 1 : 0 }).format(number)
 }
 
 function tooltipFor(item, serie) {

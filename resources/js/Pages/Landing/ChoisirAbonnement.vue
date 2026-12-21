@@ -118,8 +118,11 @@
                 </div>
 
                 <div class="mt-8 pt-4 border-t border-gray-100 flex items-center justify-between">
-                    <Link href="/" class="text-sm font-semibold text-gray-600 hover:text-gray-900">
-                        ← Retour à l'accueil
+                    <Link
+                        :href="isSuperAdmin ? '/super-admin/associations' : '/'"
+                        class="text-sm font-semibold text-gray-600 hover:text-gray-900"
+                    >
+                        {{ isSuperAdmin ? '← Retour aux associations' : "← Retour à l'accueil" }}
                     </Link>
                 </div>
             </div>
@@ -169,6 +172,13 @@
                         <label class="block text-xs font-bold text-gray-700 mb-1">Téléphone *</label>
                         <input v-model="form.telephone" type="text" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]" placeholder="+237 6XX XXX XXX" />
                     </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 mb-1">Moyen de paiement *</label>
+                        <select v-model="form.moyen_paiement_id" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]">
+                            <option v-for="moyen in moyensPaiement" :key="moyen.id" :value="moyen.id">{{ moyen.nom_paiement }}</option>
+                        </select>
+                        <p class="text-[11px] text-gray-500 mt-1">Choisissez le moyen avec lequel vous allez payer votre abonnement.</p>
+                    </div>
 
                     <div class="pt-2 flex items-center justify-end gap-3">
                         <button type="button" @click="closeModal" class="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer">
@@ -185,11 +195,18 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import { Link } from '@inertiajs/vue3'
+import { computed, ref } from 'vue'
+import { Link, usePage } from '@inertiajs/vue3'
 
-defineProps({
+const page = usePage()
+const isSuperAdmin = computed(() => !!page.props.auth?.user?.is_super_admin)
+
+const props = defineProps({
     abonnements: {
+        type: Array,
+        default: () => [],
+    },
+    moyensPaiement: {
         type: Array,
         default: () => [],
     },
@@ -205,7 +222,13 @@ const form = ref({
     prenom: '',
     email: '',
     telephone: '',
+    moyen_paiement_id: null,
 })
+
+function initMoyenPaiement() {
+    form.value.moyen_paiement_id = props.moyensPaiement?.[0]?.id ?? null
+}
+initMoyenPaiement()
 
 function formatMontant(val) {
     return Number(val || 0).toLocaleString('fr-FR')
@@ -239,6 +262,7 @@ async function submitSubscription() {
             },
             body: JSON.stringify({
                 abonnement_id: selectedPack.value.id,
+                moyen_paiement_id: form.value.moyen_paiement_id,
                 nom: form.value.nom,
                 prenom: form.value.prenom,
                 email: form.value.email,
@@ -252,6 +276,11 @@ async function submitSubscription() {
             return
         }
 
+        if (data.main_en_main) {
+            showModal.value = false
+            window.location.href = `/abonnements/resultat/${data.reference}`
+            return
+        }
         if (data.payment_url) {
             window.location.href = data.payment_url
         } else {

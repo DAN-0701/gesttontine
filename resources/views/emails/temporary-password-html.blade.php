@@ -1,3 +1,32 @@
+@php
+    $appLogo = null;
+    $appLogoSrc = null;
+    $appNom = config('app.name', 'GestTontine');
+    try {
+        $appLogo = \Modules\Association\Models\ParametrePlateforme::valeur('app_logo');
+        $appNom = \Modules\Association\Models\ParametrePlateforme::valeur('app_nom', $appNom) ?: $appNom;
+    } catch (\Throwable $e) {
+    }
+    if (strtolower((string) $appNom) === 'laravel') {
+        $appNom = 'GestTontine';
+    }
+    if ($appLogo) {
+        $cleanPath = ltrim((string) $appLogo, '/');
+        try {
+            if (\Illuminate\Support\Facades\Storage::disk('public')->exists($cleanPath)) {
+                $fullPath = \Illuminate\Support\Facades\Storage::disk('public')->path($cleanPath);
+                $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
+                if (in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'gif'], true)) {
+                    $appLogoSrc = 'cid:app-logo';
+                }
+            } else {
+                $appLogoSrc = asset('storage/'.$cleanPath);
+            }
+        } catch (\Throwable $e) {
+            $appLogoSrc = asset('storage/'.$cleanPath);
+        }
+    }
+@endphp
 <!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -11,7 +40,15 @@
             <td align="center">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border-radius:12px;padding:32px;">
                     <tr>
-                        <td>
+                        <td align="center" style="padding-bottom:20px;border-bottom:1px solid #e5e7eb;">
+                            @if ($appLogoSrc)
+                                <img src="{{ $appLogoSrc }}" alt="{{ $appNom }}" width="56" height="56" style="width:56px;height:56px;max-width:56px;max-height:56px;object-fit:contain;border-radius:10px;display:block;margin:0 auto 8px auto;">
+                            @endif
+                            <span style="font-size:18px;font-weight:bold;color:#1b6b4a;">{{ $appNom }}</span>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="padding-top:24px;">
                             <h1 style="font-size:22px;margin:0 0 20px;">Votre mot de passe temporaire</h1>
                             <p>Bonjour {{ $name }},</p>
                             <p>Un mot de passe temporaire a été généré pour votre compte. Il est valable pendant 24 heures et devra être remplacé après votre connexion.</p>

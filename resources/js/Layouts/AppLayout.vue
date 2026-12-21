@@ -471,10 +471,6 @@ const allMenuItems = computed(() => [
 const openGroups = ref({})
 const showSidebar = ref(false)
 
-const activeGroupKey = computed(() =>
-    menuGroups.value.find((group) => group.items.some((item) => isActive(item.href)))?.key ?? null
-)
-
 function isGroupOpen(key) {
     return !!openGroups.value[key]
 }
@@ -484,15 +480,10 @@ function toggleGroup(key) {
 }
 
 watch(
-    () => [page.url, activeGroupKey.value],
+    () => page.url,
     () => {
         showSidebar.value = false
-        const key = activeGroupKey.value
-        if (key && !openGroups.value[key]) {
-            openGroups.value = { ...openGroups.value, [key]: true }
-        }
-    },
-    { immediate: true }
+    }
 )
 
 function isActive(href) {

@@ -28,55 +28,69 @@
                 </div>
             </div>
 
-            <div v-if="canViewCycles && cycle" class="space-y-6">
+            <div v-if="canViewCycles" class="space-y-6">
                 <!-- Info barre sous le header -->
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-gray-100 shadow-2xs">
                     <div class="flex items-center gap-2 flex-wrap">
-                        <span class="font-bold text-gray-900 text-sm">{{ cycle.libelle }}</span>
+                        <span class="font-bold text-gray-900 text-sm">{{ hasCycle ? displayCycle.libelle : 'Aucun cycle créé' }}</span>
                         <span class="text-gray-300">·</span>
                         <span class="text-xs text-gray-600">
-                            Tour {{ cycle.tour_actuel || 1 }} sur {{ cycle.total_tours || 1 }}
+                            Tour {{ displayCycle.tour_actuel }} sur {{ displayCycle.total_tours }}
                         </span>
-                        <template v-if="cycle.date_echeance">
+                        <template v-if="displayCycle.date_echeance">
                             <span class="text-gray-300">·</span>
                             <span class="text-xs text-gray-600">
-                                Échéance le {{ formatDate(cycle.date_echeance) }}
+                                Échéance le {{ formatDate(displayCycle.date_echeance) }}
                             </span>
                         </template>
                         <span
                             :class="[
                                 'inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold',
-                                cycle.statut === 'actif'
+                                !hasCycle
+                                    ? 'bg-gray-100 text-gray-600'
+                                    : displayCycle.statut === 'actif'
                                     ? 'bg-emerald-50 text-emerald-700'
-                                    : cycle.statut === 'brouillon'
+                                    : displayCycle.statut === 'brouillon'
                                     ? 'bg-amber-100 text-amber-800'
                                     : 'bg-gray-100 text-gray-700'
                             ]"
                         >
-                            {{ cycle.statut === 'actif' ? 'En cours' : (cycle.statut === 'brouillon' ? 'Brouillon' : 'Terminé') }}
+                            {{ !hasCycle ? 'En attente de cycle' : (displayCycle.statut === 'actif' ? 'En cours' : (displayCycle.statut === 'brouillon' ? 'Brouillon' : 'Terminé')) }}
                         </span>
                     </div>
 
                     <div class="flex items-center gap-2 flex-wrap">
+                        <template v-if="hasCycle">
+                            <Link
+                                v-if="canViewCycleParams"
+                                :href="`/cycles/${displayCycle.id}/parametres`"
+                                class="inline-flex items-center gap-2 px-4 py-2 border border-[#1B6B4A] text-[#1B6B4A] hover:bg-emerald-50 text-xs font-semibold rounded-lg transition-colors cursor-pointer self-start sm:self-auto"
+                            >
+                                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                </svg>
+                                <span>Voir les paramètres de création</span>
+                            </Link>
+                            <Link
+                                :href="`/cycles/${displayCycle.id}`"
+                                class="inline-flex items-center gap-2 px-4 py-2 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer self-start sm:self-auto"
+                            >
+                                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+                                </svg>
+                                <span>Ouvrir le tableau matriciel</span>
+                            </Link>
+                        </template>
                         <Link
-                            v-if="canViewCycleParams"
-                            :href="`/cycles/${cycle.id}/parametres`"
-                            class="inline-flex items-center gap-2 px-4 py-2 border border-[#1B6B4A] text-[#1B6B4A] hover:bg-emerald-50 text-xs font-semibold rounded-lg transition-colors cursor-pointer self-start sm:self-auto"
-                        >
-                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                            </svg>
-                            <span>Voir les paramètres de création</span>
-                        </Link>
-                        <Link
-                            :href="`/cycles/${cycle.id}`"
+                            v-else
+                            href="/cycles/create"
                             class="inline-flex items-center gap-2 px-4 py-2 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer self-start sm:self-auto"
                         >
                             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
                             </svg>
-                            <span>Ouvrir le tableau matriciel</span>
+                            <span>Créer un premier cycle</span>
                         </Link>
                     </div>
                 </div>
@@ -154,7 +168,7 @@
                             </svg>
                         </div>
                         <p class="text-2xl font-bold text-gray-900 mt-2">
-                            {{ formatMoney(cycle.encaisse) }} {{ deviseLabel }}
+                            {{ formatMoney(displayCycle.encaisse) }} {{ deviseLabel }}
                         </p>
                         <div class="w-full bg-gray-200 h-1.5 rounded-full mt-3 overflow-hidden">
                             <div
@@ -163,7 +177,7 @@
                             ></div>
                         </div>
                         <p class="text-xs text-gray-500 mt-2">
-                            sur {{ formatMoney(cycle.total_attendu) }} attendus · {{ cycle.membres_payes }} membres sur {{ cycle.total_membres }}
+                            sur {{ formatMoney(displayCycle.total_attendu) }} attendus · {{ displayCycle.membres_payes }} membres sur {{ displayCycle.total_membres }}
                         </p>
                     </div>
 
@@ -175,11 +189,11 @@
                             </svg>
                         </div>
                         <p class="text-2xl font-bold text-gray-900 mt-2">
-                            {{ cycle.cotisations_en_retard || 0 }}
+                            {{ displayCycle.cotisations_en_retard || 0 }}
                         </p>
                         <div class="h-1.5 mt-3"></div>
                         <p class="text-xs text-gray-500 mt-2">
-                            {{ formatMoney(cycle.montant_retard) }} {{ deviseLabel }} non réglés
+                            {{ formatMoney(displayCycle.montant_retard) }} {{ deviseLabel }} non réglés
                         </p>
                     </div>
 
@@ -191,11 +205,11 @@
                             </svg>
                         </div>
                         <p class="text-2xl font-bold text-gray-900 mt-2">
-                            {{ formatMoney(cycle.montant_penalite) }} {{ deviseLabel }}
+                            {{ formatMoney(displayCycle.montant_penalite) }} {{ deviseLabel }}
                         </p>
                         <div class="h-1.5 mt-3"></div>
                         <p class="text-xs text-gray-500 mt-2">
-                            {{ cycle.penalites_dues || 0 }} pénalité(s) due(s)
+                            {{ displayCycle.penalites_dues || 0 }} pénalité(s) due(s)
                         </p>
                     </div>
 
@@ -207,11 +221,11 @@
                             </svg>
                         </div>
                         <p class="text-2xl font-bold text-gray-900 mt-2">
-                            {{ formatMoney(cycle.cagnotte) }} {{ deviseLabel }}
+                            {{ formatMoney(displayCycle.cagnotte) }} {{ deviseLabel }}
                         </p>
                         <div class="h-1.5 mt-3"></div>
                         <p class="text-xs text-gray-500 mt-2">
-                            Moins {{ formatMoney(cycle.frais_gestion) }} de frais de gestion
+                            Moins {{ formatMoney(displayCycle.frais_gestion) }} de frais de gestion
                         </p>
                     </div>
                 </div>
@@ -268,13 +282,13 @@
                     <div class="md:col-span-5 bg-[#1B6B4A] text-white p-6 rounded-2xl flex flex-col justify-between min-h-[220px]">
                         <div>
                             <p class="text-xs font-medium text-emerald-100 uppercase tracking-wider">
-                                Bénéficiaire du tour {{ cycle.tour_actuel || 1 }}
+                                Bénéficiaire du tour {{ displayCycle.tour_actuel }}
                             </p>
                             <h2 class="text-2xl font-bold mt-2">
-                                {{ cycle.beneficiaire?.nom || 'Non défini' }}
+                                {{ displayCycle.beneficiaire?.nom || 'Non défini' }}
                             </h2>
                             <p class="text-sm text-emerald-100 mt-1">
-                                Rang {{ cycle.beneficiaire?.rang || 1 }} · reçoit la cagnotte après clôture du tour
+                                Rang {{ displayCycle.beneficiaire?.rang ?? '-' }} · reçoit la cagnotte après clôture du tour
                             </p>
                         </div>
 
@@ -286,7 +300,7 @@
                     <div class="md:col-span-7 bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
                         <h3 class="text-base font-bold text-gray-900 mb-4">Retards à relancer</h3>
 
-                        <div v-if="cycle.retards && cycle.retards.length > 0" class="overflow-x-auto">
+                        <div v-if="displayCycle.retards && displayCycle.retards.length > 0" class="overflow-x-auto">
                             <table class="w-full text-left text-sm">
                                 <thead>
                                     <tr class="text-gray-400 text-xs border-b border-gray-100">
@@ -298,7 +312,7 @@
                                 </thead>
                                 <tbody class="divide-y divide-gray-50">
                                     <tr
-                                        v-for="(item, index) in cycle.retards"
+                                        v-for="(item, index) in displayCycle.retards"
                                         :key="index"
                                         class="text-gray-800"
                                     >
@@ -318,25 +332,6 @@
                             Aucune cotisation en retard sur ce tour.
                         </div>
                     </div>
-                </div>
-            </div>
-
-            <!-- État si aucun cycle en base -->
-            <div v-else-if="canViewCycles" class="bg-white rounded-2xl border border-gray-100 shadow-sm p-12 text-center space-y-4">
-                <h2 class="text-xl font-bold text-gray-900">Bienvenue sur votre gestionnaire de tontine</h2>
-                <p class="text-sm text-gray-500 max-w-md mx-auto">
-                    Aucun cycle n'a été créé pour le moment. Créez un cycle pour commencer le suivi de votre tontine.
-                </p>
-                <div>
-                    <Link
-                        href="/cycles/create"
-                        class="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
-                    >
-                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-                        </svg>
-                        <span>Créer un premier cycle</span>
-                    </Link>
                 </div>
             </div>
 
@@ -432,6 +427,29 @@ function onCycleChange(newCycleId) {
 function asArray(value) {
     return Array.isArray(value) ? value : []
 }
+
+const hasCycle = computed(() => Boolean(props.cycle))
+
+const displayCycle = computed(() => props.cycle ?? {
+    id: null,
+    libelle: '',
+    tour_actuel: 0,
+    total_tours: 0,
+    date_echeance: null,
+    statut: null,
+    encaisse: 0,
+    total_attendu: 0,
+    membres_payes: 0,
+    total_membres: 0,
+    cotisations_en_retard: 0,
+    montant_retard: 0,
+    montant_penalite: 0,
+    penalites_dues: 0,
+    cagnotte: 0,
+    frais_gestion: 0,
+    beneficiaire: null,
+    retards: [],
+})
 
 const deviseLabel = computed(() => props.cycle?.devise_symbole || 'FCFA')
 

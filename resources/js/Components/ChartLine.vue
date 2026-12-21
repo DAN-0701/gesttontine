@@ -21,7 +21,7 @@
                     :x2="width - padding.right"
                     :y1="tick.y"
                     :y2="tick.y"
-                    stroke="#E5E7EB"
+                    stroke="#E8EDF0"
                     stroke-width="1"
                 />
                 <text
@@ -29,25 +29,25 @@
                     :y="tick.y + 4"
                     text-anchor="end"
                     font-size="10"
-                    fill="#6B7280"
+                    fill="#64748B"
                 >
                     {{ formatCompact(tick.value) }}
                 </text>
             </g>
 
-            <polygon v-if="areaPoints" :points="areaPoints" :fill="`url(#${gradientId})`" />
-            <polyline
-                v-if="linePoints"
-                :points="linePoints"
+            <path v-if="areaPath" :d="areaPath" :fill="`url(#${gradientId})`" />
+            <path
+                v-if="linePath"
+                :d="linePath"
                 fill="none"
                 :stroke="color"
-                stroke-width="2.5"
+                stroke-width="3"
                 stroke-linecap="round"
                 stroke-linejoin="round"
             />
 
             <g v-for="(point, index) in points" :key="point.key ?? index">
-                <circle :cx="point.x" :cy="point.y" r="3.5" :fill="color">
+                <circle :cx="point.x" :cy="point.y" r="4" fill="white" :stroke="color" stroke-width="2.5">
                     <title>{{ point.tooltip }}</title>
                 </circle>
                 <text
@@ -56,7 +56,7 @@
                     :y="height - padding.bottom + 18"
                     text-anchor="middle"
                     font-size="10"
-                    fill="#6B7280"
+                    fill="#64748B"
                 >
                     {{ point.label }}
                 </text>
@@ -93,25 +93,31 @@ const safeItems = computed(() =>
 )
 
 const maxValue = computed(() =>
-    Math.max(1, ...safeItems.value.map((item) => Number(item.value || item.total || 0))),
+    Math.max(0, ...safeItems.value.map((item) => Number(item.value || item.total || 0))),
 )
 
 const usableHeight = computed(() => props.height - padding.top - padding.bottom)
 const usableWidth = computed(() => width - padding.left - padding.right)
-const labelStep = computed(() => Math.ceil(safeItems.value.length / 12))
+const labelStep = computed(() => Math.ceil(safeItems.value.length / 8))
+const scaleMax = computed(() => {
+    if (maxValue.value <= 0) return 1
+    return niceStep(maxValue.value / 4) * 4
+})
 
 const ticks = computed(() =>
-    [0, 0.25, 0.5, 0.75, 1].map((fraction) => ({
-        value: maxValue.value * fraction,
-        y: padding.top + usableHeight.value * (1 - fraction),
+    [0, 1, 2, 3, 4].map((index) => ({
+        value: (scaleMax.value / 4) * index,
+        y: padding.top + usableHeight.value * (1 - index / 4),
     })),
 )
 
 const points = computed(() =>
     safeItems.value.map((item, index) => {
         const value = Number(item.value || item.total || 0)
-        const x = padding.left + (index * usableWidth.value) / Math.max(1, safeItems.value.length - 1)
-        const y = padding.top + usableHeight.value - (value / maxValue.value) * usableHeight.value
+        const x = safeItems.value.length === 1
+            ? padding.left + usableWidth.value / 2
+            : padding.left + (index * usableWidth.value) / Math.max(1, safeItems.value.length - 1)
+        const y = padding.top + usableHeight.value - (value / scaleMax.value) * usableHeight.value
         const formatted = formatValue(value)
         const details = [item.tooltip, item.caption]
             .filter(Boolean)
@@ -123,23 +129,51 @@ const points = computed(() =>
             key: item.key ?? index,
             x,
             y,
-            label: item.axisLabel ?? item.tooltip ?? item.label,
+            label: item.label ?? item.axisLabel ?? item.tooltip,
             tooltip: details ? `${titre}${formatted} · ${details}` : `${titre}${formatted}`,
         }
     }),
 )
 
-const linePoints = computed(() => points.value.map((point) => `${point.x},${point.y}`).join(' '))
+const linePath = computed(() => smoothPath(points.value))
 
-const areaPoints = computed(() => {
+const areaPath = computed(() => {
     if (!points.value.length) return ''
     const baseY = padding.top + usableHeight.value
-    return `${padding.left},${baseY} ${linePoints.value} ${width - padding.right},${baseY}`
+    const first = points.value[0]
+    const last = points.value[points.value.length - 1]
+    return `${linePath.value} L ${last.x},${baseY} L ${first.x},${baseY} Z`
 })
 
 function shouldShowLabel(index) {
-    if (safeItems.value.length <= 12) return true
+    if (safeItems.value.length <= 8) return true
     return index % labelStep.value === 0 || index === safeItems.value.length - 1
+}
+
+function smoothPath(pathPoints) {
+    if (!pathPoints.length) return ''
+    if (pathPoints.length === 1) return `M ${pathPoints[0].x},${pathPoints[0].y}`
+
+    return pathPoints.reduce((path, point, index) => {
+        if (index === 0) return `M ${point.x},${point.y}`
+
+        const previous = pathPoints[index - 1]
+        const beforePrevious = pathPoints[index - 2] || previous
+        const next = pathPoints[index + 1] || point
+        const control1X = previous.x + (point.x - beforePrevious.x) / 6
+        const control1Y = previous.y + (point.y - beforePrevious.y) / 6
+        const control2X = point.x - (next.x - previous.x) / 6
+        const control2Y = point.y - (next.y - previous.y) / 6
+
+        return `${path} C ${control1X},${control1Y} ${control2X},${control2Y} ${point.x},${point.y}`
+    }, '')
+}
+
+function niceStep(value) {
+    const magnitude = 10 ** Math.floor(Math.log10(value))
+    const normalized = value / magnitude
+    const rounded = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10
+    return rounded * magnitude
 }
 
 function formatValue(value) {
@@ -156,6 +190,6 @@ function formatCompact(value) {
     if (number >= 1000) {
         return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(number / 1000)} k`
     }
-    return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(number)
+    return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: number < 1 ? 1 : 0 }).format(number)
 }
 </script>

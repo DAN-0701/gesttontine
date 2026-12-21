@@ -24,6 +24,10 @@
                         <span class="text-gray-500">Email</span>
                         <span class="font-semibold text-gray-800">{{ souscription.email }}</span>
                     </div>
+                    <div v-if="moyenPaiement" class="flex justify-between">
+                        <span class="text-gray-500">Moyen de paiement</span>
+                        <span class="font-semibold text-gray-800">{{ moyenPaiement.nom_paiement }}</span>
+                    </div>
                     <div class="flex justify-between pt-2 border-t border-gray-200">
                         <span class="text-gray-700 font-bold">Montant à payer</span>
                         <span class="text-lg font-extrabold text-[#1B6B4A]">{{ formatMontant(montantAPayer) }} FCFA</span>
@@ -67,6 +71,7 @@ import { Link, router } from '@inertiajs/vue3'
 
 const props = defineProps({
     souscription: Object,
+    moyenPaiement: { type: Object, default: null },
 })
 
 const processing = ref(false)

@@ -3,7 +3,7 @@
         <div v-if="total > 0" class="flex flex-col sm:flex-row items-center gap-6">
             <svg viewBox="0 0 140 140" class="w-36 h-36 shrink-0" role="img" :aria-label="ariaLabel">
                 <title>{{ ariaLabel }}</title>
-                <circle cx="70" cy="70" r="54" fill="none" stroke="#F3F4F6" stroke-width="18" />
+                <circle cx="70" cy="70" r="54" fill="none" stroke="#EEF2F4" stroke-width="15" />
                 <circle
                     v-for="segment in segments"
                     :key="segment.label"
@@ -12,26 +12,27 @@
                     r="54"
                     fill="none"
                     :stroke="segment.color"
-                    stroke-width="18"
+                    stroke-width="15"
+                    stroke-linecap="round"
                     :stroke-dasharray="`${segment.length} ${circumference}`"
                     :stroke-dashoffset="segment.offset"
                     transform="rotate(-90 70 70)"
                 >
                     <title>{{ segment.tooltip }}</title>
                 </circle>
-                <text x="70" y="66" text-anchor="middle" font-size="11" fill="#6B7280">{{ centerLabel }}</text>
-                <text x="70" y="82" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">
+                <text x="70" y="65" text-anchor="middle" font-size="10" font-weight="500" fill="#64748B">{{ centerLabel }}</text>
+                <text x="70" y="83" text-anchor="middle" font-size="16" font-weight="700" fill="#0F172A">
                     {{ formatCompact(total) }}
                 </text>
             </svg>
 
-            <div class="w-full space-y-2">
-                <div v-for="segment in segments" :key="segment.label" class="flex items-center justify-between gap-3 text-xs">
-                    <span class="inline-flex min-w-0 items-center gap-2 text-gray-600">
+            <div class="w-full space-y-1">
+                <div v-for="segment in segments" :key="segment.label" class="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-gray-50">
+                    <span class="inline-flex min-w-0 items-center gap-2 text-slate-600">
                         <span class="w-2.5 h-2.5 shrink-0 rounded-full" :style="{ backgroundColor: segment.color }"></span>
                         <span class="truncate">{{ segment.label }}</span>
                     </span>
-                    <span class="shrink-0 font-semibold text-gray-900">
+                    <span class="shrink-0 font-semibold text-slate-800">
                         {{ formatValue(segment.value) }} · {{ formatPercent(segment.value) }}
                     </span>
                 </div>
@@ -102,7 +103,7 @@ function formatCompact(value) {
     if (number >= 1000) {
         return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(number / 1000)} k`
     }
-    return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(number)
+    return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: number < 1 ? 1 : 0 }).format(number)
 }
 
 function formatPercent(value) {

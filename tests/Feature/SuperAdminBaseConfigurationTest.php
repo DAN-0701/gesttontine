@@ -77,6 +77,46 @@ class SuperAdminBaseConfigurationTest extends TestCase
                 }));
     }
 
+    public function test_le_tableau_superadmin_des_types_de_pieces_n_affiche_pas_les_types_locaux(): void
+    {
+        $associationId = DB::table('associations')->insertGetId([
+            'nom' => 'Association avec types personnalisés',
+            'statut' => 'en_activite',
+        ]);
+        $codePiecePartage = 'PIECE_PARTAGEE_TEST';
+        $globalPieceId = DB::table('types_pieces_identite')->insertGetId([
+            'association_id' => null,
+            'code_piece' => $codePiecePartage,
+            'nom_piece' => 'Type global',
+            'statut' => true,
+        ]);
+        $localPiecePartageeId = DB::table('types_pieces_identite')->insertGetId([
+            'association_id' => $associationId,
+            'code_piece' => $codePiecePartage,
+            'nom_piece' => 'Copie locale désactivée',
+            'statut' => false,
+        ]);
+        $localPieceId = DB::table('types_pieces_identite')->insertGetId([
+            'association_id' => $associationId,
+            'code_piece' => 'PIECE_LOCALE_TEST',
+            'nom_piece' => 'Type propre à l’association',
+            'statut' => true,
+        ]);
+
+        $this->actingAs($this->superAdmin(), 'web')
+            ->get('/super-admin/types-pieces')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('SuperAdmin/TypesPieces/Index')
+                ->where('pieces', function ($pieces) use ($globalPieceId, $localPiecePartageeId, $localPieceId) {
+                    $ids = collect($pieces)->pluck('id')->map(fn ($id) => (int) $id);
+
+                    return $ids->contains($globalPieceId)
+                        && ! $ids->contains($localPiecePartageeId)
+                        && ! $ids->contains($localPieceId);
+                }));
+    }
+
     public function test_les_sous_menus_de_configuration_ouvrent_leur_referentiel(): void
     {
         $superAdmin = $this->superAdmin();

@@ -2,10 +2,13 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class SecurityPhase1HttpTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_landing_login_page_still_loads(): void
     {
         $this->get('/login')->assertOk();

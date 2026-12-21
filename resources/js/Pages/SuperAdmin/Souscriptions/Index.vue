@@ -6,13 +6,6 @@
                     <h1 class="text-2xl font-extrabold text-gray-900">Souscriptions vendues</h1>
                     <p class="text-sm text-gray-500 mt-1">Suivez les souscriptions d'abonnement et bloquez/réactivez une souscription (et l'association liée) si nécessaire. La gestion des clés se fait dans le menu Clés d'accès.</p>
                 </div>
-                <button
-                    type="button"
-                    @click="openModal"
-                    class="px-4 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145238] text-white text-sm font-bold shadow-sm transition-colors cursor-pointer"
-                >
-                    + Enregistrer une souscription
-                </button>
             </div>
 
             <div class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
@@ -85,6 +78,14 @@
                                 <td class="px-4 py-3 text-right">
                                     <div class="flex justify-end gap-2">
                                         <button
+                                            v-if="sub.statut === 'en_attente' && sub.moyen_paiement?.code_paiement === 'MAIN_EN_MAIN'"
+                                            type="button"
+                                            @click="validerMainEnMain(sub)"
+                                            class="px-2.5 py-1 rounded-lg bg-[#1B6B4A] text-white hover:bg-[#145238] text-xs font-bold cursor-pointer"
+                                        >
+                                            Valider l'encaissement
+                                        </button>
+                                        <button
                                             v-if="sub.statut !== 'annule'"
                                             type="button"
                                             @click="bloquerSouscription(sub)"
@@ -125,74 +126,6 @@
             </div>
         </div>
 
-        <!-- Modal Enregistrement Souscription (en entreprise) -->
-        <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-            <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 sm:p-8 relative">
-                <button
-                    type="button"
-                    @click="showModal = false"
-                    class="absolute top-4 right-4 text-gray-400 hover:text-gray-600 cursor-pointer"
-                >
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-
-                <div class="mb-5">
-                    <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#1B6B4A]/10 text-[#1B6B4A] text-xs font-bold mb-2">Souscription en entreprise</span>
-                    <h3 class="text-xl font-extrabold text-gray-900">Enregistrer une souscription</h3>
-                    <p v-if="selectedPack" class="text-sm text-gray-600 mt-1">
-                        Montant à encaisser : <strong class="text-[#1B6B4A]">{{ formatMontant(selectedPack.montant) }} FCFA</strong>
-                        ({{ selectedPack.duree_mois }} mois)
-                    </p>
-                </div>
-
-                <form @submit.prevent="submitSouscription" class="space-y-4">
-                    <div>
-                        <label class="block text-xs font-bold text-gray-700 mb-1">Formule d'abonnement *</label>
-                        <select
-                            v-model="form.abonnement_id"
-                            required
-                            class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]"
-                        >
-                            <option v-for="pack in abonnements" :key="pack.id" :value="pack.id">
-                                {{ pack.nom }} — {{ formatMontant(pack.montant) }} FCFA ({{ pack.duree_mois }} mois)
-                            </option>
-                        </select>
-                    </div>
-
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">Nom *</label>
-                            <input v-model="form.nom" type="text" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]" placeholder="Ex: Dupont" />
-                        </div>
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 mb-1">Prénom *</label>
-                            <input v-model="form.prenom" type="text" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]" placeholder="Ex: Jean" />
-                        </div>
-                    </div>
-
-                    <div>
-                        <label class="block text-xs font-bold text-gray-700 mb-1">Email *</label>
-                        <input v-model="form.email" type="email" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]" placeholder="jean.dupont@email.com" />
-                        <p class="text-[11px] text-gray-500 mt-1">La clé d'accès générée sera envoyée à cette adresse.</p>
-                    </div>
-
-                    <div>
-                        <label class="block text-xs font-bold text-gray-700 mb-1">Téléphone *</label>
-                        <input v-model="form.telephone" type="text" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]" placeholder="+237 6XX XXX XXX" />
-                    </div>
-
-                    <div class="pt-2 flex items-center justify-end gap-3">
-                        <button type="button" @click="showModal = false" class="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer">
-                            Annuler
-                        </button>
-                        <button type="submit" :disabled="form.processing" class="px-5 py-2.5 rounded-lg bg-[#1B6B4A] hover:bg-[#145238] text-white text-sm font-bold disabled:opacity-50 cursor-pointer">
-                            {{ form.processing ? 'Enregistrement...' : 'Valider et générer la clé' }}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-
         <ConfirmModal
             :show="confirmState.show"
             :title="confirmState.title"
@@ -207,7 +140,7 @@
 
 <script setup>
 import { ref, computed } from 'vue'
-import { router, useForm } from '@inertiajs/vue3'
+import { router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
 import Pagination from '@/Components/Pagination.vue'
@@ -217,10 +150,15 @@ const props = defineProps({
         type: [Array, Object],
         default: () => [],
     },
-    abonnements: {
-        type: Array,
-        default: () => [],
-    },
+})
+
+const confirmState = ref({
+    show: false,
+    title: '',
+    message: '',
+    confirmText: 'Confirmer',
+    isDanger: false,
+    action: null,
 })
 
 const souscriptionsList = computed(() =>
@@ -232,36 +170,6 @@ function changePerPage(value) {
         preserveState: true,
         preserveScroll: true,
         replace: true,
-    })
-}
-
-const showModal = ref(false)
-const confirmState = ref({ show: false, title: '', message: '', confirmText: 'Confirmer', isDanger: false, action: null })
-const form = useForm({
-    abonnement_id: '',
-    nom: '',
-    prenom: '',
-    email: '',
-    telephone: '',
-})
-
-const selectedPack = computed(() => {
-    return (props.abonnements || []).find(p => p.id === form.abonnement_id) || null
-})
-
-function openModal() {
-    form.reset()
-    form.abonnement_id = props.abonnements?.[0]?.id || ''
-    showModal.value = true
-}
-
-function submitSouscription() {
-    form.post('/super-admin/souscriptions', {
-        preserveScroll: true,
-        onSuccess: () => {
-            showModal.value = false
-            form.reset()
-        },
     })
 }
 
@@ -303,6 +211,16 @@ function reactiverSouscription(sub) {
         confirmText: 'Réactiver',
         isDanger: false,
         action: () => router.post(`/super-admin/souscriptions/${sub.id}/reactiver`, {}, { preserveScroll: true }),
+    })
+}
+
+function validerMainEnMain(sub) {
+    askConfirm({
+        title: "Valider l'encaissement",
+        message: "Confirmer que le montant a été reçu en main propre ? Une clé d'accès sera générée et envoyée par email au souscripteur.",
+        confirmText: 'Valider',
+        isDanger: false,
+        action: () => router.post(`/super-admin/souscriptions/${sub.id}/valider-main-en-main`, {}, { preserveScroll: true }),
     })
 }
 </script>

@@ -150,10 +150,27 @@ class ImportMembresAuditTest extends TestCase
         $response = $this->actingAs($admin, 'web')->get('/members/template');
 
         $response->assertSuccessful();
+        $response->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        $response->assertHeader('content-disposition', 'attachment; filename=modele_import_membres.xlsx');
 
-        $contenu = $response->streamedContent();
-        $this->assertStringContainsString('type_piece_identite', $contenu);
-        $this->assertStringContainsString('numero_piece_identite', $contenu);
+        $temporaryFile = $response->baseResponse->getFile()->getPathname();
+        $archive = new \ZipArchive;
+        $opened = $archive->open($temporaryFile);
+
+        try {
+            $this->assertSame(true, $opened);
+            $worksheet = $archive->getFromName('xl/worksheets/sheet1.xml');
+            $this->assertNotFalse($worksheet);
+            $this->assertStringContainsString('<t xml:space="preserve">type_piece_identite</t>', $worksheet);
+            $this->assertStringContainsString('<t xml:space="preserve">numero_piece_identite</t>', $worksheet);
+        } finally {
+            if ($opened === true) {
+                $archive->close();
+            }
+            if (is_file($temporaryFile)) {
+                unlink($temporaryFile);
+            }
+        }
     }
 
     public function test_le_journal_association_ne_montre_que_les_modifications_de_son_association(): void

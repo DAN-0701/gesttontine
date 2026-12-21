@@ -39,7 +39,18 @@
 
             <!-- Abonnement en cours -->
             <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs p-5">
-                <h2 class="text-sm font-bold text-gray-900 mb-3">Formule en cours</h2>
+                <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+                    <h2 class="text-sm font-bold text-gray-900">Formule en cours</h2>
+                    <button
+                        v-if="courant && courant.abonnement && canRenew"
+                        type="button"
+                        :disabled="enCours"
+                        @click="choisirFormule(courant.abonnement)"
+                        class="px-4 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#155A3E] disabled:opacity-60 text-white text-xs font-bold cursor-pointer shadow-xs"
+                    >
+                        Renouveler mon abonnement
+                    </button>
+                </div>
 
                 <div v-if="courant" class="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div>
@@ -118,8 +129,16 @@
                     </div>
                 </div>
 
+                <div v-if="canRenew" class="mt-5 max-w-sm">
+                    <label class="block text-xs font-bold text-gray-700 mb-1">Moyen de paiement</label>
+                    <select v-model="moyenPaiementId" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]">
+                        <option v-for="moyen in moyensPaiement" :key="moyen.id" :value="moyen.id">{{ moyen.nom_paiement }}</option>
+                    </select>
+                    <p class="text-[11px] text-gray-500 mt-1">Choisissez le moyen de paiement utilisé pour régler l'abonnement.</p>
+                </div>
+
                 <p v-if="!canRenew" class="mt-3 text-xs text-gray-500">
-                    Vous pouvez consulter l’abonnement, mais vous n’avez pas la permission de renouveler ou de changer la formule.
+                    Vous pouvez consulter l'abonnement, mais vous n'avez pas la permission de renouveler ou de changer la formule.
                 </p>
                 <p v-if="errorMessage" class="mt-3 text-xs font-semibold text-red-600">{{ errorMessage }}</p>
             </div>
@@ -178,6 +197,46 @@
                     />
                 </div>
             </div>
+
+            <!-- Paiements & Justificatifs -->
+            <div v-if="paiements && paiements.length > 0" class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+                <div class="px-5 py-4 border-b border-gray-100">
+                    <h2 class="text-sm font-bold text-gray-900">Paiements & Justificatifs</h2>
+                    <p class="text-[11px] text-gray-500 mt-0.5">Téléchargez ou imprimez vos reçus de renouvellement et de souscription.</p>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs text-gray-700">
+                        <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
+                            <tr>
+                                <th class="p-3.5">Référence</th>
+                                <th class="p-3.5">Formule</th>
+                                <th class="p-3.5">Moyen de paiement</th>
+                                <th class="p-3.5">Montant</th>
+                                <th class="p-3.5">Date</th>
+                                <th class="p-3.5 text-right">Justificatif</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-100 font-medium">
+                            <tr v-for="p in paiements" :key="p.id" class="hover:bg-gray-50">
+                                <td class="p-3.5 font-mono text-[11px] font-bold text-gray-900">{{ p.reference_paiement }}</td>
+                                <td class="p-3.5 font-bold text-gray-900">{{ p.abonnement?.nom || '-' }}</td>
+                                <td class="p-3.5 text-gray-600">{{ p.moyen_paiement?.nom_paiement || 'En ligne' }}</td>
+                                <td class="p-3.5 font-bold text-[#1B6B4A]">{{ formatMontant(p.montant_paye) }}</td>
+                                <td class="p-3.5 text-gray-600">{{ formatDateFr(p.date_souscription || p.created_at) }}</td>
+                                <td class="p-3.5 text-right">
+                                    <a
+                                        :href="`/mon-abonnement/justificatif/${p.id}`"
+                                        target="_blank"
+                                        class="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-[#1B6B4A] text-[#1B6B4A] hover:bg-[#1B6B4A] hover:text-white text-[11px] font-bold transition-colors"
+                                    >
+                                        Justificatif
+                                    </a>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
             <ConfirmModal :show="confirmState.show" :title="confirmState.title" :message="confirmState.message" :confirm-text="confirmState.confirmText" :is-danger="confirmState.isDanger" @confirm="confirmAction" @cancel="confirmState.show = false" />
             <AlertModal :show="alertState.show" :title="alertState.title" :message="alertState.message" :is-danger="alertState.isDanger" @close="alertState.show = false" />
         </div>
@@ -198,7 +257,9 @@ const props = defineProps({
     courant: { type: Object, default: null },
     joursRestants: { type: Number, default: null },
     historique: { type: [Array, Object], default: () => [] },
+    paiements: { type: Array, default: () => [] },
     abonnements: { type: Array, default: () => [] },
+    moyensPaiement: { type: Array, default: () => [] },
     canRenew: { type: Boolean, default: false },
 })
 
@@ -221,6 +282,7 @@ function askConfirm({title,message,confirmText='Confirmer',isDanger=false,action
 function confirmAction(){ const action=confirmState.value.action; confirmState.value.show=false; if(action) action() }
 function showAlert(message,{title='Information',isDanger=false}={}){ alertState.value={show:true,title,message,isDanger} }
 const errorMessage = ref('')
+const moyenPaiementId = ref(props.moyensPaiement?.[0]?.id ?? null)
 
 const estSuspendue = computed(() => props.association?.statut === 'suspendue')
 const estExpire = computed(() => props.joursRestants !== null && props.joursRestants < 0)
@@ -273,7 +335,7 @@ async function lancerSouscription(plan) {
                 'X-Requested-With': 'XMLHttpRequest',
                 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
             },
-            body: JSON.stringify({ abonnement_id: plan.id }),
+            body: JSON.stringify({ abonnement_id: plan.id, moyen_paiement_id: moyenPaiementId.value }),
         })
 
         const data = await response.json().catch(() => ({}))

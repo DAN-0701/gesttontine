@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Modules\Abonnement\Services\AssociationSubscriptionAccessService;
 use Modules\Association\Models\AuditLog;
@@ -89,16 +90,40 @@ class user extends Controller
             })
             ->values();
 
-        $statutsUsers = StatutUser::withoutGlobalScopes()->where(function ($q) use ($authUser) {
-            $q->where('association_id', $authUser?->effectiveAssociationId())
-                ->orWhereNull('association_id');
-        })->orderByRaw('association_id IS NULL')->get()->unique('code_statut')->values()
-            ->map(function ($statut) use ($authUser) {
-                $statut->peut_modifier = (int) $statut->association_id === (int) $authUser?->effectiveAssociationId()
-                    && $statut->association_id !== null;
-
-                return $statut;
-            });
+        $assocId = $authUser?->effectiveAssociationId();
+        $allStatuts = StatutUser::withoutGlobalScopes()->where(function ($q) use ($assocId) {
+            $q->where('association_id', $assocId)->orWhereNull('association_id');
+        })->orderBy('id')->get();
+        $globals = $allStatuts->whereNull('association_id')->values();
+        $locals = $allStatuts->whereNotNull('association_id')->keyBy('code_statut');
+        $statutsUsers = collect();
+        foreach ($globals as $global) {
+            $local = $locals->get($global->code_statut);
+            $effective = clone $global;
+            $effective->id = $local ? $local->id : $global->id;
+            $effective->source_id = $global->id;
+            $effective->override_id = $local?->id;
+            $effective->actif = $global->actif ? ($local ? (bool) $local->actif : (bool) $global->actif) : false;
+            $effective->description_statut = $local && $local->description_statut ? $local->description_statut : $global->description_statut;
+            $effective->peut_modifier = false;
+            $effective->peut_toggle = (bool) $global->actif;
+            $effective->est_global = true;
+            $effective->global_actif = (bool) $global->actif;
+            $effective->personnalise = (bool) $local;
+            $statutsUsers->push($effective);
+        }
+        foreach ($locals as $code => $local) {
+            if ($globals->firstWhere('code_statut', $code)) {
+                continue;
+            }
+            $local->peut_modifier = (int) $local->association_id === (int) $assocId;
+            $local->peut_toggle = (int) $local->association_id === (int) $assocId;
+            $local->est_global = false;
+            $local->global_actif = true;
+            $local->personnalise = true;
+            $statutsUsers->push($local);
+        }
+        $statutsUsers = $statutsUsers->values();
 
         $membres = members::where('statut', 'actif')->get()->map(fn ($m) => [
             'id' => $m->id,
@@ -629,7 +654,7 @@ class user extends Controller
                     }
                 }),
             ],
-            'password' => 'required|min:8',
+            'password' => ['required', 'string', Password::min(10)->mixedCase()->numbers()->symbols()],
             'old_password' => 'nullable|string',
         ]);
 
@@ -693,7 +718,7 @@ class user extends Controller
         $data = $request->validate([
             'name' => 'required|string',
             'email' => 'required|email|unique:users,email,'.$user->id,
-            'password' => 'nullable|string|min:8',
+            'password' => ['nullable', 'string', Password::min(10)->mixedCase()->numbers()->symbols()],
             'old_password' => 'nullable|string',
         ]);
 
@@ -810,11 +835,19 @@ class user extends Controller
 
         $data = $request->validate([
             'old_password' => 'required|string',
-            'password' => 'required|string|min:8|confirmed',
+            'password' => [
+                'required',
+                'string',
+                Password::min(10)->mixedCase()->numbers()->symbols(),
+                'confirmed',
+            ],
         ], [
             'old_password.required' => 'L\'ancien mot de passe est obligatoire.',
             'password.required' => 'Le nouveau mot de passe est obligatoire.',
-            'password.min' => 'Le nouveau mot de passe doit contenir au moins 8 caractères.',
+            'password.min' => 'Le nouveau mot de passe doit contenir au moins 10 caractères.',
+            'password.mixed' => 'Le nouveau mot de passe doit contenir au moins une majuscule et une minuscule.',
+            'password.numbers' => 'Le nouveau mot de passe doit contenir au moins un chiffre.',
+            'password.symbols' => 'Le nouveau mot de passe doit contenir au moins un caractère spécial.',
             'password.confirmed' => 'La confirmation du nouveau mot de passe ne correspond pas.',
         ]);
 

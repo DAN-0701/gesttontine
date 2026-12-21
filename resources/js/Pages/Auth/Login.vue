@@ -31,6 +31,10 @@
                         {{ errorMessage }}
                     </div>
 
+                    <div v-if="page.props.flash?.success" class="mb-5 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800 font-medium">
+                        {{ page.props.flash.success }}
+                    </div>
+
                     <div v-if="page.props.flash?.error" class="mb-5 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
                         {{ page.props.flash.error }}
                     </div>

@@ -6,7 +6,7 @@
                 <div>
                     <h1 class="text-2xl font-black text-gray-900">Types de Pièces d'Identité Plateforme</h1>
                     <p class="text-xs text-gray-500 mt-1">
-                        Définissez les pièces de base applicables à toutes les associations et supervisez les pièces créées par les différentes associations.
+                        Gérez les types de pièces globaux applicables à toutes les associations.
                     </p>
                 </div>
 
@@ -28,7 +28,6 @@
                                 <th class="p-3.5">Code</th>
                                 <th class="p-3.5">Nom de la pièce</th>
                                 <th class="p-3.5">Description</th>
-                                <th class="p-3.5">Association / Périmètre</th>
                                 <th class="p-3.5 text-center">Statut</th>
                                 <th class="p-3.5 text-right">Actions</th>
                             </tr>
@@ -38,14 +37,6 @@
                                 <td class="p-3.5 font-mono font-bold text-gray-900">{{ p.code_piece }}</td>
                                 <td class="p-3.5 font-semibold text-gray-900">{{ p.nom_piece }}</td>
                                 <td class="p-3.5 text-gray-500">{{ p.description || '—' }}</td>
-                                <td class="p-3.5">
-                                    <span v-if="!p.association_id" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
-                                        De base (Toutes les associations)
-                                    </span>
-                                    <span v-else class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800">
-                                        {{ p.association?.nom || 'Association #' + p.association_id }}
-                                    </span>
-                                </td>
                                 <td class="p-3.5 text-center">
                                     <span :class="[
                                         'px-2 py-0.5 rounded-full text-[10px] font-bold',
@@ -73,7 +64,7 @@
                                 </td>
                             </tr>
                             <tr v-if="!pieces || pieces.length === 0">
-                                <td colspan="6" class="p-8 text-center text-gray-400">
+                                <td colspan="5" class="p-8 text-center text-gray-400">
                                     Aucun type de pièce enregistré.
                                 </td>
                             </tr>

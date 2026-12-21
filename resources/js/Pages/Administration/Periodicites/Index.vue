@@ -4,7 +4,7 @@
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h1 class="text-2xl font-black text-gray-900">Périodicités des Cycles</h1>
-                    <p class="text-xs text-gray-500 mt-1">Configurez les cadences de cotisations utilisables dans vos cycles.</p>
+                    <p class="text-xs text-gray-500 mt-1">Configurez les cadences de cotisation. Les périodicités de base sont fournies par la plateforme : vous pouvez les activer/désactiver pour votre association, et créer vos propres périodicités personnalisées.</p>
                 </div>
 
                 <button
@@ -36,12 +36,19 @@
                                 <td class="p-3.5">{{ p.description }}</td>
                                 <td class="p-3.5 font-mono">{{ p.duree_jours }} jours</td>
                                 <td class="p-3.5">
-                                    <span :class="[
-                                        'px-2 py-0.5 rounded-full text-[10px] font-bold',
-                                        p.association_id ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-700'
-                                    ]">
-                                        {{ p.association_id ? 'Personnalisée' : 'Standard' }}
-                                    </span>
+                                    <div class="flex flex-col items-start gap-1">
+                                        <span :class="[
+                                            'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                                            (!p.est_global ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-700')
+                                        ]">
+                                            {{ (p.est_global ? 'Base plateforme' : 'Personnalisée (association)') }}
+                                        </span>
+                                        <span v-if="p.est_global" class="text-[10px] text-gray-400">
+                                            <span v-if="p.global_actif === false">Désactivée par la plateforme (indisponible)</span>
+                                            <span v-else>Gérée par la plateforme (activable/désactivable pour votre association)</span>
+                                        </span>
+                                        <span v-if="p.est_global && p.personnalise" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-800">Personnalisé pour cette association</span>
+                                    </div>
                                 </td>
                                 <td class="p-3.5 text-center">
                                     <span :class="[
@@ -52,8 +59,9 @@
                                     </span>
                                 </td>
                                 <td class="p-3.5 text-right">
-                                    <div v-if="p.peut_modifier && can('modifier_periodicite')" class="inline-flex items-center gap-2">
+                                    <div v-if="can('modifier_periodicite')" class="inline-flex items-center gap-2">
                                         <button
+                                            v-if="p.peut_modifier"
                                             type="button"
                                             @click="openModifier(p)"
                                             class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
@@ -61,16 +69,24 @@
                                             Modifier
                                         </button>
                                         <button
+                                            v-else-if="p.est_global && p.global_actif !== false && can('modifier_periodicite')"
+                                            type="button"
+                                            @click="openModifier(p)"
+                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-emerald-50 cursor-pointer"
+                                        >
+                                            Personnaliser
+                                        </button>
+                                        <button
                                             type="button"
                                             @click="toggleStatut(p)"
-                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
+                                            :disabled="p.global_actif === false"
+                                            :class="p.global_actif === false ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-50 cursor-pointer'"
+                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200"
                                         >
                                             {{ p.actif ? 'Désactiver' : 'Activer' }}
                                         </button>
                                     </div>
-                                    <span v-else class="text-[10px] text-gray-400">
-                                        {{ p.peut_modifier ? 'Action non autorisée' : 'Gérée par la plateforme' }}
-                                    </span>
+                                    <span v-else class="text-[10px] text-gray-400">Action non autorisée</span>
                                 </td>
                             </tr>
                             <tr v-if="!periodicites || periodicites.length === 0">

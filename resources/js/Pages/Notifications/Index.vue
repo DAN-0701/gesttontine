@@ -133,6 +133,9 @@ const layout = computed(() => {
 
 const search = ref(props.filters?.search || '')
 const etat = ref(props.filters?.etat || '')
+const notificationsPagePath = computed(() =>
+    page.props.auth?.user?.is_super_admin ? '/super-admin/notifications' : '/notifications/liste'
+)
 
 function formatDate(value) {
     if (!value) return ''
@@ -144,7 +147,7 @@ function formatDate(value) {
 }
 
 function applyFilters() {
-    router.get('/notifications/liste', { search: search.value, etat: etat.value }, {
+    router.get(notificationsPagePath.value, { search: search.value, etat: etat.value }, {
         preserveState: true,
         preserveScroll: true,
         replace: true,
@@ -152,7 +155,7 @@ function applyFilters() {
 }
 
 function changePerPage(value) {
-    router.get('/notifications/liste', {
+    router.get(notificationsPagePath.value, {
         search: search.value,
         etat: etat.value,
         per_page: Number(value) || 10,

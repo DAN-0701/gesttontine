@@ -9,6 +9,7 @@ use App\Support\AssociationSubscriptionReturn;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\MemberAccount;
@@ -89,12 +90,25 @@ class PasswordResetController extends Controller
     }
 
     /**
-     * Enregistrer le nouveau mot de passe choisi par l'utilisateur ou le membre
+     * Enregistrer le nouveau mot de passe choisi par l'utilisateur ou le membre,
+     * puis rediriger vers la page de connexion classique.
      */
-    public function updateChangeRequired(Request $request, MfaChallengeService $mfa)
+    public function updateChangeRequired(Request $request)
     {
         $request->validate([
-            'password' => 'required|string|min:8|confirmed',
+            'password' => [
+                'required',
+                'string',
+                Password::min(10)->mixedCase()->numbers()->symbols(),
+                'confirmed',
+            ],
+        ], [
+            'password.required' => 'Le nouveau mot de passe est obligatoire.',
+            'password.min' => 'Le mot de passe doit contenir au moins 10 caractères.',
+            'password.mixed' => 'Le mot de passe doit contenir au moins une majuscule et une minuscule.',
+            'password.numbers' => 'Le mot de passe doit contenir au moins un chiffre.',
+            'password.symbols' => 'Le mot de passe doit contenir au moins un caractère spécial.',
+            'password.confirmed' => 'La confirmation du mot de passe ne correspond pas.',
         ]);
 
         if (Auth::guard('web')->check()) {
@@ -107,21 +121,15 @@ class PasswordResetController extends Controller
                 'mfa_expires_at' => null,
             ]);
 
-            if ($user->requiresMfa()) {
-                $mfa->issue($user, 'web', $request);
-                Auth::guard('web')->logout();
-                Auth::guard('member')->logout();
-                $request->session()->regenerate();
+            Auth::guard('web')->logout();
+            Auth::guard('member')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
 
-                return redirect()->route('mfa.challenge');
-            }
-
-            $request->session()->regenerate();
-
-            $redirect = AssociationSubscriptionReturn::destination($request, $user, consume: true)
-                ?? route('dashboard');
-
-            return redirect($redirect)->with('success', 'Votre mot de passe a été mis à jour avec succès.');
+            return redirect()->route('login')->with(
+                'success',
+                'Votre nouveau mot de passe a été défini avec succès. Connectez-vous maintenant avec votre adresse e-mail et votre nouveau mot de passe.'
+            );
         }
 
         if (Auth::guard('member')->check()) {
@@ -134,18 +142,15 @@ class PasswordResetController extends Controller
                 'mfa_expires_at' => null,
             ]);
 
-            if ($memberAccount->requiresMfa()) {
-                $mfa->issue($memberAccount, 'member', $request);
-                Auth::guard('member')->logout();
-                Auth::guard('web')->logout();
-                $request->session()->regenerate();
+            Auth::guard('member')->logout();
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
 
-                return redirect()->route('mfa.challenge');
-            }
-
-            $request->session()->regenerate();
-
-            return redirect()->route('membre.dashboard')->with('success', 'Votre mot de passe a été mis à jour avec succès.');
+            return redirect()->route('login')->with(
+                'success',
+                'Votre nouveau mot de passe a été défini avec succès. Connectez-vous maintenant avec votre identifiant et votre nouveau mot de passe.'
+            );
         }
 
         return redirect()->route('login');

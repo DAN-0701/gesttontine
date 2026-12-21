@@ -443,23 +443,51 @@ class AssociationAdminController extends Controller
         $this->checkPermissionOrAdmin('voir_statuts_membres');
         $assocId = Auth::user()->effectiveAssociationId();
 
-        $statuts = StatutMembre::withoutGlobalScopes()
+        $all = StatutMembre::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
                 $q->where('association_id', $assocId)->orWhereNull('association_id');
             })
-            ->orderByRaw('association_id IS NULL')
             ->orderBy('id')
-            ->get()
-            ->unique('code_statut')
-            ->values()
-            ->map(function ($statut) use ($assocId) {
-                $statut->peut_modifier = (int) $statut->association_id === (int) $assocId;
+            ->get();
 
-                return $statut;
-            });
+        $globals = $all->whereNull('association_id')->values();
+        $locals = $all->whereNotNull('association_id')->keyBy('code_statut');
+
+        $statuts = collect();
+
+        foreach ($globals as $global) {
+            $local = $locals->get($global->code_statut);
+            $effective = clone $global;
+            $effective->id = $local ? $local->id : $global->id;
+            $effective->source_id = $global->id;
+            $effective->override_id = $local?->id;
+            $effective->actif = $global->actif ? ($local ? (bool) $local->actif : true) : false;
+            $effective->description_statut = $local && $local->description_statut ? $local->description_statut : $global->description_statut;
+            $effective->peut_modifier = false;
+            $effective->peut_personnaliser = (bool) $global->actif; // personnaliser la description pour cette association
+            $effective->peut_toggle = (bool) $global->actif;
+            $effective->est_global = true;
+            $effective->global_actif = (bool) $global->actif;
+            $effective->personnalise = (bool) $local;
+            $statuts->push($effective);
+        }
+
+        foreach ($locals as $code => $local) {
+            $hasGlobal = $globals->firstWhere('code_statut', $code);
+            if ($hasGlobal) {
+                continue;
+            }
+            $local->peut_modifier = (int) $local->association_id === (int) $assocId;
+            $local->peut_personnaliser = false;
+            $local->peut_toggle = (int) $local->association_id === (int) $assocId;
+            $local->est_global = false;
+            $local->global_actif = true;
+            $local->personnalise = true;
+            $statuts->push($local);
+        }
 
         return Inertia::render('Administration/StatutsMembres/Index', [
-            'statuts' => $statuts,
+            'statuts' => $statuts->values(),
         ]);
     }
 
@@ -496,14 +524,46 @@ class AssociationAdminController extends Controller
 
         $modele = StatutMembre::withoutGlobalScopes()->findOrFail($statut);
 
-        if ((int) $modele->association_id !== (int) $assocId) {
-            abort(403, 'Seuls les statuts personnalisés de votre association peuvent être modifiés.');
-        }
-
         $validated = $request->validate([
             'code_statut' => 'required|string|max:50',
             'description_statut' => 'required|string|max:255',
         ]);
+
+        if ($modele->association_id === null) {
+            // Personnalisation d'un statut de base pour cette association (le code reste celui de la base).
+            $local = StatutMembre::withoutGlobalScopes()
+                ->where('association_id', $assocId)
+                ->where('code_statut', $modele->code_statut)
+                ->first();
+
+            $payload = [
+                'association_id' => $assocId,
+                'code_statut' => $modele->code_statut,
+                'description_statut' => $validated['description_statut'],
+                'est_defaut' => false,
+                'actif' => $local ? (bool) $local->actif : (bool) $modele->actif,
+            ];
+
+            if ($local) {
+                $anciennes = $local->only(['code_statut', 'description_statut']);
+                $local->update(['description_statut' => $validated['description_statut']]);
+                $modele = $local;
+            } else {
+                $anciennes = ['code_statut' => $modele->code_statut, 'description_statut' => $modele->description_statut];
+                $modele = StatutMembre::create($payload);
+            }
+
+            $this->logAudit('personnalisation_statut_membre', 'StatutMembre', $modele->id, $anciennes, [
+                'code_statut' => $modele->code_statut,
+                'description_statut' => $modele->description_statut,
+            ]);
+
+            return back()->with('success', 'Statut de base personnalisé pour votre association.');
+        }
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Seuls les statuts personnalisés de votre association peuvent être modifiés.');
+        }
 
         $anciennes = [
             'code_statut' => $modele->code_statut,
@@ -533,23 +593,54 @@ class AssociationAdminController extends Controller
 
         $modele = StatutMembre::withoutGlobalScopes()->findOrFail($statut);
 
-        if ((int) $modele->association_id !== (int) $assocId) {
-            abort(403, 'Seuls les statuts personnalisés de votre association peuvent être modifiés.');
-        }
+        if ((int) $modele->association_id === (int) $assocId) {
+            $global = StatutMembre::withoutGlobalScopes()
+                ->whereNull('association_id')
+                ->where('code_statut', $modele->code_statut)
+                ->first();
+            if ($global && ! $global->actif && ! $modele->actif) {
+                return back()->withErrors(['statut' => 'Ce statut de base a été désactivé par la plateforme et ne peut pas être activé.']);
+            }
+            $modele->update(['actif' => ! $modele->actif]);
+        } elseif ($modele->association_id === null) {
+            if (! $modele->actif) {
+                return back()->withErrors(['statut' => 'Ce statut de base a été désactivé par la plateforme et ne peut pas être activé.']);
+            }
+            $local = StatutMembre::withoutGlobalScopes()
+                ->where('association_id', $assocId)
+                ->where('code_statut', $modele->code_statut)
+                ->first();
 
-        $modele->update(['actif' => ! $modele->actif]);
+            if ($local) {
+                if (! $modele->actif && ! $local->actif) {
+                    return back()->withErrors(['statut' => 'Ce statut de base a été désactivé par la plateforme et ne peut pas être activé.']);
+                }
+                $local->update(['actif' => ! $local->actif]);
+                $modele = $local;
+            } else {
+                $modele = StatutMembre::create([
+                    'association_id' => $assocId,
+                    'code_statut' => $modele->code_statut,
+                    'description_statut' => $modele->description_statut,
+                    'est_defaut' => false,
+                    'actif' => false,
+                ]);
+            }
+        } else {
+            abort(403, 'Action non autorisée.');
+        }
 
         $this->logAudit(
             $modele->actif ? 'activation_statut_membre' : 'desactivation_statut_membre',
             'StatutMembre',
             $modele->id,
             null,
-            ['code_statut' => $modele->code_statut, 'actif' => (bool) $modele->actif]
+            ['code_statut' => $modele->code_statut, 'actif' => (bool) $modele->actif, 'association_id' => $assocId]
         );
 
         return back()->with('success', $modele->actif
-            ? 'Statut membre activé.'
-            : 'Statut membre désactivé. Il reste conservé mais n\'apparaît plus dans les formulaires.');
+            ? 'Statut membre activé pour votre association.'
+            : 'Statut membre désactivé pour votre association. Il reste conservé mais n\'apparaît plus dans les formulaires.');
     }
 
     /**
@@ -560,16 +651,48 @@ class AssociationAdminController extends Controller
         $this->checkPermissionOrAdmin('voir_statuts_utilisateurs');
         $assocId = Auth::user()->effectiveAssociationId();
 
-        $statuts = StatutUser::withoutGlobalScopes()->where(function ($q) use ($assocId) {
+        $all = StatutUser::withoutGlobalScopes()->where(function ($q) use ($assocId) {
             $q->where('association_id', $assocId)->orWhereNull('association_id');
         })
-            ->orderByRaw('association_id IS NULL')
             ->orderBy('id')
-            ->get()
-            ->unique('code_statut')
-            ->values();
+            ->get();
 
-        return response()->json(['statuts' => $statuts]);
+        $globals = $all->whereNull('association_id')->values();
+        $locals = $all->whereNotNull('association_id')->keyBy('code_statut');
+
+        $statuts = collect();
+
+        foreach ($globals as $global) {
+            $local = $locals->get($global->code_statut);
+            $effective = clone $global;
+            $effective->id = $local ? $local->id : $global->id;
+            $effective->source_id = $global->id;
+            $effective->override_id = $local?->id;
+            $effective->actif = $local ? (bool) $local->actif : (bool) $global->actif;
+            $effective->description_statut = $local && $local->description_statut ? $local->description_statut : $global->description_statut;
+            $effective->peut_modifier = false;
+            $effective->peut_toggle = (bool) $global->actif || (bool) ($local && $local->actif);
+            $effective->est_global = true;
+            $effective->global_actif = (bool) $global->actif;
+            $effective->personnalise = (bool) $local;
+            $statuts->push($effective);
+        }
+
+        foreach ($locals as $code => $local) {
+            $hasGlobal = $globals->firstWhere('code_statut', $code);
+            if ($hasGlobal) {
+                continue;
+            }
+            $local->peut_modifier = (int) $local->association_id === (int) $assocId;
+            $local->peut_personnaliser = false;
+            $local->peut_toggle = (int) $local->association_id === (int) $assocId;
+            $local->est_global = false;
+            $local->global_actif = true;
+            $local->personnalise = true;
+            $statuts->push($local);
+        }
+
+        return response()->json(['statuts' => $statuts->values()]);
     }
 
     public function storeStatutUser(Request $request)
@@ -605,14 +728,45 @@ class AssociationAdminController extends Controller
 
         $modele = StatutUser::withoutGlobalScopes()->findOrFail($statut);
 
-        if ((int) $modele->association_id !== (int) $assocId) {
-            abort(403, 'Seuls les statuts personnalisés de votre association peuvent être modifiés.');
-        }
-
         $validated = $request->validate([
             'code_statut' => 'required|string|max:50',
             'description_statut' => 'required|string|max:255',
         ]);
+
+        if ($modele->association_id === null) {
+            $local = StatutUser::withoutGlobalScopes()
+                ->where('association_id', $assocId)
+                ->where('code_statut', $modele->code_statut)
+                ->first();
+
+            $payload = [
+                'association_id' => $assocId,
+                'code_statut' => $modele->code_statut,
+                'description_statut' => $validated['description_statut'],
+                'est_defaut' => false,
+                'actif' => $local ? (bool) $local->actif : (bool) $modele->actif,
+            ];
+
+            if ($local) {
+                $anciennes = $local->only(['code_statut', 'description_statut']);
+                $local->update(['description_statut' => $validated['description_statut']]);
+                $modele = $local;
+            } else {
+                $anciennes = ['code_statut' => $modele->code_statut, 'description_statut' => $modele->description_statut];
+                $modele = StatutUser::create($payload);
+            }
+
+            $this->logAudit('personnalisation_statut_utilisateur', 'StatutUser', $modele->id, $anciennes, [
+                'code_statut' => $modele->code_statut,
+                'description_statut' => $modele->description_statut,
+            ]);
+
+            return back()->with('success', 'Statut utilisateur de base personnalisé pour votre association.');
+        }
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Seuls les statuts personnalisés de votre association peuvent être modifiés.');
+        }
 
         $anciennes = [
             'code_statut' => $modele->code_statut,
@@ -642,23 +796,51 @@ class AssociationAdminController extends Controller
 
         $modele = StatutUser::withoutGlobalScopes()->findOrFail($statut);
 
-        if ((int) $modele->association_id !== (int) $assocId) {
-            abort(403, 'Seuls les statuts personnalisés de votre association peuvent être modifiés.');
-        }
+        if ((int) $modele->association_id === (int) $assocId) {
+            $global = StatutUser::withoutGlobalScopes()
+                ->whereNull('association_id')
+                ->where('code_statut', $modele->code_statut)
+                ->first();
+            if ($global && ! $global->actif && ! $modele->actif) {
+                return back()->withErrors(['statut' => 'Ce statut de base a été désactivé par la plateforme et ne peut pas être activé.']);
+            }
+            $modele->update(['actif' => ! $modele->actif]);
+        } elseif ($modele->association_id === null) {
+            if (! $modele->actif) {
+                return back()->withErrors(['statut' => 'Ce statut de base a été désactivé par la plateforme et ne peut pas être activé.']);
+            }
+            $local = StatutUser::withoutGlobalScopes()
+                ->where('association_id', $assocId)
+                ->where('code_statut', $modele->code_statut)
+                ->first();
 
-        $modele->update(['actif' => ! $modele->actif]);
+            if ($local) {
+                $local->update(['actif' => ! $local->actif]);
+                $modele = $local;
+            } else {
+                $modele = StatutUser::create([
+                    'association_id' => $assocId,
+                    'code_statut' => $modele->code_statut,
+                    'description_statut' => $modele->description_statut,
+                    'est_defaut' => false,
+                    'actif' => false,
+                ]);
+            }
+        } else {
+            abort(403, 'Action non autorisée.');
+        }
 
         $this->logAudit(
             $modele->actif ? 'activation_statut_utilisateur' : 'desactivation_statut_utilisateur',
             'StatutUser',
             $modele->id,
             null,
-            ['code_statut' => $modele->code_statut, 'actif' => (bool) $modele->actif]
+            ['code_statut' => $modele->code_statut, 'actif' => (bool) $modele->actif, 'association_id' => $assocId]
         );
 
         return back()->with('success', $modele->actif
-            ? 'Statut utilisateur activé.'
-            : 'Statut utilisateur désactivé. Il reste conservé mais n\'apparaît plus dans les formulaires.');
+            ? 'Statut utilisateur activé pour votre association.'
+            : 'Statut utilisateur désactivé pour votre association. Il reste conservé mais n\'apparaît plus dans les formulaires.');
     }
 
     /**
@@ -844,23 +1026,53 @@ class AssociationAdminController extends Controller
         $this->checkPermissionOrAdmin('voir_periodicites');
         $assocId = Auth::user()->effectiveAssociationId();
 
-        $periodicites = Periodicite::withoutGlobalScopes()
+        $all = Periodicite::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
                 $q->where('association_id', $assocId)->orWhereNull('association_id');
             })
-            ->orderByRaw('association_id IS NULL')
             ->orderBy('id')
-            ->get()
-            ->unique('code_periodicite')
-            ->values()
-            ->map(function ($periodicite) use ($assocId) {
-                $periodicite->peut_modifier = (int) $periodicite->association_id === (int) $assocId;
+            ->get();
 
-                return $periodicite;
-            });
+        $globals = $all->whereNull('association_id')->values();
+        $locals = $all->whereNotNull('association_id')->keyBy('code_periodicite');
+
+        $periodicites = collect();
+
+        foreach ($globals as $global) {
+            $local = $locals->get($global->code_periodicite);
+            $effective = clone $global;
+            $effective->id = $local ? $local->id : $global->id;
+            $effective->source_id = $global->id;
+            $effective->override_id = $local?->id;
+            $effective->actif = $global->actif ? ($local ? (bool) $local->actif : true) : false;
+            $effective->description = $local && $local->description ? $local->description : $global->description;
+            $effective->duree_jours = $local && $local->duree_jours ? $local->duree_jours : $global->duree_jours;
+            $effective->duree_mois = $local ? $local->duree_mois : $global->duree_mois;
+            $effective->peut_modifier = false;
+            $effective->peut_personnaliser = (bool) $global->actif;
+            $effective->peut_toggle = (bool) $global->actif;
+            $effective->est_global = true;
+            $effective->global_actif = (bool) $global->actif;
+            $effective->personnalise = (bool) $local;
+            $periodicites->push($effective);
+        }
+
+        foreach ($locals as $code => $local) {
+            $hasGlobal = $globals->firstWhere('code_periodicite', $code);
+            if ($hasGlobal) {
+                continue;
+            }
+            $local->peut_modifier = (int) $local->association_id === (int) $assocId;
+            $local->peut_personnaliser = false;
+            $local->peut_toggle = (int) $local->association_id === (int) $assocId;
+            $local->est_global = false;
+            $local->global_actif = true;
+            $local->personnalise = true;
+            $periodicites->push($local);
+        }
 
         return Inertia::render('Administration/Periodicites/Index', [
-            'periodicites' => $periodicites,
+            'periodicites' => $periodicites->values(),
         ]);
     }
 
@@ -903,16 +1115,53 @@ class AssociationAdminController extends Controller
 
         $modele = Periodicite::withoutGlobalScopes()->findOrFail($periodicite);
 
-        if ((int) $modele->association_id !== (int) $assocId) {
-            abort(403, 'Seules les périodicités personnalisées de votre association peuvent être modifiées.');
-        }
-
         $validated = $request->validate([
             'code_periodicite' => 'required|string|max:50',
             'description' => 'required|string|max:255',
             'duree_jours' => 'required|integer|min:1',
             'duree_mois' => 'nullable|integer|min:0',
         ]);
+
+        if ($modele->association_id === null) {
+            $local = Periodicite::withoutGlobalScopes()
+                ->where('association_id', $assocId)
+                ->where('code_periodicite', $modele->code_periodicite)
+                ->first();
+
+            $payload = [
+                'association_id' => $assocId,
+                'code_periodicite' => $modele->code_periodicite,
+                'description' => $validated['description'],
+                'duree_jours' => $validated['duree_jours'],
+                'duree_mois' => $validated['duree_mois'] ?? 0,
+                'est_defaut' => false,
+                'actif' => $local ? (bool) $local->actif : (bool) $modele->actif,
+            ];
+
+            if ($local) {
+                $anciennes = $local->only(['code_periodicite', 'description', 'duree_jours', 'duree_mois']);
+                $local->update([
+                    'description' => $validated['description'],
+                    'duree_jours' => $validated['duree_jours'],
+                    'duree_mois' => $validated['duree_mois'] ?? 0,
+                ]);
+                $modele = $local;
+            } else {
+                $anciennes = $modele->only(['code_periodicite', 'description', 'duree_jours', 'duree_mois']);
+                $modele = Periodicite::create($payload);
+            }
+
+            $this->logAudit('personnalisation_periodicite', 'Periodicite', $modele->id, $anciennes, [
+                'code_periodicite' => $modele->code_periodicite,
+                'description' => $modele->description,
+            ]);
+
+            return back()->with('success', 'Périodicité de base personnalisée pour votre association.');
+        }
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Seules les périodicités personnalisées de votre association peuvent être modifiées.');
+        }
 
         $anciennes = [
             'code_periodicite' => $modele->code_periodicite,
@@ -945,23 +1194,53 @@ class AssociationAdminController extends Controller
 
         $modele = Periodicite::withoutGlobalScopes()->findOrFail($periodicite);
 
-        if ((int) $modele->association_id !== (int) $assocId) {
-            abort(403, 'Seules les périodicités personnalisées de votre association peuvent être modifiées.');
-        }
+        if ((int) $modele->association_id === (int) $assocId) {
+            $global = Periodicite::withoutGlobalScopes()
+                ->whereNull('association_id')
+                ->where('code_periodicite', $modele->code_periodicite)
+                ->first();
+            if ($global && ! $global->actif && ! $modele->actif) {
+                return back()->withErrors(['periodicite' => 'Cette périodicité de base a été désactivée par la plateforme et ne peut pas être activée.']);
+            }
+            $modele->update(['actif' => ! $modele->actif]);
+        } elseif ($modele->association_id === null) {
+            if (! $modele->actif) {
+                return back()->withErrors(['periodicite' => 'Cette périodicité de base a été désactivée par la plateforme et ne peut pas être activée.']);
+            }
+            $local = Periodicite::withoutGlobalScopes()
+                ->where('association_id', $assocId)
+                ->where('code_periodicite', $modele->code_periodicite)
+                ->first();
 
-        $modele->update(['actif' => ! $modele->actif]);
+            if ($local) {
+                $local->update(['actif' => ! $local->actif]);
+                $modele = $local;
+            } else {
+                $modele = Periodicite::create([
+                    'association_id' => $assocId,
+                    'code_periodicite' => $modele->code_periodicite,
+                    'description' => $modele->description,
+                    'duree_jours' => $modele->duree_jours,
+                    'duree_mois' => $modele->duree_mois ?? 0,
+                    'est_defaut' => false,
+                    'actif' => false,
+                ]);
+            }
+        } else {
+            abort(403, 'Action non autorisée.');
+        }
 
         $this->logAudit(
             $modele->actif ? 'activation_periodicite' : 'desactivation_periodicite',
             'Periodicite',
             $modele->id,
             null,
-            ['code_periodicite' => $modele->code_periodicite, 'actif' => (bool) $modele->actif]
+            ['code_periodicite' => $modele->code_periodicite, 'actif' => (bool) $modele->actif, 'association_id' => $assocId]
         );
 
         return back()->with('success', $modele->actif
-            ? 'Périodicité activée.'
-            : 'Périodicité désactivée. Elle reste conservée mais n\'apparaît plus dans les formulaires.');
+            ? 'Périodicité activée pour votre association.'
+            : 'Périodicité désactivée pour votre association. Elle reste conservée mais n\'apparaît plus dans les formulaires.');
     }
 
     /**

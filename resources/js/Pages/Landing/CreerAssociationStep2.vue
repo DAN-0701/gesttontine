@@ -77,22 +77,14 @@
                         Un mot de passe temporaire sécurisé sera envoyé par e-mail. Vous devrez le changer à la première connexion.
                     </p>
 
-                    <!-- Rôle attribué (unique : Administrateur) -->
+                    <!-- Rôle attribué -->
                     <div>
                         <label class="block text-sm font-bold text-gray-900 mb-1">
                             Rôle attribué
                         </label>
-                        <div class="w-full px-4 py-3 rounded-xl border border-[#1B6B4A]/30 bg-[#1B6B4A]/5 flex items-center justify-between">
-                            <div>
-                                <span class="text-sm font-bold text-[#1B6B4A] capitalize">
-                                    {{ adminRole?.nom || 'Administrateur' }}
-                                </span>
-                                <p class="text-xs text-gray-600 mt-0.5">
-                                    {{ adminRole?.description || 'Accès complet à la gestion de l\'association.' }}
-                                </p>
-                            </div>
-                            <span class="px-2.5 py-1 rounded-full bg-[#1B6B4A] text-white text-[11px] font-bold shrink-0">
-                                Rôle unique
+                        <div class="w-full px-4 py-3 rounded-xl border border-[#1B6B4A]/30 bg-[#1B6B4A]/5">
+                            <span class="text-sm font-bold text-[#1B6B4A]">
+                                Administrateur
                             </span>
                         </div>
                     </div>

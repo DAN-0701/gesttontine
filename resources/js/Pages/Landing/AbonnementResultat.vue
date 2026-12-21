@@ -61,6 +61,9 @@
                 <p class="text-sm text-gray-600 mb-6">
                     Statut actuel de la souscription ({{ souscription.reference_paiement }}) : <strong>{{ souscription.statut }}</strong>.
                 </p>
+                <p v-if="souscription.moyen_paiement?.code_paiement === 'MAIN_EN_MAIN'" class="text-sm text-gray-600 mb-6">
+                    Votre paiement en main propre a bien été enregistré. Votre clé d'accès vous sera envoyée par email dès que le superadministrateur aura validé l'encaissement.
+                </p>
                 <Link
                     href="/"
                     class="inline-block px-6 py-3 rounded-xl bg-[#1B6B4A] hover:bg-[#145238] text-white font-bold text-sm transition-colors"

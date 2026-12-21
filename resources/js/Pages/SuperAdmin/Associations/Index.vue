@@ -6,6 +6,13 @@
                     <h1 class="text-2xl font-black text-gray-900">Gestion des Associations</h1>
                     <p class="text-xs text-gray-500 mt-1">Consultez, approuvez, suspendez ou réactivez les tontines locataires.</p>
                 </div>
+
+                <Link
+                    href="/demarrer"
+                    class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-bold shadow-xs transition-colors self-start sm:self-auto"
+                >
+                    <span>+ Créer une association</span>
+                </Link>
             </div>
 
             <!-- Filters -->
@@ -116,7 +123,7 @@
 
 <script setup>
 import { ref } from 'vue'
-import { router } from '@inertiajs/vue3'
+import { Link, router } from '@inertiajs/vue3'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 import Pagination from '@/Components/Pagination.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'

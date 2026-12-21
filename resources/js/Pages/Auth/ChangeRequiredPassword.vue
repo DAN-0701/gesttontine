@@ -23,8 +23,8 @@
                             v-model="form.password"
                             :type="showPassword ? 'text' : 'password'"
                             required
-                            minlength="8"
-                            placeholder="•••••••• (min. 8 caractères)"
+                            minlength="10"
+                            placeholder="Min. 10 car. (majuscule, minuscule, chiffre, symbole)"
                             class="w-full px-4 py-2.5 pr-11 rounded-lg border border-gray-300 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                         />
                         <button
@@ -41,6 +41,9 @@
                             </svg>
                         </button>
                     </div>
+                    <p class="text-[11px] text-gray-500 mt-1">
+                        Exigences : au moins 10 caractères, 1 majuscule, 1 minuscule, 1 chiffre et 1 symbole spécial.
+                    </p>
                     <p v-if="form.errors.password" class="text-xs text-red-600 mt-1">{{ form.errors.password }}</p>
                 </div>
 
@@ -53,7 +56,7 @@
                             v-model="form.password_confirmation"
                             :type="showConfirmPassword ? 'text' : 'password'"
                             required
-                            minlength="8"
+                            minlength="10"
                             placeholder="••••••••"
                             class="w-full px-4 py-2.5 pr-11 rounded-lg border border-gray-300 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                         />

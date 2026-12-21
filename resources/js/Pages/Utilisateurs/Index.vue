@@ -219,12 +219,19 @@
                                 <td class="p-3.5 font-bold text-gray-900 capitalize">{{ s.code_statut }}</td>
                                 <td class="p-3.5">{{ s.description_statut }}</td>
                                 <td class="p-3.5">
-                                    <span :class="[
-                                        'px-2 py-0.5 rounded-full text-[10px] font-bold',
-                                        s.association_id ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-700'
-                                    ]">
-                                        {{ s.association_id ? 'Personnalisé' : 'Standard' }}
-                                    </span>
+                                    <div class="flex flex-col items-start gap-1">
+                                        <span :class="[
+                                            'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                                            (!s.est_global ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-700')
+                                        ]">
+                                            {{ (s.est_global ? 'Base plateforme' : 'Personnalisé (association)') }}
+                                        </span>
+                                        <span v-if="s.est_global" class="text-[10px] text-gray-400">
+                                            <span v-if="s.global_actif === false">Désactivé par la plateforme (indisponible)</span>
+                                            <span v-else>Géré par la plateforme (activable/désactivable pour votre association)</span>
+                                        </span>
+                                        <span v-if="s.est_global && s.personnalise" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-800">Personnalisé pour cette association</span>
+                                    </div>
                                 </td>
                                 <td class="p-3.5 text-center">
                                     <span :class="[
@@ -235,8 +242,9 @@
                                     </span>
                                 </td>
                                 <td class="p-3.5 text-right">
-                                    <div v-if="s.peut_modifier && can('modifier_statut_user')" class="inline-flex items-center gap-2">
+                                    <div v-if="can('modifier_statut_user')" class="inline-flex items-center gap-2">
                                         <button
+                                            v-if="s.peut_modifier"
                                             type="button"
                                             @click="openModifierStatut(s)"
                                             class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
@@ -244,16 +252,24 @@
                                             Modifier
                                         </button>
                                         <button
+                                            v-else-if="s.est_global && s.global_actif !== false && can('modifier_statut_user')"
+                                            type="button"
+                                            @click="openModifierStatut(s)"
+                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-emerald-50 cursor-pointer"
+                                        >
+                                            Personnaliser
+                                        </button>
+                                        <button
                                             type="button"
                                             @click="toggleStatutUser(s)"
-                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
+                                            :disabled="s.global_actif === false"
+                                            :class="s.global_actif === false ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-50 cursor-pointer'"
+                                            class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200"
                                         >
                                             {{ s.actif ? 'Désactiver' : 'Activer' }}
                                         </button>
                                     </div>
-                                    <span v-else class="text-[10px] text-gray-400">
-                                        {{ s.peut_modifier ? 'Action non autorisée' : 'Géré par la plateforme' }}
-                                    </span>
+                                    <span v-else class="text-[10px] text-gray-400">Action non autorisée</span>
                                 </td>
                             </tr>
                             <tr v-if="!statutsUsers || statutsUsers.length === 0">

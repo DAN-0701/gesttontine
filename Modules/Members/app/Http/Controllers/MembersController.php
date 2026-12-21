@@ -75,6 +75,20 @@ class MembersController extends Controller
             ->values();
     }
 
+    private function typesPiecesDisponibles(?int $assocId)
+    {
+        return TypePieceIdentite::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->where('association_id', $assocId)->orWhereNull('association_id');
+            })
+            ->where('statut', true)
+            ->orderByRaw('association_id IS NULL')
+            ->orderBy('id', 'asc')
+            ->get()
+            ->unique('code_piece')
+            ->values();
+    }
+
     /**
      * Liste des membres (Image 03)
      */
@@ -142,12 +156,7 @@ class MembersController extends Controller
 
         $assocId = $this->associationIdCourante();
         $statuts = $this->statutsDisponibles($assocId);
-        $typesPieces = TypePieceIdentite::withoutGlobalScopes()
-            ->where(function ($q) use ($assocId) {
-                $q->where('association_id', $assocId)->orWhereNull('association_id');
-            })
-            ->where('statut', true)
-            ->get();
+        $typesPieces = $this->typesPiecesDisponibles($assocId);
 
         return Inertia::render('Membres/Create', [
             'statuts' => $statuts,
@@ -266,12 +275,7 @@ class MembersController extends Controller
     {
         $assocId = $this->associationIdCourante();
         $statuts = $this->statutsDisponibles($assocId);
-        $typesPieces = TypePieceIdentite::withoutGlobalScopes()
-            ->where(function ($q) use ($assocId) {
-                $q->where('association_id', $assocId)->orWhereNull('association_id');
-            })
-            ->where('statut', true)
-            ->get();
+        $typesPieces = $this->typesPiecesDisponibles($assocId);
 
         return Inertia::render('Membres/Edit', [
             'member' => $member,
@@ -497,35 +501,107 @@ class MembersController extends Controller
     }
 
     /**
-     * Télécharger un modèle CSV / Excel d'exemple pour l'import des membres
+     * Télécharger un modèle Excel d'exemple pour l'import des membres
      */
     public function template()
     {
-        $headers = [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="modele_import_membres.csv"',
+        if (! class_exists(\ZipArchive::class)) {
+            throw new \RuntimeException('L’extension PHP ZipArchive est nécessaire pour générer le modèle Excel.');
+        }
+
+        $columns = [
+            'nom', 'prenom', 'telephone', 'email', 'adresse', 'date_adhesion',
+            'statut', 'type_piece_identite', 'numero_piece_identite',
+        ];
+        $examples = [
+            ['Kouassi', 'Jean', '0701992231', 'jean.kouassi@email.com', 'Abidjan Cocody', '2026-01-15', 'actif', 'CNI', 'CI0012345678'],
+            ['Konan', 'Amoin Estelle', '0502334455', 'estelle.konan@email.com', 'Yopougon Selmer', '2026-02-01', 'actif', 'PASSEPORT', 'P1234567'],
+            ['Diallo', 'Mamadou', '0103445566', '', 'Treichville Arras', '2026-02-10', 'actif', '', ''],
         ];
 
-        $callback = function () {
-            $handle = fopen('php://output', 'w');
-            // BOM UTF-8 pour Excel
-            fprintf($handle, chr(0xEF).chr(0xBB).chr(0xBF));
+        $columnName = static function (int $index): string {
+            $name = '';
+            while ($index > 0) {
+                $index--;
+                $name = chr(65 + ($index % 26)).$name;
+                $index = intdiv($index, 26);
+            }
 
-            // En-têtes des colonnes
-            fputcsv($handle, [
-                'nom', 'prenom', 'telephone', 'email', 'adresse', 'date_adhesion',
-                'statut', 'type_piece_identite', 'numero_piece_identite',
-            ], ';');
+            return $name;
+        };
+        $cellXml = static function (string $reference, string $value): string {
+            $value = htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
 
-            // Exemples (type de pièce : CNI, PASSEPORT, PERMIS, ATTESTATION ou AUTRE)
-            fputcsv($handle, ['Kouassi', 'Jean', '0701992231', 'jean.kouassi@email.com', 'Abidjan Cocody', '2026-01-15', 'actif', 'CNI', 'CI0012345678'], ';');
-            fputcsv($handle, ['Konan', 'Amoin Estelle', '0502334455', 'estelle.konan@email.com', 'Yopougon Selmer', '2026-02-01', 'actif', 'PASSEPORT', 'P1234567'], ';');
-            fputcsv($handle, ['Diallo', 'Mamadou', '0103445566', '', 'Treichville Arras', '2026-02-10', 'actif', '', ''], ';');
-
-            fclose($handle);
+            return '<c r="'.$reference.'" t="inlineStr"><is><t xml:space="preserve">'.$value.'</t></is></c>';
         };
 
-        return response()->stream($callback, 200, $headers);
+        $rows = [];
+        foreach (array_merge([$columns], $examples) as $rowIndex => $values) {
+            $cells = [];
+            foreach ($values as $columnIndex => $value) {
+                $cells[] = $cellXml($columnName($columnIndex + 1).($rowIndex + 1), (string) $value);
+            }
+            $rows[] = '<row r="'.($rowIndex + 1).'">'.implode('', $cells).'</row>';
+        }
+
+        $sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            .'<sheetData>'.implode('', $rows).'</sheetData></worksheet>';
+        $workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            .'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            .'<sheets><sheet name="Membres" sheetId="1" r:id="rId1"/></sheets></workbook>';
+
+        $temporaryFile = tempnam(sys_get_temp_dir(), 'modele_membres_');
+        if ($temporaryFile === false) {
+            throw new \RuntimeException('Impossible de créer le fichier temporaire du modèle Excel.');
+        }
+
+        $archive = new \ZipArchive;
+        $opened = $archive->open($temporaryFile, \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
+        if ($opened !== true) {
+            unlink($temporaryFile);
+            throw new \RuntimeException('Impossible de créer l’archive du modèle Excel.');
+        }
+
+        $entries = [
+            '[Content_Types].xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                .'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                .'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                .'<Default Extension="xml" ContentType="application/xml"/>'
+                .'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                .'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                .'</Types>',
+            '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+                .'</Relationships>',
+            'xl/workbook.xml' => $workbookXml,
+            'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+                .'</Relationships>',
+            'xl/worksheets/sheet1.xml' => $sheetXml,
+        ];
+
+        foreach ($entries as $name => $contents) {
+            if (! $archive->addFromString($name, $contents)) {
+                $archive->close();
+                unlink($temporaryFile);
+                throw new \RuntimeException('Impossible de préparer le contenu du modèle Excel.');
+            }
+        }
+
+        if (! $archive->close()) {
+            unlink($temporaryFile);
+            throw new \RuntimeException('Impossible de finaliser le modèle Excel.');
+        }
+
+        return response()->download(
+            $temporaryFile,
+            'modele_import_membres.xlsx',
+            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+        )->deleteFileAfterSend(true);
     }
 
     /**

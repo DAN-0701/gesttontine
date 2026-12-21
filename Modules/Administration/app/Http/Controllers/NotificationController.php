@@ -111,6 +111,13 @@ class NotificationController extends Controller
         ]);
     }
 
+    public function superAdminPage(Request $request)
+    {
+        abort_unless(Auth::guard('web')->user()?->isSuperAdmin(), 403);
+
+        return $this->page($request);
+    }
+
     /**
      * Marquer une notification comme lue
      */

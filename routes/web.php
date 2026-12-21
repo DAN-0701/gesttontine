@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Modules\Abonnement\Http\Controllers\AbonnementController;
 use Modules\Administration\Http\Controllers\AssociationAdminController;
+use Modules\Administration\Http\Controllers\NotificationController;
 use Modules\Administration\Http\Controllers\ParametrePenaliteController;
 use Modules\Administration\Http\Controllers\PlatformAdminController;
 use Modules\Association\Http\Controllers\AssociationRegistrationController;
@@ -126,7 +127,10 @@ Route::post('/paiement-en-ligne/simulate/{transactionId}', [OnlinePaymentControl
 */
 Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function () {
     Route::get('/dashboard', [PlatformAdminController::class, 'dashboard'])->name('superadmin.dashboard');
+    Route::get('/notifications', [NotificationController::class, 'superAdminPage'])->name('superadmin.notifications');
     Route::get('/associations', [PlatformAdminController::class, 'associations'])->name('superadmin.associations');
+    Route::get('/associations/creer', [PlatformAdminController::class, 'showCreateAssociation'])->name('superadmin.associations.creer');
+    Route::post('/associations/creer', [PlatformAdminController::class, 'storeCreateAssociation'])->name('superadmin.associations.creer.store');
     Route::post('/associations/{association}/statut', [PlatformAdminController::class, 'updateAssociationStatut'])->name('superadmin.associations.statut');
     Route::get('/administration-association', [PlatformAdminController::class, 'administrationAssociation'])->name('superadmin.admin-association');
     Route::post('/administration-association/selectionner', [PlatformAdminController::class, 'selectionnerAssociation'])->name('superadmin.admin-association.select');
@@ -185,9 +189,9 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::post('/abonnements/{abonnement}', [PlatformAdminController::class, 'updateAbonnement'])->name('superadmin.abonnements.update');
     Route::post('/abonnements/{abonnement}/toggle', [PlatformAdminController::class, 'toggleAbonnement'])->name('superadmin.abonnements.toggle');
     Route::get('/souscriptions', [PlatformAdminController::class, 'souscriptions'])->name('superadmin.souscriptions');
-    Route::post('/souscriptions', [PlatformAdminController::class, 'storeSouscription'])->name('superadmin.souscriptions.store');
     Route::post('/souscriptions/{souscription}/bloquer', [PlatformAdminController::class, 'bloquerSouscription'])->name('superadmin.souscriptions.bloquer');
     Route::post('/souscriptions/{souscription}/reactiver', [PlatformAdminController::class, 'reactiverSouscription'])->name('superadmin.souscriptions.reactiver');
+    Route::post('/souscriptions/{souscription}/valider-main-en-main', [PlatformAdminController::class, 'validerMainEnMain'])->name('superadmin.souscriptions.valider-main-en-main');
     Route::post('/souscriptions/{souscription}/renvoyer-cle', [PlatformAdminController::class, 'renvoyerCleSouscription'])->name('superadmin.souscriptions.renvoyer');
     Route::post('/souscriptions/{souscription}/regenerer-cle', [PlatformAdminController::class, 'regenererCleSouscription'])->name('superadmin.souscriptions.regenerer');
     Route::post('/souscriptions/{souscription}/revoquer-cle', [PlatformAdminController::class, 'revoquerCleSouscription'])->name('superadmin.souscriptions.revoquer');

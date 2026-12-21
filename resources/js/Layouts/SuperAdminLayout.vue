@@ -133,7 +133,7 @@
                                     >
                                         Tout effacer
                                     </button>
-                                    <a href="/notifications/liste" class="text-xs text-gray-500 hover:text-gray-800 hover:underline font-semibold">
+                                    <a href="/super-admin/notifications" class="text-xs text-gray-500 hover:text-gray-800 hover:underline font-semibold">
                                         Tout voir
                                     </a>
                                 </div>
@@ -305,7 +305,6 @@ const menuGroups = [
         key: 'configuration',
         label: 'Configuration',
         icon: Settings,
-        alwaysOpen: true,
         items: [
             { href: '/super-admin/moyens-paiement', label: 'Moyens de paiement', icon: Wallet },
             { href: '/super-admin/devises', label: 'Devises', icon: Coins },
@@ -336,12 +335,8 @@ function isActive(href) {
     return page.url === href || page.url.startsWith(`${href}/`)
 }
 
-const openGroups = ref({ configuration: true })
+const openGroups = ref({})
 const showSidebar = ref(false)
-
-const activeGroupKey = computed(() =>
-    menuGroups.find((group) => group.items.some((item) => isActive(item.href)))?.key ?? null
-)
 
 function isGroupOpen(key) {
     return !!openGroups.value[key]
@@ -352,15 +347,10 @@ function toggleGroup(key) {
 }
 
 watch(
-    () => [page.url, activeGroupKey.value],
+    () => page.url,
     () => {
         showSidebar.value = false
-        const key = activeGroupKey.value
-        if (key && !openGroups.value[key]) {
-            openGroups.value = { ...openGroups.value, [key]: true }
-        }
-    },
-    { immediate: true }
+    }
 )
 
 // Recherche menus

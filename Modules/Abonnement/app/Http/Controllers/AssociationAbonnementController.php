@@ -16,6 +16,7 @@ use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
 use Modules\Abonnement\Services\AssociationSubscriptionAccessService;
 use Modules\Association\Models\Association;
+use Modules\Association\Models\MoyenPaiement;
 use Modules\Cotisation\Services\Gateways\PaymentGatewayManager;
 
 /**
@@ -55,13 +56,47 @@ class AssociationAbonnementController extends Controller
             ? (int) round(Carbon::today()->diffInDays($courant->date_fin, false))
             : null;
 
+        $paiements = SouscriptionAbonnement::with(['abonnement', 'moyenPaiement'])
+            ->where('association_id', $association->id)
+            ->where('statut', 'paye')
+            ->latest('id')
+            ->take(20)
+            ->get();
+
         return Inertia::render('Abonnement/Index', [
             'association' => $association->only(['id', 'nom', 'statut']),
             'courant' => $courant,
             'joursRestants' => $joursRestants,
             'historique' => $historique,
+            'paiements' => $paiements,
             'abonnements' => Abonnement::where('statut', 'actif')->orderBy('montant')->get(),
+            'moyensPaiement' => MoyenPaiement::pourAbonnement(),
             'canRenew' => $this->subscriptionAccess->canRenew($user),
+        ]);
+    }
+
+    /**
+     * Affiche le justificatif imprimable d'un paiement d'abonnement/renouvellement.
+     */
+    public function justificatif(SouscriptionAbonnement $souscription)
+    {
+        $user = Auth::user();
+        abort_if(! $user || ! $user->effectiveAssociationId(), 403);
+
+        $assocId = (int) $user->effectiveAssociationId();
+        abort_if((int) $souscription->association_id !== $assocId, 403, 'Ce justificatif ne concerne pas votre association.');
+        abort_if($souscription->statut !== 'paye', 404, 'Paiement non validé.');
+
+        $souscription->load(['abonnement', 'association', 'moyenPaiement']);
+        $courant = AssociationAbonnement::where('association_id', $assocId)
+            ->where('statut', 'actif')
+            ->latest('id')
+            ->first();
+
+        return view('recu.abonnement', [
+            'souscription' => $souscription,
+            'association'  => $souscription->association,
+            'courant'      => $courant,
         ]);
     }
 
@@ -72,6 +107,7 @@ class AssociationAbonnementController extends Controller
     {
         $validated = $request->validate([
             'abonnement_id' => 'required|exists:abonnements,id',
+            'moyen_paiement_id' => 'nullable|exists:moyens_paiement,id',
         ]);
 
         $user = Auth::user();
@@ -84,11 +120,17 @@ class AssociationAbonnementController extends Controller
             ->where('statut', 'actif')
             ->firstOrFail();
 
+        $moyenPaiement = ! empty($validated['moyen_paiement_id'])
+            ? MoyenPaiement::pourAbonnement()->firstWhere('id', $validated['moyen_paiement_id'])
+            : MoyenPaiement::pourAbonnement()->first();
+        abort_if(! $moyenPaiement, 422, 'Ce moyen de paiement n\'est pas disponible pour un abonnement.');
+
         $reference = 'ASA_'.date('YmdHis').'_'.strtoupper(Str::random(6));
 
         $souscription = SouscriptionAbonnement::create([
             'abonnement_id' => $abonnement->id,
             'association_id' => $association->id,
+            'moyen_paiement_id' => $moyenPaiement->id,
             'nom' => $user->name,
             'prenom' => '',
             'email' => $user->email,

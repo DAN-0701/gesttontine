@@ -17,10 +17,12 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
+use Modules\Abonnement\Http\Controllers\AbonnementController;
 use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
 use Modules\Abonnement\Services\StatistiquesAbonnementService;
 use Modules\Administration\Models\Notification;
+use Modules\Administration\Services\AssociationCreationService;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CleAcces;
@@ -37,6 +39,7 @@ use Modules\Association\Models\StatutUser;
 use Modules\Association\Models\TypePieceIdentite;
 use Modules\Association\Services\StatistiquesAssociationService;
 use Modules\Cotisation\Models\Paiements;
+use Modules\Cotisation\Services\Gateways\PaymentGatewayManager;
 use Modules\Cycle\Models\cycle as Cycle;
 use Modules\Members\Models\members as Member;
 
@@ -139,7 +142,108 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * Changer le statut d'une association (approuver, suspendre, rÃ©activer)
+     * Formulaire de création d'une association par le superadmin (client entreprise).
+     * Reprend le modèle en 4 étapes de la création publique, avec la souscription
+     * et le moyen de paiement dès la première étape.
+     */
+    public function showCreateAssociation()
+    {
+        $this->checkSuperAdmin();
+
+        $adminRole = Role::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->where('nom', 'administrateur')
+            ->whereNull('deleted_at')
+            ->first();
+
+        return Inertia::render('SuperAdmin/Associations/Creer', [
+            'abonnements' => Abonnement::where('statut', 'actif')->orderBy('montant')->get(),
+            'moyensPaiement' => MoyenPaiement::pourAbonnement(true),
+            'adminRole' => $adminRole ? [
+                'id' => $adminRole->id,
+                'nom' => $adminRole->nom,
+                'description' => $adminRole->description,
+            ] : null,
+        ]);
+    }
+
+    /**
+     * Crée l'association, la souscription et le compte administrateur.
+     * Les paiements manuels (dont "main en main") sont finalisés immédiatement ;
+     * les paiements en ligne redirigent vers CinetPay (ou son simulateur local).
+     */
+    public function storeCreateAssociation(
+        Request $request,
+        AssociationCreationService $creationService
+    ) {
+        $this->checkSuperAdmin();
+
+        $validated = $request->validate([
+            'abonnement_id' => 'required|exists:abonnements,id',
+            'moyen_paiement_id' => 'required|exists:moyens_paiement,id',
+            'souscripteur_nom' => 'required|string|max:120',
+            'souscripteur_prenom' => 'nullable|string|max:120',
+            'souscripteur_email' => 'required|email|max:190',
+            'souscripteur_telephone' => 'nullable|string|max:40',
+            'association_nom' => 'required|string|max:255',
+            'association_adresse' => 'nullable|string|max:255',
+            'admin_nom' => 'required|string|max:255',
+            'admin_email' => 'required|email|max:190|unique:users,email',
+            'contenu' => 'nullable|string',
+            'contenu_organigramme' => 'nullable|string',
+            'doc_charte' => 'nullable|file|mimes:pdf|max:10240',
+            'doc_organigramme' => 'nullable|file|mimes:pdf|max:10240',
+        ]);
+
+        $result = $creationService->create([
+            ...$validated,
+            'doc_charte' => $request->file('doc_charte'),
+            'doc_organigramme' => $request->file('doc_organigramme'),
+            'user_id' => auth()->id(),
+            'ip' => $request->ip(),
+        ]);
+
+        $souscription = $result['souscription'];
+
+        if ($result['moyen']->type_paiement === 'manuel') {
+            return redirect()->route('superadmin.associations')
+                ->with('success', "Association {$result['association']->nom} créée. Souscription {$souscription->reference_paiement} réglée par {$result['moyen']->nom_paiement} ({$souscription->statut}).");
+        }
+
+        $paiement = PaymentGatewayManager::driver('cinetpay')->initiatePayment([
+            'transaction_id' => $souscription->reference_paiement,
+            'amount' => (float) $souscription->abonnement->montant,
+            'currency' => config('services.cinetpay.currency', 'XOF'),
+            'description' => "Souscription {$souscription->abonnement->nom} - GestTontine",
+            'notify_url' => url('/api/abonnements/webhook'),
+            'return_url' => url('/abonnements/retour?reference='.$souscription->reference_paiement),
+            'channels' => 'ALL',
+            'customer_id' => $souscription->id,
+            'customer_name' => $souscription->nom,
+            'customer_surname' => $souscription->prenom,
+            'customer_email' => $souscription->email,
+            'customer_phone_number' => $souscription->telephone,
+            'metadata' => [
+                'reference' => $souscription->reference_paiement,
+                'abonnement_id' => $souscription->abonnement_id,
+            ],
+        ]);
+
+        if (! $paiement['success']) {
+            return back()->withErrors([
+                'error' => $paiement['message'] ?? "Impossible d'initier le paiement CinetPay.",
+            ]);
+        }
+
+        $url = ! empty($paiement['simulated'])
+            ? url("/abonnements/simulate/{$souscription->reference_paiement}")
+            : $paiement['payment_url'];
+
+        return redirect()->away($url);
+    }
+
+    /**
+     * Changer le statut d'une association (approuver, suspendre, réactiver)
      */
     public function updateAssociationStatut(Request $request, Association $association)
     {
@@ -332,10 +436,37 @@ class PlatformAdminController extends Controller
         $this->checkSuperAdmin();
 
         $logo = ParametrePlateforme::valeur('app_logo');
+        $moyensGlobaux = MoyenPaiement::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->where('statut', 'actif')
+            ->where('code_paiement', '!=', 'MAIN_EN_MAIN')
+            ->orderBy('type_paiement')
+            ->orderBy('nom_paiement')
+            ->get(['id', 'code_paiement', 'nom_paiement', 'type_paiement', 'fournisseur']);
+
+        $rawConfigured = ParametrePlateforme::valeur('abonnement_moyens_paiement_ids');
+        $configuredIds = null;
+        if ($rawConfigured !== null && $rawConfigured !== '') {
+            $decoded = json_decode((string) $rawConfigured, true);
+            if (is_array($decoded)) {
+                $configuredIds = array_values(array_map('intval', $decoded));
+            }
+        }
+        if ($configuredIds === null) {
+            $configuredIds = $moyensGlobaux
+                ->where('fournisseur', 'cinetpay')
+                ->where('type_paiement', 'en_ligne')
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+        }
 
         return Inertia::render('SuperAdmin/ConfigurationApp/Index', [
             'appNom' => ParametrePlateforme::valeur('app_nom', config('app.name', 'Tontine')),
             'appLogo' => $logo ? asset('storage/'.ltrim($logo, '/')) : null,
+            'moyensPaiementGlobaux' => $moyensGlobaux,
+            'abonnementMoyensPaiementIds' => $configuredIds,
         ]);
     }
 
@@ -347,6 +478,8 @@ class PlatformAdminController extends Controller
             'app_nom' => 'required|string|max:80',
             'logo' => 'nullable|image|mimes:png,jpg,jpeg,webp,svg|max:2048',
             'remove_logo' => 'nullable|boolean',
+            'abonnement_moyens_paiement_ids' => 'nullable|array',
+            'abonnement_moyens_paiement_ids.*' => 'integer|exists:moyens_paiement,id',
         ]);
 
         $ancien = ParametrePlateforme::valeur('app_nom', config('app.name', 'Tontine'));
@@ -369,16 +502,41 @@ class PlatformAdminController extends Controller
             ParametrePlateforme::definir('app_logo', $nouveauLogo);
         }
 
+        $anciensMoyens = ParametrePlateforme::valeur('abonnement_moyens_paiement_ids');
+        $selectedIds = collect($validated['abonnement_moyens_paiement_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        $validGlobalIds = MoyenPaiement::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->whereIn('id', $selectedIds)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        ParametrePlateforme::definir('abonnement_moyens_paiement_ids', json_encode($validGlobalIds));
+
         AuditLog::create([
             'user_id' => auth()->id(),
             'action' => 'modification_configuration_app',
             'model_type' => 'ParametrePlateforme',
-            'nouvelles_valeurs' => ['app_nom' => trim($validated['app_nom']), 'app_logo' => $nouveauLogo],
-            'anciennes_valeurs' => ['app_nom' => $ancien, 'app_logo' => $ancienLogo],
+            'nouvelles_valeurs' => [
+                'app_nom' => trim($validated['app_nom']),
+                'app_logo' => $nouveauLogo,
+                'abonnement_moyens_paiement_ids' => $validGlobalIds,
+            ],
+            'anciennes_valeurs' => [
+                'app_nom' => $ancien,
+                'app_logo' => $ancienLogo,
+                'abonnement_moyens_paiement_ids' => $anciensMoyens,
+            ],
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', "Le nom de l'application a Ã©tÃ© mis Ã  jour.");
+        return back()->with('success', "La configuration de l'application a été mise à jour.");
     }
 
     public function parametres(string $section = 'overview')
@@ -1169,14 +1327,14 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * GÃ©rer les Types de PiÃ¨ces d'IdentitÃ© au niveau Super Admin (piÃ¨ces de base + piÃ¨ces crÃ©Ã©es par les associations)
+     * Gérer les types de pièces d'identité globaux au niveau Super Admin.
      */
     public function typesPieces()
     {
         $this->checkSuperAdmin();
 
         $pieces = TypePieceIdentite::withoutGlobalScopes()
-            ->with('association')
+            ->whereNull('association_id')
             ->orderBy('id', 'asc')
             ->get();
 
@@ -1542,89 +1700,14 @@ class PlatformAdminController extends Controller
     {
         $this->checkSuperAdmin();
 
-        $souscriptions = SouscriptionAbonnement::with(['abonnement', 'cleAcces.association', 'association'])
+        $souscriptions = SouscriptionAbonnement::with(['abonnement', 'cleAcces.association', 'association', 'moyenPaiement'])
             ->latest('id')
             ->paginate(PerPage::resolve($request))
             ->withQueryString();
 
-        $abonnements = Abonnement::where('statut', 'actif')
-            ->orderBy('montant', 'asc')
-            ->get();
-
         return Inertia::render('SuperAdmin/Souscriptions/Index', [
             'souscriptions' => $souscriptions,
-            'abonnements' => $abonnements,
         ]);
-    }
-
-    public function storeSouscription(Request $request)
-    {
-        $this->checkSuperAdmin();
-
-        $validated = $request->validate([
-            'abonnement_id' => 'required|exists:abonnements,id',
-            'nom' => 'required|string|max:120',
-            'prenom' => 'required|string|max:120',
-            'email' => 'required|email|max:190',
-            'telephone' => 'required|string|max:40',
-        ]);
-
-        $abonnement = Abonnement::findOrFail($validated['abonnement_id']);
-
-        $cle = CleAcces::where('statut', 'non_utilise')
-            ->whereDoesntHave('souscription')
-            ->first();
-
-        if (! $cle) {
-            $codeCle = strtoupper(Str::random(5).'-'.Str::random(5).'-'.Str::random(5));
-            $cle = CleAcces::create([
-                'cle' => $codeCle,
-                'statut' => 'non_utilise',
-            ]);
-        }
-
-        $souscription = SouscriptionAbonnement::create([
-            'abonnement_id' => $abonnement->id,
-            'nom' => $validated['nom'],
-            'prenom' => $validated['prenom'],
-            'email' => $validated['email'],
-            'telephone' => $validated['telephone'],
-            'montant_paye' => $abonnement->montant,
-            'reference_paiement' => 'ENT-'.strtoupper(Str::random(10)),
-            'cle_acces_id' => $cle->id,
-            'statut' => 'paye',
-            'date_souscription' => now(),
-        ]);
-
-        try {
-            MailNotification::route('mail', $validated['email'])
-                ->notify(new SubscriptionAccessKeyNotification($cle->cle));
-        } catch (\Throwable $e) {
-            Log::warning("Ã‰chec d'envoi de la clÃ© de souscription pour {$validated['email']} : {$e->getMessage()}");
-        }
-
-        Notification::create([
-            'type' => 'cle_envoyee',
-            'titre' => 'Souscription enregistrÃ©e en entreprise',
-            'message' => "Souscription {$abonnement->nom} enregistrÃ©e pour {$validated['prenom']} {$validated['nom']} ({$validated['email']}). ClÃ© {$cle->cle} attribuÃ©e.",
-            'lue' => false,
-        ]);
-
-        AuditLog::create([
-            'user_id' => auth()->id(),
-            'action' => 'souscription_abonnement',
-            'model_type' => 'SouscriptionAbonnement',
-            'model_id' => $souscription->id,
-            'nouvelles_valeurs' => [
-                'abonnement_id' => $abonnement->id,
-                'email' => $validated['email'],
-                'cle_acces_id' => $cle->id,
-                'mode' => 'entreprise',
-            ],
-            'ip_address' => $request->ip(),
-        ]);
-
-        return back()->with('success', "Souscription enregistrÃ©e. La clÃ© d'activation a Ã©tÃ© envoyÃ©e Ã  {$validated['email']}.");
     }
 
     public function renvoyerCleSouscription(Request $request, SouscriptionAbonnement $souscription)
@@ -1863,7 +1946,29 @@ class PlatformAdminController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', "Souscription bloquÃ©e. L'association liÃ©e (si elle existe) est suspendue : ses utilisateurs/membres ne pourront plus se connecter.");
+        return back()->with('success', "Souscription bloquée. L'association liée (si elle existe) est suspendue : ses utilisateurs et membres ne pourront plus se connecter.");
+    }
+
+    /**
+     * Valide une souscription r\xE9gl\xE9e en main propre par le superadmin.
+     */
+    public function validerMainEnMain(Request $request, SouscriptionAbonnement $souscription)
+    {
+        $this->checkSuperAdmin();
+
+        app(AbonnementController::class)
+            ->finaliserMainEnMain($souscription, $request->ip());
+
+        AuditLog::create([
+            'user_id' => auth()->id(),
+            'action' => 'validation_main_en_main',
+            'model_type' => 'SouscriptionAbonnement',
+            'model_id' => $souscription->id,
+            'nouvelles_valeurs' => ['statut' => 'paye', 'moyen' => 'main_en_main'],
+            'ip_address' => $request->ip(),
+        ]);
+
+        return back()->with('success', 'Paiement en main propre valid\xE9 : la cl\xE9 d\'activation a \xE9t\xE9 envoy\xE9e au souscripteur.');
     }
 
     public function reactiverSouscription(Request $request, SouscriptionAbonnement $souscription)

@@ -20,6 +20,7 @@ use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Charte;
 use Modules\Association\Models\CleAcces;
 use Modules\Association\Models\Devise;
+use Modules\Association\Models\MoyenPaiement;
 use Modules\Association\Models\Periodicite;
 use Modules\Association\Models\Permission;
 use Modules\Association\Models\Role;
@@ -39,6 +40,7 @@ class AssociationRegistrationController extends Controller
 
         return Inertia::render('Landing/ChoisirAbonnement', [
             'abonnements' => $abonnements,
+            'moyensPaiement' => MoyenPaiement::pourAbonnement(),
         ]);
     }
 
@@ -52,7 +54,10 @@ class AssociationRegistrationController extends Controller
      */
     public function showStep1(Request $request)
     {
-        if (! $request->filled('cle') && $request->query('mode') !== 'cle') {
+        $authUser = Auth::user();
+        $isSuperAdmin = $authUser && method_exists($authUser, 'isSuperAdmin') && $authUser->isSuperAdmin();
+
+        if (! $request->filled('cle') && $request->query('mode') !== 'cle' && ! $isSuperAdmin) {
             return $this->showAbonnement();
         }
 
@@ -284,7 +289,7 @@ class AssociationRegistrationController extends Controller
     /**
      * Cloner les données par défaut de la plateforme pour une nouvelle association
      */
-    private function seedDefaultAssociationData(int $associationId): void
+    public function seedDefaultAssociationData(int $associationId): void
     {
         // Les rôles restent globaux et sont personnalisés par association via
         // association_role_settings ; seules les permissions sont clonées.

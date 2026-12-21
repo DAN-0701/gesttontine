@@ -255,7 +255,7 @@
 
                     <form @submit.prevent="submitPassword" class="p-6 space-y-4">
                         <p class="text-xs text-gray-500">
-                            Pour votre sécurité, saisissez votre mot de passe actuel avant de définir un nouveau mot de passe (8 caractères minimum).
+                            Pour votre sécurité, saisissez votre mot de passe actuel avant de définir un nouveau mot de passe (minimum 10 caractères, avec majuscule, minuscule, chiffre et symbole).
                         </p>
 
                         <div>
@@ -288,9 +288,9 @@
                                     v-model="passwordForm.password"
                                     :type="showNew ? 'text' : 'password'"
                                     required
-                                    minlength="8"
+                                    minlength="10"
                                     autocomplete="new-password"
-                                    placeholder="Minimum 8 caractères"
+                                    placeholder="Min. 10 car. (majuscule, minuscule, chiffre, symbole)"
                                     class="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-gray-300 text-sm focus:ring-2 focus:ring-[#1B6B4A] focus:border-[#1B6B4A] focus:outline-none"
                                 />
                                 <button
@@ -312,7 +312,7 @@
                                     v-model="passwordForm.password_confirmation"
                                     :type="showConfirm ? 'text' : 'password'"
                                     required
-                                    minlength="8"
+                                    minlength="10"
                                     autocomplete="new-password"
                                     placeholder="Retapez le nouveau mot de passe"
                                     class="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-gray-300 text-sm focus:ring-2 focus:ring-[#1B6B4A] focus:border-[#1B6B4A] focus:outline-none"
