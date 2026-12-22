@@ -129,14 +129,6 @@
                     </div>
                 </div>
 
-                <div v-if="canRenew" class="mt-5 max-w-sm">
-                    <label class="block text-xs font-bold text-gray-700 mb-1">Moyen de paiement</label>
-                    <select v-model="moyenPaiementId" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#1B6B4A] focus:ring-1 focus:ring-[#1B6B4A]">
-                        <option v-for="moyen in moyensPaiement" :key="moyen.id" :value="moyen.id">{{ moyen.nom_paiement }}</option>
-                    </select>
-                    <p class="text-[11px] text-gray-500 mt-1">Choisissez le moyen de paiement utilisé pour régler l'abonnement.</p>
-                </div>
-
                 <p v-if="!canRenew" class="mt-3 text-xs text-gray-500">
                     Vous pouvez consulter l'abonnement, mais vous n'avez pas la permission de renouveler ou de changer la formule.
                 </p>
@@ -237,6 +229,81 @@
                     </table>
                 </div>
             </div>
+            <!-- Modal choix du moyen de paiement après sélection de l'abonnement -->
+            <div
+                v-if="showPaiementModal && planSelectionne"
+                class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+                @click.self="!enCours && fermerPaiementModal()"
+            >
+                <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5">
+                    <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                        <div>
+                            <h2 class="text-base font-bold text-gray-900">Finaliser le paiement</h2>
+                            <p class="text-xs text-gray-500 mt-0.5">Choisissez votre moyen de paiement pour cette formule.</p>
+                        </div>
+                        <button
+                            type="button"
+                            :disabled="enCours"
+                            @click="fermerPaiementModal"
+                            class="text-gray-400 hover:text-gray-600 text-xl leading-none cursor-pointer"
+                        >
+                            &times;
+                        </button>
+                    </div>
+
+                    <div class="rounded-xl bg-[#F5F5F0] p-4 space-y-1.5 text-xs">
+                        <div class="flex items-center justify-between">
+                            <span class="text-gray-500 font-semibold">Formule sélectionnée</span>
+                            <span class="font-black text-[#1B6B4A]">{{ planSelectionne.nom }}</span>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-gray-500 font-semibold">Durée</span>
+                            <span class="font-semibold text-gray-800">{{ planSelectionne.duree_mois }} mois</span>
+                        </div>
+                        <div class="flex items-center justify-between border-t border-gray-200 pt-2 mt-2">
+                            <span class="text-gray-700 font-bold">Montant à payer</span>
+                            <span class="text-sm font-black text-gray-900">{{ formatMontant(planSelectionne.montant) }}</span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-gray-800 mb-1.5">Moyen de paiement *</label>
+                        <select
+                            v-model="moyenPaiementId"
+                            :disabled="enCours || moyensPaiement.length === 0"
+                            class="w-full rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        >
+                            <option v-if="moyensPaiement.length === 0" :value="null">Aucun moyen de paiement disponible</option>
+                            <option v-for="moyen in moyensPaiement" :key="moyen.id" :value="moyen.id">
+                                {{ moyen.nom_paiement }}
+                            </option>
+                        </select>
+                        <p class="text-[11px] text-gray-500 mt-1">Vous serez redirigé vers la page de paiement sécurisée.</p>
+                    </div>
+
+                    <p v-if="errorMessage" class="text-xs font-semibold text-red-600">{{ errorMessage }}</p>
+
+                    <div class="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
+                        <button
+                            type="button"
+                            :disabled="enCours"
+                            @click="fermerPaiementModal"
+                            class="px-4 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                        >
+                            Annuler
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="enCours || !moyenPaiementId"
+                            @click="lancerSouscription(planSelectionne)"
+                            class="px-5 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#155A3E] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                        >
+                            {{ enCours ? 'Redirection...' : 'Confirmer et payer' }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+
             <ConfirmModal :show="confirmState.show" :title="confirmState.title" :message="confirmState.message" :confirm-text="confirmState.confirmText" :is-danger="confirmState.isDanger" @confirm="confirmAction" @cancel="confirmState.show = false" />
             <AlertModal :show="alertState.show" :title="alertState.title" :message="alertState.message" :is-danger="alertState.isDanger" @close="alertState.show = false" />
         </div>
@@ -283,6 +350,8 @@ function confirmAction(){ const action=confirmState.value.action; confirmState.v
 function showAlert(message,{title='Information',isDanger=false}={}){ alertState.value={show:true,title,message,isDanger} }
 const errorMessage = ref('')
 const moyenPaiementId = ref(props.moyensPaiement?.[0]?.id ?? null)
+const showPaiementModal = ref(false)
+const planSelectionne = ref(null)
 
 const estSuspendue = computed(() => props.association?.statut === 'suspendue')
 const estExpire = computed(() => props.joursRestants !== null && props.joursRestants < 0)
@@ -313,13 +382,17 @@ function libelleType(type) {
 }
 
 function choisirFormule(plan) {
-    askConfirm({
-        title: 'Confirmer la souscription',
-        message: `Confirmer ${libelleAction(plan).toLowerCase()} (${plan.nom}) ? Vous serez redirigé vers le paiement sécurisé.`,
-        confirmText: 'Continuer',
-        isDanger: false,
-        action: () => lancerSouscription(plan),
-    })
+    errorMessage.value = ''
+    planSelectionne.value = plan
+    if (!moyenPaiementId.value && props.moyensPaiement?.length) {
+        moyenPaiementId.value = props.moyensPaiement[0].id
+    }
+    showPaiementModal.value = true
+}
+
+function fermerPaiementModal() {
+    showPaiementModal.value = false
+    planSelectionne.value = null
 }
 
 async function lancerSouscription(plan) {

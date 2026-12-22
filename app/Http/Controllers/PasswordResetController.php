@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Users;
 use App\Services\MfaChallengeService;
 use App\Services\TemporaryPasswordService;
+use App\Support\AccountStatus;
 use App\Support\AssociationSubscriptionReturn;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -120,6 +121,7 @@ class PasswordResetController extends Controller
                 'mfa_code_hash' => null,
                 'mfa_expires_at' => null,
             ]);
+            AccountStatus::promotePendingUserToActive($user);
 
             Auth::guard('web')->logout();
             Auth::guard('member')->logout();

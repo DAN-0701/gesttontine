@@ -19,6 +19,8 @@ class AccountStatus
 {
     public const ACTIF = 'actif';
 
+    public const EN_ATTENTE = 'en_attente';
+
     public static function userCode(Users $user): string
     {
         if ($user->statut_id) {
@@ -49,7 +51,59 @@ class AccountStatus
             return true;
         }
 
-        return self::userCode($user) === self::ACTIF;
+        $code = self::userCode($user);
+        if ($code === self::ACTIF) {
+            return true;
+        }
+
+        // Un compte nouvellement créé ("en_attente") est autorisé à effectuer sa première connexion.
+        return $code === self::EN_ATTENTE
+            && ($user->last_login_at === null || (bool) $user->force_password_change);
+    }
+
+    public static function resolveUserStatutId(?int $associationId, string $code = self::ACTIF): ?int
+    {
+        $statut = StatutUser::withoutGlobalScopes()
+            ->where('code_statut', $code)
+            ->where('actif', true)
+            ->where(function ($query) use ($associationId) {
+                $query->whereNull('association_id');
+                if ($associationId !== null) {
+                    $query->orWhere('association_id', $associationId);
+                }
+            })
+            ->orderByRaw('association_id IS NULL')
+            ->first();
+
+        if (! $statut && in_array($code, [self::ACTIF, self::EN_ATTENTE], true)) {
+            $statut = StatutUser::withoutGlobalScopes()->create([
+                'association_id' => null,
+                'code_statut' => $code,
+                'description_statut' => $code === self::EN_ATTENTE
+                    ? 'En attente de première connexion'
+                    : 'Utilisateur actif',
+                'actif' => true,
+                'est_defaut' => true,
+            ]);
+        }
+
+        return $statut?->id;
+    }
+
+    public static function promotePendingUserToActive(Users $user): void
+    {
+        if ($user->isSuperAdmin()) {
+            return;
+        }
+
+        if (self::userCode($user) !== self::EN_ATTENTE) {
+            return;
+        }
+
+        $actifStatutId = self::resolveUserStatutId($user->association_id, self::ACTIF);
+        if ($actifStatutId) {
+            $user->forceFill(['statut_id' => $actifStatutId])->save();
+        }
     }
 
     public static function isMemberAllowed(members $member): bool

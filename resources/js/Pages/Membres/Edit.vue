@@ -135,6 +135,20 @@
                         </div>
                     </div>
 
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-900 mb-1.5">Catégorie de membre <span class="text-gray-400 font-normal">(optionnel)</span></label>
+                        <select
+                            v-model="form.categorie_membre_id"
+                            class="w-full px-4 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent"
+                        >
+                            <option :value="null">Aucune catégorie</option>
+                            <option v-for="cat in categoriesList" :key="cat.id" :value="cat.id">
+                                {{ cat.nom }}{{ cat.description ? ` — ${cat.description}` : '' }}
+                            </option>
+                        </select>
+                        <p v-if="form.errors.categorie_membre_id" class="mt-1 text-xs text-red-600">{{ form.errors.categorie_membre_id }}</p>
+                    </div>
+
                     <!-- Actions Buttons -->
                     <div class="flex items-center gap-4 pt-4">
                         <button
@@ -168,6 +182,10 @@ const props = defineProps({
         required: true,
     },
     statuts: Array,
+    categories: {
+        type: Array,
+        default: () => [],
+    },
     typesPieces: Array,
 })
 
@@ -195,6 +213,8 @@ const typesPiecesList = computed(() => {
     ]
 })
 
+const categoriesList = computed(() => props.categories || [])
+
 // Pré-remplissage avec les anciennes valeurs du membre
 const form = useForm({
     nom: props.member?.nom || '',
@@ -208,6 +228,7 @@ const form = useForm({
     statut_id: props.member?.statut_id
         ?? statutsList.value.find(s => s.code_statut === props.member?.statut)?.id
         ?? null,
+    categorie_membre_id: props.member?.categorie_membre_id ?? null,
 })
 
 function submit() {

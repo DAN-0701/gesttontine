@@ -12,6 +12,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Modules\Association\Models\AuditLog;
+use Modules\Association\Models\CategorieMembre;
 use Modules\Association\Models\MemberAccount;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\TypePieceIdentite;
@@ -75,6 +76,31 @@ class MembersController extends Controller
             ->values();
     }
 
+    private function categoriesDisponibles(?int $assocId)
+    {
+        $categories = CategorieMembre::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->whereNull('association_id');
+                if ($assocId !== null) {
+                    $q->orWhere('association_id', $assocId);
+                }
+            })
+            ->orderByRaw('association_id IS NULL')
+            ->orderBy('id')
+            ->get();
+
+        $codesGlobalementDesactives = $categories
+            ->whereNull('association_id')
+            ->where('actif', false)
+            ->pluck('code_categorie');
+
+        return $categories
+            ->reject(fn (CategorieMembre $cat) => $codesGlobalementDesactives->contains($cat->code_categorie))
+            ->unique('code_categorie')
+            ->where('actif', true)
+            ->values();
+    }
+
     private function typesPiecesDisponibles(?int $assocId)
     {
         return TypePieceIdentite::withoutGlobalScopes()
@@ -97,7 +123,7 @@ class MembersController extends Controller
         $this->checkPermission('voir_membres');
 
         $assocId = $this->associationIdCourante();
-        $query = members::query();
+        $query = members::with(['categorieModel' => fn ($q) => $q->withoutGlobalScopes()]);
 
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {
@@ -126,6 +152,30 @@ class MembersController extends Controller
             }
         }
 
+        if ($categorie = $request->input('categorie')) {
+            if ($categorie !== 'tous') {
+                if ($categorie === 'sans') {
+                    $query->whereNull('categorie_membre_id');
+                } else {
+                    $catIds = CategorieMembre::withoutGlobalScopes()
+                        ->where('code_categorie', $categorie)
+                        ->where(function ($q) use ($assocId) {
+                            $q->whereNull('association_id');
+                            if ($assocId !== null) {
+                                $q->orWhere('association_id', $assocId);
+                            }
+                        })
+                        ->pluck('id');
+
+                    if ($catIds->isNotEmpty()) {
+                        $query->whereIn('categorie_membre_id', $catIds);
+                    } elseif (is_numeric($categorie)) {
+                        $query->where('categorie_membre_id', (int) $categorie);
+                    }
+                }
+            }
+        }
+
         $perPage = (int) $request->input('per_page', 10);
         if (! in_array($perPage, [10, 25, 50, 100], true)) {
             $perPage = 10;
@@ -139,9 +189,11 @@ class MembersController extends Controller
         return Inertia::render('Membres/Index', [
             'membres' => $membres,
             'statuts' => $this->statutsDisponibles($assocId),
+            'categories' => $this->categoriesDisponibles($assocId),
             'filters' => [
                 'search' => $search,
                 'statut' => $statut ?? 'tous',
+                'categorie' => $categorie ?? 'tous',
                 'per_page' => $perPage,
             ],
         ]);
@@ -156,10 +208,12 @@ class MembersController extends Controller
 
         $assocId = $this->associationIdCourante();
         $statuts = $this->statutsDisponibles($assocId);
+        $categories = $this->categoriesDisponibles($assocId);
         $typesPieces = $this->typesPiecesDisponibles($assocId);
 
         return Inertia::render('Membres/Create', [
             'statuts' => $statuts,
+            'categories' => $categories,
             'typesPieces' => $typesPieces,
         ]);
     }
@@ -173,6 +227,7 @@ class MembersController extends Controller
 
         $assocId = $this->associationIdCourante();
         $statutIdsDisponibles = $this->statutsDisponibles($assocId)->pluck('id')->all();
+        $categorieIdsDisponibles = $this->categoriesDisponibles($assocId)->pluck('id')->all();
 
         $data = $request->validate([
             'nom' => 'required|string|max:100',
@@ -182,6 +237,7 @@ class MembersController extends Controller
             'adresse' => 'required|string',
             'date_adhesion' => 'required|date',
             'statut_id' => ['required', 'integer', Rule::in($statutIdsDisponibles)],
+            'categorie_membre_id' => ['nullable', 'integer', Rule::in($categorieIdsDisponibles)],
             'statut' => 'nullable|in:actif,desactive,radie,suspendu',
             'type_piece_identite' => 'nullable|string',
             'numero_piece_identite' => 'nullable|string',
@@ -208,6 +264,7 @@ class MembersController extends Controller
             'date_adhesion' => $data['date_adhesion'],
             'statut' => in_array($statutCode, ['actif', 'desactive']) ? $statutCode : 'actif',
             'statut_id' => $data['statut_id'] ?? null,
+            'categorie_membre_id' => $data['categorie_membre_id'] ?? null,
             'type_piece_identite' => $data['type_piece_identite'] ?? null,
             'numero_piece_identite' => $data['numero_piece_identite'] ?? null,
             'user_id' => Auth::id(),
@@ -236,6 +293,8 @@ class MembersController extends Controller
         ]);
 
         if ($request->wantsJson()) {
+            $member->load(['categorieModel' => fn ($q) => $q->withoutGlobalScopes()]);
+
             return response()->json([
                 'success' => true,
                 'member' => $member,
@@ -275,11 +334,13 @@ class MembersController extends Controller
     {
         $assocId = $this->associationIdCourante();
         $statuts = $this->statutsDisponibles($assocId);
+        $categories = $this->categoriesDisponibles($assocId);
         $typesPieces = $this->typesPiecesDisponibles($assocId);
 
         return Inertia::render('Membres/Edit', [
             'member' => $member,
             'statuts' => $statuts,
+            'categories' => $categories,
             'typesPieces' => $typesPieces,
         ]);
     }
@@ -290,6 +351,8 @@ class MembersController extends Controller
     public function update(Request $request, members $member, TemporaryPasswordService $temporaryPasswords)
     {
         $this->checkPermission('modifier_membre');
+        $assocId = $this->associationIdCourante();
+        $categorieIdsDisponibles = $this->categoriesDisponibles($assocId)->pluck('id')->all();
 
         $data = $request->validate([
             'nom' => 'required|string',
@@ -299,6 +362,7 @@ class MembersController extends Controller
             'adresse' => 'required|string',
             'date_adhesion' => 'required|date',
             'statut_id' => 'nullable|exists:statuts_membres,id',
+            'categorie_membre_id' => ['nullable', 'integer', Rule::in($categorieIdsDisponibles)],
             'statut' => 'nullable|in:actif,desactive,radie,suspendu',
             'type_piece_identite' => 'nullable|string',
             'numero_piece_identite' => 'nullable|string',
@@ -324,6 +388,7 @@ class MembersController extends Controller
             // La colonne historique n'accepte que actif / desactive.
             'statut' => in_array($statutCode, ['actif', 'desactive'], true) ? $statutCode : 'actif',
             'statut_id' => $data['statut_id'] ?? $member->statut_id,
+            'categorie_membre_id' => array_key_exists('categorie_membre_id', $data) ? $data['categorie_membre_id'] : $member->categorie_membre_id,
         ];
 
         $member->update($payload);
@@ -511,12 +576,12 @@ class MembersController extends Controller
 
         $columns = [
             'nom', 'prenom', 'telephone', 'email', 'adresse', 'date_adhesion',
-            'statut', 'type_piece_identite', 'numero_piece_identite',
+            'statut', 'categorie_membre', 'type_piece_identite', 'numero_piece_identite',
         ];
         $examples = [
-            ['Kouassi', 'Jean', '0701992231', 'jean.kouassi@email.com', 'Abidjan Cocody', '2026-01-15', 'actif', 'CNI', 'CI0012345678'],
-            ['Konan', 'Amoin Estelle', '0502334455', 'estelle.konan@email.com', 'Yopougon Selmer', '2026-02-01', 'actif', 'PASSEPORT', 'P1234567'],
-            ['Diallo', 'Mamadou', '0103445566', '', 'Treichville Arras', '2026-02-10', 'actif', '', ''],
+            ['Kouassi', 'Jean', '0701992231', 'jean.kouassi@email.com', 'Abidjan Cocody', '2026-01-15', 'actif', 'standard', 'CNI', 'CI0012345678'],
+            ['Konan', 'Amoin Estelle', '0502334455', 'estelle.konan@email.com', 'Yopougon Selmer', '2026-02-01', 'actif', 'vip', 'PASSEPORT', 'P1234567'],
+            ['Diallo', 'Mamadou', '0103445566', '', 'Treichville Arras', '2026-02-10', 'actif', '', '', ''],
         ];
 
         $columnName = static function (int $index): string {
@@ -783,6 +848,7 @@ class MembersController extends Controller
         $adresseIdx = $findCol(['adresse', 'domicile', 'ville', 'commune'], $headers);
         $dateAdhIdx = $findCol(['adhesion', 'date'], $headers);
         $statutIdx = $findCol(['statut', 'etat'], $headers);
+        $categorieIdx = $findCol(['categorie_membre', 'categorie'], $headers);
         $typePieceIdx = $findCol(['type_piece', 'type de piece', 'typepiece'], $headers);
         $numeroPieceIdx = $findCol(['numero_piece', 'numero de piece', 'num_piece', 'n_piece'], $headers);
 
@@ -832,6 +898,15 @@ class MembersController extends Controller
             ->values()
             ->implode(', ');
 
+        $categoriesAutorisees = $this->categoriesDisponibles($assocId);
+        $categorieMap = [];
+        foreach ($categoriesAutorisees as $catModele) {
+            $categorieMap[$normalizeText($catModele->code_categorie)] = $catModele;
+            if (! empty($catModele->nom)) {
+                $categorieMap[$normalizeText($catModele->nom)] = $catModele;
+            }
+        }
+
         // Types de pièce autorisés (globaux + ceux de l'association, actifs uniquement).
         $typesPiecesAutorises = TypePieceIdentite::withoutGlobalScopes()
             ->where(function ($q) use ($assocId) {
@@ -863,6 +938,7 @@ class MembersController extends Controller
         $ignoredFileDuplicates = 0;
         $missingInfo = 0;
         $statutsInvalides = 0;
+        $categoriesInvalides = 0;
         $typesPiecesInvalides = 0;
         $lignesRejetees = [];
         $seenInFile = [];
@@ -884,6 +960,7 @@ class MembersController extends Controller
             $typePieceRaw = ($typePieceIdx !== false && isset($row[$typePieceIdx])) ? trim((string) $row[$typePieceIdx]) : '';
             $numeroPiece = ($numeroPieceIdx !== false && isset($row[$numeroPieceIdx])) ? trim((string) $row[$numeroPieceIdx]) : '';
             $statutRaw = ($statutIdx !== false && isset($row[$statutIdx])) ? trim((string) $row[$statutIdx]) : '';
+            $categorieRaw = ($categorieIdx !== false && isset($row[$categorieIdx])) ? trim((string) $row[$categorieIdx]) : '';
 
             if (! $nom || ! $prenom || ! $telephone) {
                 $missingInfo++;
@@ -913,6 +990,20 @@ class MembersController extends Controller
             // La colonne `statut` n'accepte que actif/desactive : les autres codes
             // (suspendu, radie...) bloquent l'accès mais restent identifiés par statut_id.
             $statutEnum = $statutCode === 'actif' ? 'actif' : 'desactive';
+
+            $categorieId = null;
+            if ($categorieRaw !== '') {
+                $catKey = $normalizeText($categorieRaw);
+                if (! isset($categorieMap[$catKey])) {
+                    $categoriesInvalides++;
+                    if (count($lignesRejetees) < 5) {
+                        $lignesRejetees[] = 'ligne '.($i + 1)." : catégorie « {$categorieRaw} » inconnue ou inactive";
+                    }
+
+                    continue;
+                }
+                $categorieId = $categorieMap[$catKey]->id;
+            }
 
             // Validation du type de pièce fourni (facultatif, mais cohérent si présent).
             $typePieceCode = null;
@@ -955,6 +1046,7 @@ class MembersController extends Controller
                 'date_adhesion' => $dateAdh,
                 'statut' => $statutEnum,
                 'statut_id' => $statutId,
+                'categorie_membre_id' => $categorieId,
                 'type_piece_identite' => $typePieceCode,
                 'numero_piece_identite' => $numeroPiece !== '' ? $numeroPiece : null,
             ]);
@@ -991,6 +1083,9 @@ class MembersController extends Controller
         if ($statutsInvalides > 0) {
             $details[] = "{$statutsInvalides} ligne(s) rejetée(s) pour statut inconnu ou inactif"
                 .($libellesStatuts !== '' ? " (statuts acceptés : {$libellesStatuts})" : '');
+        }
+        if ($categoriesInvalides > 0) {
+            $details[] = "{$categoriesInvalides} ligne(s) rejetée(s) pour catégorie inconnue ou inactive";
         }
         if ($typesPiecesInvalides > 0) {
             $details[] = "{$typesPiecesInvalides} ligne(s) rejetée(s) pour type de pièce inconnu"

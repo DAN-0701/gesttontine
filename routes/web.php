@@ -217,6 +217,9 @@ Route::prefix('administration')->middleware(['web', 'auth:web', 'association.con
     Route::post('/statuts-membres', [AssociationAdminController::class, 'storeStatutMembre'])->name('admin.statuts-membres.store');
     Route::post('/statuts-membres/{statut}', [AssociationAdminController::class, 'updateStatutMembre'])->name('admin.statuts-membres.update');
     Route::post('/statuts-membres/{statut}/toggle', [AssociationAdminController::class, 'toggleStatutMembre'])->name('admin.statuts-membres.toggle');
+    Route::post('/categories-membres', [AssociationAdminController::class, 'storeCategorieMembre'])->name('admin.categories-membres.store');
+    Route::post('/categories-membres/{categorie}', [AssociationAdminController::class, 'updateCategorieMembre'])->name('admin.categories-membres.update');
+    Route::post('/categories-membres/{categorie}/toggle', [AssociationAdminController::class, 'toggleCategorieMembre'])->name('admin.categories-membres.toggle');
 
     Route::get('/types-pieces', [AssociationAdminController::class, 'typesPieces'])->name('admin.types-pieces');
     Route::post('/types-pieces', [AssociationAdminController::class, 'storeTypePiece'])->name('admin.types-pieces.store');

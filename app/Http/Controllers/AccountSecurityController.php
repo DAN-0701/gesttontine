@@ -144,6 +144,7 @@ class AccountSecurityController extends Controller
 
         if ($account instanceof Users) {
             $account->update(['last_login_at' => now()]);
+            AccountStatus::promotePendingUserToActive($account);
 
             AuditLog::create([
                 'association_id' => $account->effectiveAssociationId(),

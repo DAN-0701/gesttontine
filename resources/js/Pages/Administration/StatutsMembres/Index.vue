@@ -94,6 +94,170 @@
                     </table>
                 </div>
             </div>
+
+            <!-- SECTION 2 : Catégories de Membres -->
+            <div class="pt-4 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                    <div>
+                        <h2 class="text-xl font-black text-gray-900">Catégories de Membres</h2>
+                        <p class="text-xs text-gray-500 mt-1">Définissez la position ou le profil des membres (ex. VIP, Standard, Membre d'honneur) indépendamment de leur statut d'accès.</p>
+                    </div>
+
+                    <button
+                        v-if="can('creer_statut_membre')"
+                        type="button"
+                        @click="openAjouterCategorie"
+                        class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                        + Ajouter une catégorie
+                    </button>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left text-xs text-gray-700">
+                            <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
+                                <tr>
+                                    <th class="p-3.5">Code</th>
+                                    <th class="p-3.5">Nom</th>
+                                    <th class="p-3.5">Description</th>
+                                    <th class="p-3.5">Origine</th>
+                                    <th class="p-3.5 text-center">Statut</th>
+                                    <th class="p-3.5 text-right">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100 font-medium">
+                                <tr v-for="c in categories" :key="c.id" class="hover:bg-gray-50">
+                                    <td class="p-3.5 font-mono text-gray-600">{{ c.code_categorie }}</td>
+                                    <td class="p-3.5 font-bold text-gray-900">{{ c.nom }}</td>
+                                    <td class="p-3.5">{{ c.description || '—' }}</td>
+                                    <td class="p-3.5">
+                                        <span :class="[
+                                            'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                                            (!c.est_global ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-700')
+                                        ]">
+                                            {{ c.est_global ? 'Base plateforme' : 'Personnalisé (association)' }}
+                                        </span>
+                                    </td>
+                                    <td class="p-3.5 text-center">
+                                        <span :class="[
+                                            'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                                            c.actif ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                                        ]">
+                                            {{ c.actif ? 'Actif' : 'Désactivé' }}
+                                        </span>
+                                    </td>
+                                    <td class="p-3.5 text-right">
+                                        <div v-if="can('modifier_statut_membre')" class="inline-flex items-center gap-2">
+                                            <button
+                                                v-if="c.peut_modifier"
+                                                type="button"
+                                                @click="openModifierCategorie(c)"
+                                                class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
+                                            >
+                                                Modifier
+                                            </button>
+                                            <button
+                                                v-else-if="c.est_global && c.global_actif !== false"
+                                                type="button"
+                                                @click="openModifierCategorie(c)"
+                                                class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-emerald-50 cursor-pointer"
+                                            >
+                                                Personnaliser
+                                            </button>
+                                            <button
+                                                type="button"
+                                                @click="toggleCategorie(c)"
+                                                :disabled="c.global_actif === false"
+                                                :class="c.global_actif === false ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-50 cursor-pointer'"
+                                                class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200"
+                                            >
+                                                {{ c.actif ? 'Désactiver' : 'Activer' }}
+                                            </button>
+                                        </div>
+                                        <span v-else class="text-[10px] text-gray-400">Action non autorisée</span>
+                                    </td>
+                                </tr>
+                                <tr v-if="!categories || categories.length === 0">
+                                    <td colspan="6" class="p-8 text-center text-gray-400">Aucune catégorie configurée.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Formulaire modal Catégorie : Ajouter / Modifier -->
+        <div
+            v-if="showCategorieModal"
+            class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+            @click.self="fermerCategorieModal"
+        >
+            <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5">
+                <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+                    <h2 class="text-base font-bold text-gray-900">
+                        {{ categorieEnEdition ? 'Modifier la catégorie' : 'Ajouter une catégorie' }}
+                    </h2>
+                    <button type="button" @click="fermerCategorieModal" class="text-gray-400 hover:text-gray-600 text-xl leading-none cursor-pointer">
+                        &times;
+                    </button>
+                </div>
+
+                <form @submit.prevent="soumettreCategorie" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Code catégorie *</label>
+                        <input
+                            v-model="categorieForm.code_categorie"
+                            type="text"
+                            required
+                            :disabled="categorieEnEdition?.est_global"
+                            placeholder="Ex : vip"
+                            class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] disabled:bg-gray-100"
+                        />
+                        <p v-if="categorieForm.errors.code_categorie" class="text-xs text-red-600 mt-1">{{ categorieForm.errors.code_categorie }}</p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Nom affiché *</label>
+                        <input
+                            v-model="categorieForm.nom"
+                            type="text"
+                            required
+                            placeholder="Ex : VIP"
+                            class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                        <p v-if="categorieForm.errors.nom" class="text-xs text-red-600 mt-1">{{ categorieForm.errors.nom }}</p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-800 mb-1.5">Description</label>
+                        <input
+                            v-model="categorieForm.description"
+                            type="text"
+                            placeholder="Ex : Membre VIP à cotisation prioritaire"
+                            class="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                    </div>
+
+                    <div class="flex gap-3 pt-2">
+                        <button
+                            type="button"
+                            @click="fermerCategorieModal"
+                            class="flex-1 py-2.5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-600 hover:bg-gray-50 cursor-pointer"
+                        >
+                            Annuler
+                        </button>
+                        <button
+                            type="submit"
+                            :disabled="categorieForm.processing"
+                            class="flex-1 py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                        >
+                            {{ categorieEnEdition ? 'Enregistrer' : 'Ajouter' }}
+                        </button>
+                    </div>
+                </form>
+            </div>
         </div>
 
         <!-- Formulaire modal : Ajouter / Modifier -->
@@ -166,16 +330,28 @@ import AppLayout from '@/Layouts/AppLayout.vue'
 
 defineProps({
     statuts: Array,
+    categories: {
+        type: Array,
+        default: () => [],
+    },
 })
 
 const page = usePage()
 
 const showModal = ref(false)
 const statutEnEdition = ref(null)
+const showCategorieModal = ref(false)
+const categorieEnEdition = ref(null)
 
 const form = useForm({
     code_statut: '',
     description_statut: '',
+})
+
+const categorieForm = useForm({
+    code_categorie: '',
+    nom: '',
+    description: '',
 })
 
 function can(permission) {
@@ -222,5 +398,45 @@ function soumettre() {
 
 function toggleStatut(s) {
     router.post(`/administration/statuts-membres/${s.id}/toggle`, {}, { preserveScroll: true })
+}
+
+function openAjouterCategorie() {
+    categorieEnEdition.value = null
+    categorieForm.reset()
+    categorieForm.clearErrors()
+    showCategorieModal.value = true
+}
+
+function openModifierCategorie(cat) {
+    categorieEnEdition.value = cat
+    categorieForm.clearErrors()
+    categorieForm.code_categorie = cat.code_categorie
+    categorieForm.nom = cat.nom
+    categorieForm.description = cat.description || ''
+    showCategorieModal.value = true
+}
+
+function fermerCategorieModal() {
+    showCategorieModal.value = false
+    categorieEnEdition.value = null
+    categorieForm.reset()
+    categorieForm.clearErrors()
+}
+
+function soumettreCategorie() {
+    const options = {
+        preserveScroll: true,
+        onSuccess: () => fermerCategorieModal(),
+    }
+
+    if (categorieEnEdition.value) {
+        categorieForm.post(`/administration/categories-membres/${categorieEnEdition.value.id}`, options)
+    } else {
+        categorieForm.post('/administration/categories-membres', options)
+    }
+}
+
+function toggleCategorie(c) {
+    router.post(`/administration/categories-membres/${c.id}/toggle`, {}, { preserveScroll: true })
 }
 </script>

@@ -44,52 +44,6 @@ class user extends Controller
             abort(403, "Action non autorisée : permission 'voir_utilisateurs' requise.");
         }
 
-        $perPage = PerPage::resolve($request);
-
-        $users = Users::with([
-            'roleModel' => fn ($q) => $q->withoutGlobalScopes(),
-            'statutModel' => fn ($q) => $q->withoutGlobalScopes(),
-        ])
-            ->when($authUser->effectiveAssociationId() !== null, fn ($q) => $q->where('association_id', $authUser->effectiveAssociationId()))
-            ->latest('id')
-            ->paginate($perPage)
-            ->withQueryString()
-            ->through(fn ($u) => [
-                'id' => $u->id,
-                'name' => $u->name,
-                'email' => $u->email,
-                'role' => $u->roleModel ? $u->roleModel->nom : $u->role,
-                'role_id' => $u->role_id,
-                'role_actif' => $u->role_id ? ($u->effectiveRole() !== null) : true,
-                'statut_id' => $u->statut_id,
-                'statut_nom' => $u->statutModel ? ($u->statutModel->description_statut ?: $u->statutModel->code_statut) : 'Actif',
-                'statut_code' => $u->statutModel ? strtolower($u->statutModel->code_statut) : 'actif',
-                'actif' => AccountStatus::isUserAllowed($u),
-                'created_at' => DateFr::dateTime($u->created_at),
-                'last_login_at' => $u->last_login_at ? DateFr::dateTime($u->last_login_at) : 'Jamais',
-            ]);
-
-        $associationId = $authUser->effectiveAssociationId();
-        $roles = Role::withoutGlobalScopes()->where(function ($q) use ($associationId) {
-            $q->where('association_id', $associationId)
-                ->orWhereNull('association_id');
-        })->whereNull('deleted_at')->where('statut', true)
-            ->orderByRaw('association_id IS NULL')
-            ->get()
-            ->filter(function ($role) use ($associationId) {
-                if ($role->association_id !== null || $associationId === null) {
-                    return true;
-                }
-
-                $associationStatus = DB::table('association_role_settings')
-                    ->where('association_id', $associationId)
-                    ->where('role_id', $role->id)
-                    ->value('actif');
-
-                return $associationStatus === null || (bool) $associationStatus;
-            })
-            ->values();
-
         $assocId = $authUser?->effectiveAssociationId();
         $allStatuts = StatutUser::withoutGlobalScopes()->where(function ($q) use ($assocId) {
             $q->where('association_id', $assocId)->orWhereNull('association_id');
@@ -124,6 +78,70 @@ class user extends Controller
             $statutsUsers->push($local);
         }
         $statutsUsers = $statutsUsers->values();
+
+        $statutsById = $statutsUsers->keyBy('id');
+        $statutsBySourceId = $statutsUsers->filter(fn ($s) => isset($s->source_id))->keyBy('source_id');
+        $statutsByCode = $statutsUsers->keyBy(fn ($s) => strtolower((string) $s->code_statut));
+        $defaultActifStatut = $statutsByCode->get('actif');
+
+        $perPage = PerPage::resolve($request);
+
+        $users = Users::with([
+            'roleModel' => fn ($q) => $q->withoutGlobalScopes(),
+            'statutModel' => fn ($q) => $q->withoutGlobalScopes(),
+        ])
+            ->when($authUser->effectiveAssociationId() !== null, fn ($q) => $q->where('association_id', $authUser->effectiveAssociationId()))
+            ->latest('id')
+            ->paginate($perPage)
+            ->withQueryString()
+            ->through(function ($u) use ($statutsById, $statutsBySourceId, $defaultActifStatut) {
+                $effectiveStatut = $u->statut_id
+                    ? ($statutsById->get($u->statut_id) ?? $statutsBySourceId->get($u->statut_id))
+                    : $defaultActifStatut;
+                $resolvedStatutId = $effectiveStatut ? $effectiveStatut->id : $u->statut_id;
+                $statutNom = $effectiveStatut
+                    ? ($effectiveStatut->description_statut ?: $effectiveStatut->code_statut)
+                    : ($u->statutModel ? ($u->statutModel->description_statut ?: $u->statutModel->code_statut) : 'Actif');
+                $statutCode = $effectiveStatut
+                    ? strtolower((string) $effectiveStatut->code_statut)
+                    : ($u->statutModel ? strtolower((string) $u->statutModel->code_statut) : 'actif');
+
+                return [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'email' => $u->email,
+                    'role' => $u->roleModel ? $u->roleModel->nom : $u->role,
+                    'role_id' => $u->role_id,
+                    'role_actif' => $u->role_id ? ($u->effectiveRole() !== null) : true,
+                    'statut_id' => $resolvedStatutId,
+                    'statut_nom' => $statutNom,
+                    'statut_code' => $statutCode,
+                    'actif' => AccountStatus::isUserAllowed($u),
+                    'created_at' => DateFr::dateTime($u->created_at),
+                    'last_login_at' => $u->last_login_at ? DateFr::dateTime($u->last_login_at) : 'Jamais',
+                ];
+            });
+
+        $associationId = $authUser->effectiveAssociationId();
+        $roles = Role::withoutGlobalScopes()->where(function ($q) use ($associationId) {
+            $q->where('association_id', $associationId)
+                ->orWhereNull('association_id');
+        })->whereNull('deleted_at')->where('statut', true)
+            ->orderByRaw('association_id IS NULL')
+            ->get()
+            ->filter(function ($role) use ($associationId) {
+                if ($role->association_id !== null || $associationId === null) {
+                    return true;
+                }
+
+                $associationStatus = DB::table('association_role_settings')
+                    ->where('association_id', $associationId)
+                    ->where('role_id', $role->id)
+                    ->value('actif');
+
+                return $associationStatus === null || (bool) $associationStatus;
+            })
+            ->values();
 
         $membres = members::where('statut', 'actif')->get()->map(fn ($m) => [
             'id' => $m->id,
@@ -193,15 +211,18 @@ class user extends Controller
             }
         }
 
+        $associationId = $authUser->effectiveAssociationId();
+        $statutId = $data['statut_id'] ?? AccountStatus::resolveUserStatutId($associationId, AccountStatus::EN_ATTENTE);
+
         // L'association est toujours imposée par le serveur : impossible de créer
         // un compte plateforme (association_id = null) depuis cet écran.
         $newUser = Users::create([
-            'association_id' => $authUser->effectiveAssociationId(),
+            'association_id' => $associationId,
             'name' => $data['name'],
             'email' => $data['email'],
             'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
             'role_id' => $data['role_id'] ?? null,
-            'statut_id' => $data['statut_id'] ?? null,
+            'statut_id' => $statutId,
             'role' => $roleName,
             'force_password_change' => true,
             'mfa_enabled' => true,
@@ -240,6 +261,10 @@ class user extends Controller
 
         if ($authUser->effectiveAssociationId() !== null && (int) $user->association_id !== (int) $authUser->effectiveAssociationId()) {
             abort(403);
+        }
+
+        if ((int) $authUser->id === (int) $user->id) {
+            return back()->with('error', 'Vous ne pouvez pas modifier votre propre rôle.');
         }
 
         $validated = $request->validate([
@@ -322,6 +347,10 @@ class user extends Controller
             abort(403);
         }
 
+        if ((int) $authUser->id === (int) $user->id) {
+            return back()->with('error', 'Vous ne pouvez pas modifier votre propre rôle.');
+        }
+
         if (! $authUser->isSuperAdmin() && $user->isSuperAdmin()) {
             abort(403);
         }
@@ -392,6 +421,10 @@ class user extends Controller
 
         if ($authUser->effectiveAssociationId() !== null && (int) $user->association_id !== (int) $authUser->effectiveAssociationId()) {
             abort(403);
+        }
+
+        if ((int) $authUser->id === (int) $user->id) {
+            return back()->with('error', 'Vous ne pouvez pas modifier votre propre rôle.');
         }
 
         if (! $authUser->isSuperAdmin() && $user->isSuperAdmin()) {
@@ -525,6 +558,7 @@ class user extends Controller
             }
 
             $authUser->update(['last_login_at' => now()]);
+            AccountStatus::promotePendingUserToActive($authUser);
 
             // Audit log connexion
             AuditLog::create([

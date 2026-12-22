@@ -14,6 +14,7 @@ use Inertia\Inertia;
 use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Administration\Models\Notification;
 use Modules\Association\Models\AuditLog;
+use Modules\Association\Models\CategorieMembre;
 use Modules\Association\Models\Caution;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\ModeleCaution;
@@ -645,17 +646,48 @@ class CycleController extends Controller
      * Prépare les membres disponibles pour le formulaire de cycle,
      * en exposant leur statut réel pour le filtrage côté interface.
      */
+    private function categoriesMembresDisponibles(?int $assocId)
+    {
+        $categories = CategorieMembre::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->whereNull('association_id');
+                if ($assocId !== null) {
+                    $q->orWhere('association_id', $assocId);
+                }
+            })
+            ->orderByRaw('association_id IS NULL')
+            ->orderBy('id')
+            ->get();
+
+        $codesGlobalementDesactives = $categories
+            ->whereNull('association_id')
+            ->where('actif', false)
+            ->pluck('code_categorie');
+
+        return $categories
+            ->reject(fn (CategorieMembre $cat) => $codesGlobalementDesactives->contains($cat->code_categorie))
+            ->unique('code_categorie')
+            ->where('actif', true)
+            ->values();
+    }
+
     private function membresDisponiblesPourCycle(array $membresDuCycleIds = [])
     {
-        return members::orderBy('nom')->get()->map(fn ($m) => [
-            'id' => $m->id,
-            'nom' => $m->prenom.' '.$m->nom,
-            'telephone' => $m->telephone,
-            'statut_id' => $m->statut_id,
-            'statut_code' => AccountStatus::memberCode($m),
-            'statut_nom' => $m->statut_nom,
-            'dans_cycle' => in_array($m->id, $membresDuCycleIds),
-        ]);
+        return members::with(['categorieModel' => fn ($q) => $q->withoutGlobalScopes()])
+            ->orderBy('nom')
+            ->get()
+            ->map(fn ($m) => [
+                'id' => $m->id,
+                'nom' => $m->prenom.' '.$m->nom,
+                'telephone' => $m->telephone,
+                'statut_id' => $m->statut_id,
+                'statut_code' => AccountStatus::memberCode($m),
+                'statut_nom' => $m->statut_nom,
+                'categorie_id' => $m->categorie_membre_id,
+                'categorie_code' => $m->categorieModel?->code_categorie,
+                'categorie_nom' => $m->categorieModel?->nom,
+                'dans_cycle' => in_array($m->id, $membresDuCycleIds),
+            ]);
     }
 
     /**
@@ -680,6 +712,7 @@ class CycleController extends Controller
             'membresDisponibles' => $this->membresDisponiblesPourCycle(),
             'membresDuCycle' => [],
             'statutsDisponibles' => $statuts,
+            'categoriesDisponibles' => $this->categoriesMembresDisponibles($assocId),
             'statutsAutorisesDefaut' => $this->statutsAutorisesDefaut($statuts),
             'typesPieces' => $typesPieces,
             'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
@@ -1046,6 +1079,7 @@ class CycleController extends Controller
             'membresDuCycle' => $membresDuCycle,
             'membresDisponibles' => $this->membresDisponiblesPourCycle($membresIds),
             'statutsDisponibles' => $statuts,
+            'categoriesDisponibles' => $this->categoriesMembresDisponibles($assocId),
             'statutsAutorisesDefaut' => $statutsCycle,
             'typesPieces' => $typesPieces,
             'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
@@ -2043,6 +2077,7 @@ class CycleController extends Controller
 
         return Inertia::render('Cycles/Create', [
             'isRelance' => true,
+            'categoriesDisponibles' => $this->categoriesMembresDisponibles($assocId),
             'fraisGestionAbonnement' => $aboInfo['frais_gestion'],
             'abonnementActifNom' => $aboInfo['abonnement_nom'],
             'deviseActive' => $this->formatDevise($deviseSelectionnee),
@@ -2070,6 +2105,7 @@ class CycleController extends Controller
             'membresDuCycle' => $membresDuCycle,
             'membresDisponibles' => $this->membresDisponiblesPourCycle($membresIds),
             'statutsDisponibles' => $statuts,
+            'categoriesDisponibles' => $this->categoriesMembresDisponibles($assocId),
             'statutsAutorisesDefaut' => $statutsCycle,
         ]);
     }

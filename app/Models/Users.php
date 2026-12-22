@@ -375,6 +375,10 @@ class Users extends Authenticatable
             return '/mot-de-passe-obligatoire';
         }
 
+        if ($this->isAssociationAdmin()) {
+            return '/dashboard';
+        }
+
         $candidates = [
             'voir_cycles' => '/cycles',
             'voir_membres' => '/membres',

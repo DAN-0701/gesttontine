@@ -14,6 +14,7 @@ use Modules\Association\Models\Association;
 use Modules\Association\Models\AssociationDevise;
 use Modules\Association\Models\AssociationMoyenPaiement;
 use Modules\Association\Models\AuditLog;
+use Modules\Association\Models\CategorieMembre;
 use Modules\Association\Models\Charte;
 use Modules\Association\Models\Devise;
 use Modules\Association\Models\ModeleCaution;
@@ -486,9 +487,210 @@ class AssociationAdminController extends Controller
             $statuts->push($local);
         }
 
+        $allCategories = CategorieMembre::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->where('association_id', $assocId)->orWhereNull('association_id');
+            })
+            ->orderBy('id')
+            ->get();
+
+        $catGlobals = $allCategories->whereNull('association_id')->values();
+        $catLocals = $allCategories->whereNotNull('association_id')->keyBy('code_categorie');
+        $categories = collect();
+
+        foreach ($catGlobals as $global) {
+            $local = $catLocals->get($global->code_categorie);
+            $effective = clone $global;
+            $effective->id = $local ? $local->id : $global->id;
+            $effective->source_id = $global->id;
+            $effective->override_id = $local?->id;
+            $effective->actif = $global->actif ? ($local ? (bool) $local->actif : true) : false;
+            $effective->nom = $local && $local->nom ? $local->nom : $global->nom;
+            $effective->description = $local && $local->description !== null ? $local->description : $global->description;
+            $effective->peut_modifier = false;
+            $effective->peut_personnaliser = (bool) $global->actif;
+            $effective->peut_toggle = (bool) $global->actif;
+            $effective->est_global = true;
+            $effective->global_actif = (bool) $global->actif;
+            $effective->personnalise = (bool) $local;
+            $categories->push($effective);
+        }
+
+        foreach ($catLocals as $code => $local) {
+            if ($catGlobals->firstWhere('code_categorie', $code)) {
+                continue;
+            }
+            $local->peut_modifier = (int) $local->association_id === (int) $assocId;
+            $local->peut_personnaliser = false;
+            $local->peut_toggle = (int) $local->association_id === (int) $assocId;
+            $local->est_global = false;
+            $local->global_actif = true;
+            $local->personnalise = true;
+            $categories->push($local);
+        }
+
         return Inertia::render('Administration/StatutsMembres/Index', [
             'statuts' => $statuts->values(),
+            'categories' => $categories->values(),
         ]);
+    }
+
+    public function storeCategorieMembre(Request $request)
+    {
+        $this->checkPermissionOrAdmin('creer_statut_membre');
+        $assocId = Auth::user()->effectiveAssociationId();
+
+        $validated = $request->validate([
+            'code_categorie' => 'required|string|max:50',
+            'nom' => 'required|string|max:100',
+            'description' => 'nullable|string|max:255',
+        ]);
+
+        $code = strtolower(trim($validated['code_categorie']));
+        $exists = CategorieMembre::withoutGlobalScopes()
+            ->where('code_categorie', $code)
+            ->where(function ($q) use ($assocId) {
+                $q->where('association_id', $assocId)->orWhereNull('association_id');
+            })
+            ->exists();
+
+        if ($exists) {
+            return back()->withErrors([
+                'code_categorie' => 'Ce code de catégorie existe déjà.',
+            ]);
+        }
+
+        $modele = CategorieMembre::create([
+            'association_id' => $assocId,
+            'code_categorie' => $code,
+            'nom' => trim($validated['nom']),
+            'description' => $validated['description'] ?? null,
+            'est_defaut' => false,
+            'actif' => true,
+        ]);
+
+        $this->logAudit('creation_categorie_membre', 'CategorieMembre', $modele->id, null, [
+            'code_categorie' => $modele->code_categorie,
+            'nom' => $modele->nom,
+        ]);
+
+        return back()->with('success', 'Nouvelle catégorie de membre ajoutée.');
+    }
+
+    public function updateCategorieMembre(Request $request, $categorie)
+    {
+        $this->checkPermissionOrAdmin('modifier_statut_membre');
+        $assocId = Auth::user()->effectiveAssociationId();
+
+        $modele = CategorieMembre::withoutGlobalScopes()->findOrFail($categorie);
+
+        $validated = $request->validate([
+            'code_categorie' => 'required|string|max:50',
+            'nom' => 'required|string|max:100',
+            'description' => 'nullable|string|max:255',
+        ]);
+
+        if ($modele->association_id === null) {
+            $local = CategorieMembre::withoutGlobalScopes()
+                ->where('association_id', $assocId)
+                ->where('code_categorie', $modele->code_categorie)
+                ->first();
+
+            $anciennes = [
+                'nom' => $local?->nom ?? $modele->nom,
+                'description' => $local?->description ?? $modele->description,
+            ];
+
+            if ($local) {
+                $local->update([
+                    'nom' => trim($validated['nom']),
+                    'description' => $validated['description'] ?? null,
+                ]);
+                $cible = $local;
+            } else {
+                $cible = CategorieMembre::create([
+                    'association_id' => $assocId,
+                    'code_categorie' => $modele->code_categorie,
+                    'nom' => trim($validated['nom']),
+                    'description' => $validated['description'] ?? null,
+                    'est_defaut' => false,
+                    'actif' => (bool) $modele->actif,
+                ]);
+            }
+
+            $this->logAudit('personnalisation_categorie_membre', 'CategorieMembre', $cible->id, $anciennes, [
+                'nom' => $cible->nom,
+                'description' => $cible->description,
+            ]);
+
+            return back()->with('success', 'Catégorie personnalisée pour votre association.');
+        }
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Accès refusé.');
+        }
+
+        $anciennes = [
+            'code_categorie' => $modele->code_categorie,
+            'nom' => $modele->nom,
+            'description' => $modele->description,
+        ];
+
+        $modele->update([
+            'code_categorie' => strtolower(trim($validated['code_categorie'])),
+            'nom' => trim($validated['nom']),
+            'description' => $validated['description'] ?? null,
+        ]);
+
+        $this->logAudit('modification_categorie_membre', 'CategorieMembre', $modele->id, $anciennes, [
+            'code_categorie' => $modele->code_categorie,
+            'nom' => $modele->nom,
+            'description' => $modele->description,
+        ]);
+
+        return back()->with('success', 'Catégorie mise à jour.');
+    }
+
+    public function toggleCategorieMembre($categorie)
+    {
+        $this->checkPermissionOrAdmin('modifier_statut_membre');
+        $assocId = Auth::user()->effectiveAssociationId();
+
+        $modele = CategorieMembre::withoutGlobalScopes()->findOrFail($categorie);
+
+        if ($modele->association_id === null) {
+            if (! $modele->actif) {
+                return back()->with('error', 'Cette catégorie est désactivée par la plateforme.');
+            }
+
+            $local = CategorieMembre::withoutGlobalScopes()
+                ->where('association_id', $assocId)
+                ->where('code_categorie', $modele->code_categorie)
+                ->first();
+
+            if ($local) {
+                $local->update(['actif' => ! $local->actif]);
+            } else {
+                CategorieMembre::create([
+                    'association_id' => $assocId,
+                    'code_categorie' => $modele->code_categorie,
+                    'nom' => $modele->nom,
+                    'description' => $modele->description,
+                    'est_defaut' => false,
+                    'actif' => false,
+                ]);
+            }
+
+            return back()->with('success', 'Statut de la catégorie mis à jour pour votre association.');
+        }
+
+        if ((int) $modele->association_id !== (int) $assocId) {
+            abort(403, 'Accès refusé.');
+        }
+
+        $modele->update(['actif' => ! $modele->actif]);
+
+        return back()->with('success', 'Statut de la catégorie mis à jour.');
     }
 
     public function storeStatutMembre(Request $request)
@@ -2249,21 +2451,71 @@ class AssociationAdminController extends Controller
             ->unique('nom')
             ->values();
 
-        $userPerms = UserPermission::withoutGlobalScopes()
-            ->where('user_id', $user->id)
-            ->get()
-            ->keyBy('permission_id')
-            ->map(fn ($override) => [
-                'autorise' => (bool) $override->autorise,
-                'locked_by_superadmin' => (bool) $override->locked_by_superadmin,
-            ]);
+        $permissionsByNom = $allPermissions->keyBy('nom');
 
-        $rolePermissionIds = $user->roleModel
-            ? $user->roleModel->permissions()->pluck('permissions.id')->map(fn ($id) => (int) $id)->all()
-            : [];
+        $rawOverrides = UserPermission::withoutGlobalScopes()
+            ->where('user_id', $user->id)
+            ->get();
+        $overridePermIds = $rawOverrides->pluck('permission_id')->unique()->all();
+        $overridePermModels = ! empty($overridePermIds)
+            ? Permission::withoutGlobalScopes()->whereIn('id', $overridePermIds)->get()->keyBy('id')
+            : collect();
+
+        $userPerms = collect();
+        foreach ($rawOverrides as $override) {
+            $permModel = $overridePermModels->get($override->permission_id);
+            $targetPerm = $permModel ? $permissionsByNom->get($permModel->nom) : null;
+            $targetPermId = $targetPerm ? (int) $targetPerm->id : (int) $override->permission_id;
+
+            $existing = $userPerms->get($targetPermId);
+            if (! $existing || $override->locked_by_superadmin || (int) $override->permission_id === $targetPermId) {
+                $userPerms->put($targetPermId, [
+                    'autorise' => (bool) $override->autorise,
+                    'locked_by_superadmin' => (bool) $override->locked_by_superadmin,
+                ]);
+            }
+        }
+
+        $effectiveRole = $user->effectiveRole() ?? $user->roleModel()->withoutGlobalScopes()->first();
+        $rolePermissionNames = [];
+        if ($effectiveRole) {
+            if ($effectiveRole->association_id === null && $assocId !== null) {
+                $roleSettings = DB::table('association_role_settings')
+                    ->where('association_id', $assocId)
+                    ->where('role_id', $effectiveRole->id)
+                    ->first();
+
+                if ($roleSettings && $roleSettings->permissions_customized) {
+                    $customPermIds = DB::table('association_role_permissions')
+                        ->where('association_id', $assocId)
+                        ->where('role_id', $effectiveRole->id)
+                        ->pluck('permission_id');
+                    $rolePermissionNames = Permission::withoutGlobalScopes()
+                        ->whereIn('id', $customPermIds)
+                        ->pluck('nom')
+                        ->all();
+                } else {
+                    $rolePermissionNames = $effectiveRole->permissions()->withoutGlobalScopes()->pluck('permissions.nom')->all();
+                }
+            } else {
+                $rolePermissionNames = $effectiveRole->permissions()->withoutGlobalScopes()->pluck('permissions.nom')->all();
+            }
+        }
+
+        $rolePermissionIds = $allPermissions
+            ->filter(fn ($perm) => in_array($perm->nom, $rolePermissionNames, true))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        $targetUser = $user->load(['roleModel' => fn ($q) => $q->withoutGlobalScopes()]);
+        if ($effectiveRole) {
+            $targetUser->setRelation('roleModel', $effectiveRole);
+        }
 
         return Inertia::render('Administration/UserPermissions/Show', [
-            'targetUser' => $user->load('roleModel'),
+            'targetUser' => $targetUser,
             'allPermissions' => $allPermissions,
             'userPerms' => $userPerms,
             'rolePermissionIds' => $rolePermissionIds,

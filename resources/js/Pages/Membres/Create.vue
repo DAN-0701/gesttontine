@@ -144,6 +144,20 @@
                         </div>
                     </div>
 
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-900 mb-1.5">Catégorie de membre <span class="text-gray-400 font-normal">(optionnel)</span></label>
+                        <select
+                            v-model="form.categorie_membre_id"
+                            class="w-full px-4 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent"
+                        >
+                            <option :value="null">Aucune catégorie</option>
+                            <option v-for="cat in categoriesList" :key="cat.id" :value="cat.id">
+                                {{ cat.nom }}{{ cat.description ? ` — ${cat.description}` : '' }}
+                            </option>
+                        </select>
+                        <p v-if="form.errors.categorie_membre_id" class="mt-1 text-xs text-red-600">{{ form.errors.categorie_membre_id }}</p>
+                    </div>
+
                     <p class="rounded-xl bg-emerald-50 border border-emerald-100 p-4 text-sm text-emerald-800">
                         Un mot de passe temporaire sécurisé sera envoyé à l’adresse e-mail du membre. Il devra le changer à sa première connexion.
                     </p>
@@ -177,6 +191,10 @@ import AppLayout from '@/Layouts/AppLayout.vue'
 
 const props = defineProps({
     statuts: Array,
+    categories: {
+        type: Array,
+        default: () => [],
+    },
     typesPieces: Array,
 })
 
@@ -197,6 +215,8 @@ const statutsList = computed(() => {
     return props.statuts || []
 })
 
+const categoriesList = computed(() => props.categories || [])
+
 const form = useForm({
     nom: '',
     prenom: '',
@@ -207,6 +227,7 @@ const form = useForm({
     numero_piece_identite: '',
     date_adhesion: new Date().toISOString().substring(0, 10),
     statut_id: statutsList.value.length > 0 ? statutsList.value[0].id : null,
+    categorie_membre_id: null,
 })
 
 function submit() {

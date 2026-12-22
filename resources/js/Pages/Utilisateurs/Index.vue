@@ -86,9 +86,15 @@
                                     <select
                                         v-if="isAdmin"
                                         :value="u.role_id"
+                                        :disabled="u.id === currentUserId"
                                         @change="updateRole(u, $event)"
-                                        class="px-2.5 py-1.5 border border-gray-200 rounded-lg text-[11px] font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize cursor-pointer"
-                                        title="Modifier le rôle directement"
+                                        :class="[
+                                            'px-2.5 py-1.5 border border-gray-200 rounded-lg text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize',
+                                            u.id === currentUserId
+                                                ? 'bg-gray-100 text-gray-500 cursor-not-allowed opacity-80'
+                                                : 'bg-white cursor-pointer'
+                                        ]"
+                                        :title="u.id === currentUserId ? 'Vous ne pouvez pas modifier votre propre rôle' : 'Modifier le rôle directement'"
                                     >
                                         <option v-for="r in rolesList" :key="r.id" :value="r.id">
                                             {{ r.nom }} — {{ r.association_id === null ? 'Base' : 'Local' }}
@@ -132,6 +138,7 @@
                                     <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
                                         <template v-if="isAdmin">
                                             <button
+                                                v-if="u.id !== currentUserId"
                                                 type="button"
                                                 @click="openRoleModal(u)"
                                                 class="inline-flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 hover:bg-amber-100 font-bold px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
@@ -151,11 +158,23 @@
                                         <select
                                             v-if="canManageUsers"
                                             :value="u.statut_id ?? ''"
+                                            :disabled="u.id === currentUserId"
                                             @change="updateStatut(u, $event)"
-                                            class="px-2 py-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] cursor-pointer"
-                                            title="Changer le statut de cet utilisateur"
+                                            :class="[
+                                                'px-2 py-1 rounded-lg border border-gray-200 text-[11px] font-semibold focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]',
+                                                u.id === currentUserId
+                                                    ? 'bg-gray-100 text-gray-500 cursor-not-allowed opacity-80'
+                                                    : 'bg-white text-gray-700 cursor-pointer'
+                                            ]"
+                                            :title="u.id === currentUserId ? 'Vous ne pouvez pas modifier votre propre statut' : 'Changer le statut de cet utilisateur'"
                                         >
                                             <option v-if="!u.statut_id" value="" disabled>—</option>
+                                            <option
+                                                v-if="u.statut_id && !statutsQuickList.some(s => Number(s.id) === Number(u.statut_id))"
+                                                :value="u.statut_id"
+                                            >
+                                                {{ u.statut_nom || statutLabel(u.statut_code) }}
+                                            </option>
                                             <option v-for="s in statutsQuickList" :key="s.id" :value="s.id">
                                                 {{ s.description_statut || s.code_statut }}
                                             </option>
@@ -420,7 +439,7 @@
                                 v-model="form.statut_id"
                                 class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] capitalize"
                             >
-                                <option :value="null">Actif (par défaut)</option>
+                                <option :value="null">En attente (par défaut jusqu'à la 1re connexion)</option>
                                 <option v-for="s in statutsUsersActifs" :key="s.id" :value="s.id">
                                     {{ s.code_statut }} - {{ s.description_statut || s.code_statut }}
                                 </option>
@@ -565,6 +584,8 @@ const canCreateUser = computed(() => {
     return role === 'administrateur' || role === 'gestionnaire' || page.props.auth?.user?.is_association_admin
 })
 
+const currentUserId = computed(() => page.props.auth?.user?.id ?? null)
+
 const isAdmin = computed(() => {
     return page.props.auth?.user?.role === 'administrateur' || page.props.auth?.user?.is_association_admin || page.props.auth?.user?.is_super_admin
 })
@@ -649,6 +670,7 @@ const statutForm = useForm({
  * Changement de rôle directement depuis la liste déroulante.
  */
 function updateRole(u, event) {
+    if (u.id === currentUserId.value) return
     const roleId = Number(event.target.value)
     if (!roleId || roleId === u.role_id) return
 
@@ -668,6 +690,7 @@ function updateRole(u, event) {
  * Changement rapide de statut depuis la liste déroulante.
  */
 function updateStatut(u, event) {
+    if (u.id === currentUserId.value) return
     const statutId = Number(event.target.value)
     if (!statutId || statutId === u.statut_id) return
 

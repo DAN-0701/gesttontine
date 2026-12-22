@@ -57,6 +57,20 @@
                         </option>
                     </select>
                 </div>
+                <div class="w-full md:w-44">
+                    <label class="block text-xs font-semibold text-gray-800 mb-1.5">Catégorie</label>
+                    <select
+                        v-model="categorie"
+                        @change="handleSearch"
+                        class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                    >
+                        <option value="tous">Toutes</option>
+                        <option value="sans">Sans catégorie</option>
+                        <option v-for="c in categoriesList" :key="c.id" :value="c.code_categorie">
+                            {{ c.nom }}
+                        </option>
+                    </select>
+                </div>
                 <div>
                     <button
                         @click="handleSearch"
@@ -83,6 +97,7 @@
                                 <th class="pb-3 font-semibold">Membre</th>
                                 <th class="pb-3 font-semibold">Téléphone</th>
                                 <th class="pb-3 font-semibold">Email</th>
+                                <th class="pb-3 font-semibold">Catégorie</th>
                                 <th class="pb-3 font-semibold">Adhésion</th>
                                 <th class="pb-3 font-semibold">Statut</th>
                                 <th class="pb-3 font-semibold text-right">Actions</th>
@@ -99,6 +114,15 @@
                                 </td>
                                 <td class="py-3.5 text-gray-600">{{ membre.telephone }}</td>
                                 <td class="py-3.5 text-gray-600">{{ membre.email || '—' }}</td>
+                                <td class="py-3.5">
+                                    <span
+                                        v-if="membre.categorie_model"
+                                        class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                    >
+                                        {{ membre.categorie_model.nom }}
+                                    </span>
+                                    <span v-else class="text-xs text-gray-400">—</span>
+                                </td>
                                 <td class="py-3.5 text-gray-600">{{ formatDate(membre.date_adhesion) }}</td>
                                 <td class="py-3.5">
                                     <span
@@ -156,7 +180,7 @@
                                 </td>
                             </tr>
                             <tr v-if="displayedMembres.length === 0">
-                                <td colspan="6" class="py-8 text-center text-gray-400">
+                                <td colspan="7" class="py-8 text-center text-gray-400">
                                     Aucun membre trouvé.
                                 </td>
                             </tr>
@@ -339,8 +363,14 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    categories: {
+        type: Array,
+        default: () => [],
+    },
     filters: Object,
 })
+
+const categoriesList = computed(() => props.categories || [])
 
 const statutsList = computed(() => {
     if (props.statuts && props.statuts.length > 0) {
@@ -382,6 +412,7 @@ const canEditMember = computed(() => {
 
 const search = ref(props.filters?.search || '')
 const statut = ref(props.filters?.statut || 'tous')
+const categorie = ref(props.filters?.categorie || 'tous')
 const perPage = ref(Number(props.filters?.per_page) || 10)
 
 const displayedMembres = computed(() => {
@@ -395,6 +426,7 @@ function handleSearch() {
     router.get('/membres', {
         search: search.value,
         statut: statut.value,
+        categorie: categorie.value,
         per_page: perPage.value,
     }, { preserveState: true })
 }

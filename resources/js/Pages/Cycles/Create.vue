@@ -248,13 +248,25 @@
                         <span class="text-xs text-gray-500 font-medium">{{ filteredAvailableMembers.length }} disponible(s)</span>
                     </div>
 
-                    <!-- Recherche membre -->
-                    <input
-                        v-model="memberSearch"
-                        type="text"
-                        placeholder="Rechercher par nom ou numéro..."
-                        class="w-full px-3.5 py-2 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
-                    />
+                    <!-- Recherche membre + Filtre catégorie -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                            v-model="memberSearch"
+                            type="text"
+                            placeholder="Rechercher par nom ou numéro..."
+                            class="w-full px-3.5 py-2 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                        <select
+                            v-model="memberCategorieFilter"
+                            class="w-full px-3.5 py-2 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        >
+                            <option value="toutes">Toutes les catégories</option>
+                            <option value="sans">Sans catégorie</option>
+                            <option v-for="cat in categoriesDisponibles" :key="cat.id" :value="String(cat.id)">
+                                {{ cat.nom }}
+                            </option>
+                        </select>
+                    </div>
 
                     <!-- Tout sélectionner & bouton ajouter -->
                     <div class="flex items-center justify-between pt-1">
@@ -303,6 +315,9 @@
                                         {{ m.telephone }}
                                         <span class="ml-1 px-1.5 py-0.5 rounded bg-gray-100 text-[10px] font-semibold text-gray-600">
                                             {{ m.statut_nom || m.statut_code }}
+                                        </span>
+                                        <span v-if="m.categorie_nom" class="ml-1 px-1.5 py-0.5 rounded bg-indigo-50 text-[10px] font-semibold text-indigo-700">
+                                            {{ m.categorie_nom }}
                                         </span>
                                     </p>
                                 </div>
@@ -588,6 +603,10 @@ const props = defineProps({
         type: Array,
         default: () => []
     },
+    categoriesDisponibles: {
+        type: Array,
+        default: () => []
+    },
     statutsAutorisesDefaut: {
         type: Array,
         default: () => []
@@ -726,6 +745,7 @@ const availableMembersList = ref([...props.membresDisponibles])
 const cycleMembers = ref([...props.membresDuCycle])
 const selectedAvailableIds = ref([])
 const memberSearch = ref('')
+const memberCategorieFilter = ref('toutes')
 const isAllSelected = ref(false)
 
 const selectedStatuts = computed(() => (form.statuts_autorises || []).map(Number))
@@ -751,6 +771,11 @@ const membresIncompatibles = computed(() => cycleMembers.value.filter(m => !stat
 
 const filteredAvailableMembers = computed(() => {
     let list = availableMembersList.value.filter(m => statutAutorise(m) && !isAlreadyInCycle(m.id))
+    if (memberCategorieFilter.value === 'sans') {
+        list = list.filter(m => !m.categorie_id)
+    } else if (memberCategorieFilter.value !== 'toutes') {
+        list = list.filter(m => String(m.categorie_id) === String(memberCategorieFilter.value))
+    }
     if (!memberSearch.value) return list
     const q = memberSearch.value.toLowerCase()
     return list.filter(m =>

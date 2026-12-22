@@ -26,6 +26,7 @@ class members extends Model
         'date_adhesion',
         'statut',
         'statut_id',
+        'categorie_membre_id',
         'type_piece_identite',
         'numero_piece_identite',
         'user_id',
@@ -50,6 +51,11 @@ class members extends Model
     public function statutModel()
     {
         return $this->belongsTo(\Modules\Association\Models\StatutMembre::class, 'statut_id');
+    }
+
+    public function categorieModel()
+    {
+        return $this->belongsTo(\Modules\Association\Models\CategorieMembre::class, 'categorie_membre_id');
     }
 
     private bool $statutResolu = false;

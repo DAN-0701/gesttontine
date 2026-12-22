@@ -139,6 +139,7 @@ class PlatformDefaultSeeder extends Seeder
         // 5. Statuts Utilisateurs
         $statutsUsers = [
             ['code_statut' => 'actif', 'description_statut' => 'Utilisateur actif'],
+            ['code_statut' => 'en_attente', 'description_statut' => 'En attente de première connexion'],
             ['code_statut' => 'desactive', 'description_statut' => 'Utilisateur désactivé'],
             ['code_statut' => 'bloque', 'description_statut' => 'Utilisateur bloqué'],
         ];
