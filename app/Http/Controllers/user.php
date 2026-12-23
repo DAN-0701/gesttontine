@@ -490,6 +490,10 @@ class user extends Controller
             $request->session()->regenerate();
             $authUser = Auth::guard('web')->user();
 
+            if ($authUser->isSuperAdmin()) {
+                $request->session()->forget('active_association_id');
+            }
+
             $subscriptionExpired = $subscriptionAccess->isExpired($authUser->association);
             $subscriptionRecovery = $subscriptionExpired && $subscriptionAccess->canRecover($authUser);
 

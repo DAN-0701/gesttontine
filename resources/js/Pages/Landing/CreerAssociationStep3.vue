@@ -38,7 +38,7 @@
                 </div>
 
                 <div class="mb-6 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs leading-relaxed">
-                    <strong>Note :</strong> Cette étape est facultative. Vous pouvez téléverser les documents PDF de votre charte ou organigramme dès maintenant, les saisir sous forme de texte, ou cliquer sur <strong>"Passer cette étape"</strong> pour terminer directement.
+                    <strong>Note :</strong> Cette étape est facultative. Vous pouvez téléverser les documents PDF de votre charte ou organigramme dès maintenant, les saisir sous forme de texte, ou cliquer directement sur <strong>« Créer son association »</strong> pour terminer.
                 </div>
 
                 <!-- Message d'erreur général -->
@@ -94,20 +94,13 @@
                     </div>
 
                     <!-- Actions -->
-                    <div class="flex items-center justify-between pt-4 border-t border-gray-100">
-                        <button
-                            type="button"
-                            @click="passer"
-                            class="px-5 py-2.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-sm transition-all cursor-pointer"
-                        >
-                            Passer cette étape
-                        </button>
+                    <div class="flex items-center justify-end pt-4 border-t border-gray-100">
                         <button
                             type="submit"
                             :disabled="form.processing"
                             class="px-6 py-3 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white font-bold text-sm shadow-md transition-all disabled:opacity-50 flex items-center gap-2 cursor-pointer"
                         >
-                            <span>{{ form.processing ? 'Enregistrement...' : 'Enregistrer les paramétrages' }}</span>
+                            <span>{{ form.processing ? 'Création en cours...' : 'Créer son association' }}</span>
                             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
                             </svg>
@@ -139,9 +132,5 @@ function handleFileChange(event, field) {
 
 function submit() {
     form.post(`/creer-association/${props.association.id}/charte`)
-}
-
-function passer() {
-    window.location.href = '/login'
 }
 </script>

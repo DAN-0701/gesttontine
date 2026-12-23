@@ -5,6 +5,7 @@ namespace Modules\Abonnement\Services;
 use App\Support\PeriodeStatistique;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
 
@@ -24,19 +25,21 @@ class StatistiquesAbonnementService
      */
     public function revenusParFormule(array $periode): array
     {
-        return SouscriptionAbonnement::query()
-            ->join('abonnements', 'abonnements.id', '=', 'souscriptions_abonnement.abonnement_id')
-            ->where('souscriptions_abonnement.statut', 'paye')
-            ->whereBetween('souscriptions_abonnement.date_souscription', [$periode['start'], $periode['end']])
+        return Abonnement::query()
+            ->leftJoin('souscriptions_abonnement', function ($join) use ($periode) {
+                $join->on('souscriptions_abonnement.abonnement_id', '=', 'abonnements.id')
+                    ->where('souscriptions_abonnement.statut', 'paye')
+                    ->whereBetween('souscriptions_abonnement.date_souscription', [$periode['start'], $periode['end']]);
+            })
             ->selectRaw(
                 'abonnements.id as abonnement_id,
                  abonnements.nom as nom,
-                 count(*) as achats,
-                 sum(souscriptions_abonnement.montant_paye) as revenus'
+                 count(souscriptions_abonnement.id) as achats,
+                 coalesce(sum(souscriptions_abonnement.montant_paye), 0) as revenus'
             )
             ->groupBy('abonnements.id', 'abonnements.nom')
             ->orderByDesc('revenus')
-            ->orderBy('nom')
+            ->orderBy('abonnements.nom')
             ->get()
             ->map(fn ($row) => [
                 'abonnement_id' => (int) $row->abonnement_id,

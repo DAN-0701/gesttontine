@@ -176,6 +176,20 @@
                                                 {{ s.description_statut || s.code_statut }}
                                             </option>
                                         </select>
+
+                                        <!-- Action Raccourci : select de catégorie rapide (permission modifier_membre) -->
+                                        <select
+                                            v-if="canEditMember"
+                                            :value="membre.categorie_membre_id ?? ''"
+                                            @change="updateCategorie(membre, $event)"
+                                            class="px-2 py-1 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] cursor-pointer"
+                                            title="Changer la catégorie du membre"
+                                        >
+                                            <option value="">Aucune catégorie</option>
+                                            <option v-for="c in categoriesList" :key="c.id" :value="c.id">
+                                                {{ c.nom }}
+                                            </option>
+                                        </select>
                                     </div>
                                 </td>
                             </tr>
@@ -455,6 +469,20 @@ function updateStatut(membre, event) {
         onError: () => {
             // En cas d'erreur, on remet la valeur d'origine.
             event.target.value = membre.statut_id ?? ''
+        },
+    })
+}
+
+// Changement rapide de catégorie depuis la liste
+function updateCategorie(membre, event) {
+    const raw = event.target.value
+    const categorieId = raw ? Number(raw) : null
+    if (categorieId === (membre.categorie_membre_id ?? null)) return
+
+    router.post(`/members/${membre.id}/categorie`, { categorie_membre_id: categorieId }, {
+        preserveScroll: true,
+        onError: () => {
+            event.target.value = membre.categorie_membre_id ?? ''
         },
     })
 }

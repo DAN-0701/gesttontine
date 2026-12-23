@@ -50,7 +50,7 @@ class AssociationCreationService
                 'adresse' => $data['association_adresse'] ?? null,
                 'telephone' => $data['souscripteur_telephone'] ?? null,
                 'email' => strtolower(trim($data['souscripteur_email'])),
-                'moyen_paiement' => $moyen->nom_paiement,
+                'moyen_paiement' => $data['association_moyen_paiement'] ?? null,
                 'statut' => 'en_activite',
             ]);
 
@@ -92,7 +92,12 @@ class AssociationCreationService
                 'statut' => 'utilise',
             ]);
 
-            app(AssociationRegistrationController::class)->seedDefaultAssociationData($association->id);
+            $registrationController = app(AssociationRegistrationController::class);
+            $registrationController->seedDefaultAssociationData($association->id);
+            $registrationController->syncInitialPaymentMethods(
+                $association->id,
+                $data['association_moyen_paiement'] ?? null
+            );
 
             $adminRole = Role::withoutGlobalScopes()
                 ->whereNull('association_id')

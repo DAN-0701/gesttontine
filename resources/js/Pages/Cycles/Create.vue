@@ -537,6 +537,15 @@
                                 </select>
                             </div>
                         </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-800 mb-1">Catégorie de membre <span class="text-gray-400 font-normal">(optionnel)</span></label>
+                            <select v-model="newMemberForm.categorie_membre_id" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 bg-white focus:ring-2 focus:ring-[#1B6B4A]">
+                                <option :value="null">Aucune catégorie</option>
+                                <option v-for="cat in props.categoriesDisponibles" :key="cat.id" :value="cat.id">
+                                    {{ cat.nom }}{{ cat.description ? ` — ${cat.description}` : '' }}
+                                </option>
+                            </select>
+                        </div>
                         <p class="rounded-lg bg-emerald-50 border border-emerald-100 p-3 text-xs text-emerald-800">
                             Le mot de passe temporaire sécurisé sera envoyé par e-mail au membre.
                         </p>
@@ -936,6 +945,7 @@ const newMemberForm = ref({
     numero_piece_identite: '',
     date_adhesion: new Date().toISOString().split('T')[0],
     statut_id: defaultStatutId.value,
+    categorie_membre_id: null,
 })
 
 const newMemberError = ref('')
@@ -963,6 +973,7 @@ async function submitCreateMember() {
         }
         if (data && data.member) {
             const statut = (props.statutsDisponibles || []).find(s => Number(s.id) === Number(data.member.statut_id))
+            const categorie = (props.categoriesDisponibles || []).find(c => Number(c.id) === Number(data.member.categorie_membre_id))
             const newMember = {
                 id: data.member.id,
                 nom: `${data.member.prenom} ${data.member.nom}`,
@@ -970,6 +981,9 @@ async function submitCreateMember() {
                 statut_id: data.member.statut_id || null,
                 statut_code: statut?.code_statut || 'actif',
                 statut_nom: statut?.description_statut || statut?.code_statut || 'Actif',
+                categorie_id: data.member.categorie_membre_id || null,
+                categorie_code: categorie?.code_categorie || null,
+                categorie_nom: categorie?.nom || null,
                 dans_cycle: false,
             }
             availableMembersList.value.unshift(newMember)
@@ -985,6 +999,7 @@ async function submitCreateMember() {
                 numero_piece_identite: '',
                 date_adhesion: new Date().toISOString().split('T')[0],
                 statut_id: defaultStatutId.value,
+                categorie_membre_id: null,
             }
         }
     } catch (e) {

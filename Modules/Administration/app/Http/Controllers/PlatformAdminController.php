@@ -187,6 +187,7 @@ class PlatformAdminController extends Controller
             'souscripteur_telephone' => 'nullable|string|max:40',
             'association_nom' => 'required|string|max:255',
             'association_adresse' => 'nullable|string|max:255',
+            'association_moyen_paiement' => 'nullable|string|max:255',
             'admin_nom' => 'required|string|max:255',
             'admin_email' => 'required|email|max:190|unique:users,email',
             'contenu' => 'nullable|string',

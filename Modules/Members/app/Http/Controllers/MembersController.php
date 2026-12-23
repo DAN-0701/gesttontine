@@ -437,6 +437,40 @@ class MembersController extends Controller
     }
 
     /**
+     * Changer la catégorie d'un membre depuis la liste (select rapide).
+     */
+    public function updateCategorie(Request $request, members $member)
+    {
+        $this->checkPermission('modifier_membre');
+        $assocId = $this->associationIdCourante();
+        $categorieIdsDisponibles = $this->categoriesDisponibles($assocId)->pluck('id')->all();
+
+        $data = $request->validate([
+            'categorie_membre_id' => ['nullable', 'integer', Rule::in($categorieIdsDisponibles)],
+        ]);
+
+        $ancienneCategorieId = $member->categorie_membre_id;
+        $nouvelleCategorieId = ! empty($data['categorie_membre_id']) ? (int) $data['categorie_membre_id'] : null;
+
+        $member->update([
+            'categorie_membre_id' => $nouvelleCategorieId,
+        ]);
+
+        AuditLog::create([
+            'association_id' => $member->association_id,
+            'user_id' => Auth::id(),
+            'action' => 'changement_categorie_membre',
+            'model_type' => 'Member',
+            'model_id' => $member->id,
+            'anciennes_valeurs' => ['categorie_membre_id' => $ancienneCategorieId],
+            'nouvelles_valeurs' => ['categorie_membre_id' => $nouvelleCategorieId],
+            'ip_address' => $request->ip(),
+        ]);
+
+        return back()->with('success', "Catégorie de {$member->prenom} {$member->nom} mise à jour.");
+    }
+
+    /**
      * Supprimer un membre
      */
     public function destroy(members $member)

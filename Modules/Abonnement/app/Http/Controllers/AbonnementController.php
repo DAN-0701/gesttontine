@@ -211,6 +211,20 @@ class AbonnementController extends Controller
             }
 
             $souscription->refresh();
+            if (Auth::guard('web')->user()?->isSuperAdmin()) {
+                if ($souscription->statut === 'paye') {
+                    return redirect()->route('superadmin.associations')
+                        ->with('success', "L'association a été créée et l'abonnement a été activé avec succès.");
+                }
+                if ($souscription->statut === 'annule') {
+                    return redirect()->route('superadmin.associations')
+                        ->with('error', "Le paiement a été annulé ou refusé.");
+                }
+
+                return redirect()->route('superadmin.associations')
+                    ->with('info', "L'association a été créée. Le paiement de la souscription est en attente de confirmation.");
+            }
+
             if ($souscription->statut === 'paye') {
                 return redirect()->route('abonnement.index')
                     ->with('success', 'Paiement confirmé ! Votre abonnement a été renouvelé avec succès.');

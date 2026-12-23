@@ -8,6 +8,7 @@ Route::middleware(['web', 'auth:web', 'association.context', 'assistance.audit']
     Route::post('/members/import', [MembersController::class, 'import'])->name('members.import');
     Route::post('/members/{member}/toggle-statut', [MembersController::class, 'toggleStatut'])->name('members.toggle-statut');
     Route::post('/members/{member}/statut', [MembersController::class, 'updateStatut'])->name('members.update-statut');
+    Route::post('/members/{member}/categorie', [MembersController::class, 'updateCategorie'])->name('members.update-categorie');
 
     Route::resource('members', MembersController::class)->names('members');
     Route::resource('membres', MembersController::class)->names('membres');

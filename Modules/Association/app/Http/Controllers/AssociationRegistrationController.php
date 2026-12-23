@@ -16,6 +16,7 @@ use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
 use Modules\Administration\Models\Notification;
 use Modules\Association\Models\Association;
+use Modules\Association\Models\AssociationMoyenPaiement;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Charte;
 use Modules\Association\Models\CleAcces;
@@ -128,6 +129,9 @@ class AssociationRegistrationController extends Controller
 
             // Cloner ou créer les rôles et permissions par défaut pour cette association
             $this->seedDefaultAssociationData($association->id);
+
+            // Activer uniquement le(s) moyen(s) de paiement choisi(s) comme principal, et désactiver les autres.
+            $this->syncInitialPaymentMethods($association->id, $validated['moyen_paiement'] ?? null);
 
             // Notification création association
             Notification::create([
@@ -283,6 +287,11 @@ class AssociationRegistrationController extends Controller
             'ip_address' => $request->ip(),
         ]);
 
+        if (Auth::guard('web')->check() && Auth::guard('web')->user()?->isSuperAdmin()) {
+            return redirect()->route('superadmin.associations')
+                ->with('success', "L'association « {$association->nom} » a été créée avec succès.");
+        }
+
         return redirect()->route('login')->with('success', 'Votre association et le compte administrateur ont été créés avec succès ! Vous pouvez maintenant vous connecter.');
     }
 
@@ -353,6 +362,53 @@ class AssociationRegistrationController extends Controller
                 'nom_devise' => $d->nom_devise,
                 'est_defaut' => false,
             ]);
+        }
+    }
+
+    public function syncInitialPaymentMethods(int $associationId, ?string $moyenPrincipal): void
+    {
+        $choix = mb_strtolower(trim((string) $moyenPrincipal));
+        if ($choix === '') {
+            return;
+        }
+
+        $codesActifs = [];
+        if (str_contains($choix, 'mobile money')) {
+            $codesActifs = ['WAVE', 'ORANGE_MONEY', 'MTN_MOMO'];
+        } elseif (str_contains($choix, 'espèce') || str_contains($choix, 'espece')) {
+            $codesActifs = ['ESPECES'];
+        } elseif (str_contains($choix, 'virement')) {
+            $codesActifs = ['VIREMENT_BANCAIRE'];
+        }
+
+        $moyensGlobaux = MoyenPaiement::where(function ($q) {
+            $q->where('est_global', true)->orWhereNull('association_id');
+        })->get();
+
+        $matchedIds = $moyensGlobaux->filter(function (MoyenPaiement $m) use ($codesActifs, $choix) {
+            if ($codesActifs !== [] && in_array(strtoupper((string) $m->code_paiement), $codesActifs, true)) {
+                return true;
+            }
+
+            return mb_strtolower((string) $m->code_paiement) === $choix
+                || mb_strtolower((string) $m->nom_paiement) === $choix;
+        })->pluck('id')->all();
+
+        if ($matchedIds === []) {
+            return;
+        }
+
+        foreach ($moyensGlobaux as $m) {
+            $estActif = $m->statut === 'actif' && in_array($m->id, $matchedIds, true);
+            AssociationMoyenPaiement::updateOrCreate(
+                [
+                    'association_id' => $associationId,
+                    'moyen_paiement_id' => $m->id,
+                ],
+                [
+                    'statut' => $estActif ? 'actif' : 'inactif',
+                ]
+            );
         }
     }
 }

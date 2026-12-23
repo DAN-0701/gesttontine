@@ -15,12 +15,6 @@
                 {{ page.props.flash.success }}
             </div>
 
-            <div class="rounded-lg bg-gray-50 border border-gray-200 p-4 space-y-2 text-sm">
-                <p><span class="font-semibold text-gray-800">Adresse IP :</span> {{ ipAddress || 'Non disponible' }}</p>
-                <p><span class="font-semibold text-gray-800">Appareil / navigateur :</span> {{ userAgent || 'Non disponible' }}</p>
-                <p><span class="font-semibold text-gray-800">Date :</span> {{ requestedAt || 'Non disponible' }}</p>
-            </div>
-
             <div
                 class="p-3 rounded-lg text-sm"
                 :class="state === 'denied' || state === 'expired' || pollingError
@@ -53,9 +47,6 @@ import { router, usePage } from '@inertiajs/vue3'
 
 defineProps({
     maskedEmail: { type: String, default: '' },
-    ipAddress: { type: String, default: '' },
-    userAgent: { type: String, default: '' },
-    requestedAt: { type: String, default: '' },
 })
 
 const page = usePage()

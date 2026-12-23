@@ -48,17 +48,24 @@
                 <text
                     v-if="shouldShowLabel(index)"
                     :x="groupCenter(index)"
-                    :y="height - padding.bottom + 16"
+                    :y="height - bottomPadding + 15"
                     text-anchor="middle"
                     font-size="10"
                     fill="#475569"
                 >
-                    {{ displayLabel(item.label) }}
+                    <tspan
+                        v-for="(line, lineIdx) in labelLines(item.label)"
+                        :key="lineIdx"
+                        :x="groupCenter(index)"
+                        :dy="lineIdx === 0 ? 0 : 12"
+                    >
+                        {{ line }}
+                    </tspan>
                 </text>
                 <text
                     v-if="item.caption && shouldShowLabel(index)"
                     :x="groupCenter(index)"
-                    :y="height - padding.bottom + 30"
+                    :y="height - bottomPadding + 15 + labelLines(item.label).length * 12 + 2"
                     text-anchor="middle"
                     font-size="9"
                     fill="#94A3B8"
@@ -92,7 +99,15 @@ const props = defineProps({
 })
 
 const width = 640
-const padding = { top: 18, right: 16, bottom: 46, left: 56 }
+const horizontalPadding = { left: 56, right: 16 }
+const usableWidth = computed(() => width - horizontalPadding.left - horizontalPadding.right)
+const groupWidth = computed(() => usableWidth.value / Math.max(1, safeItems.value.length))
+const maxLabelLines = computed(() => {
+    const counts = safeItems.value.map((item) => labelLines(item.label).length)
+    return Math.max(1, ...counts)
+})
+const bottomPadding = computed(() => 34 + maxLabelLines.value * 12)
+const padding = computed(() => ({ top: 18, right: horizontalPadding.right, bottom: bottomPadding.value, left: horizontalPadding.left }))
 
 const safeItems = computed(() =>
     Array.isArray(props.items)
@@ -113,9 +128,7 @@ const maxValue = computed(() => {
     return Math.max(0, ...values)
 })
 
-const usableHeight = computed(() => props.height - padding.top - padding.bottom)
-const usableWidth = computed(() => width - padding.left - padding.right)
-const groupWidth = computed(() => usableWidth.value / Math.max(1, safeItems.value.length))
+const usableHeight = computed(() => props.height - padding.value.top - padding.value.bottom)
 const barWidth = computed(() => {
     const largeur = (groupWidth.value * 0.72) / Math.max(1, safeSeries.value.length)
     return Number.isFinite(largeur) ? Math.min(28, Math.max(1, largeur)) : 6
@@ -129,12 +142,12 @@ const scaleMax = computed(() => {
 const ticks = computed(() => {
     return [0, 1, 2, 3, 4].map((index) => ({
         value: (scaleMax.value / 4) * index,
-        y: padding.top + usableHeight.value * (1 - index / 4),
+        y: padding.value.top + usableHeight.value * (1 - index / 4),
     }))
 })
 
 function groupCenter(index) {
-    return padding.left + groupWidth.value * (index + 0.5)
+    return padding.value.left + groupWidth.value * (index + 0.5)
 }
 
 function barX(index, serieIndex) {
@@ -148,7 +161,7 @@ function barHeight(value) {
 }
 
 function barY(value) {
-    return padding.top + usableHeight.value - barHeight(value)
+    return padding.value.top + usableHeight.value - barHeight(value)
 }
 
 function shouldShowLabel(index) {
@@ -156,9 +169,28 @@ function shouldShowLabel(index) {
     return index % labelStep.value === 0 || index === safeItems.value.length - 1
 }
 
-function displayLabel(label) {
-    const text = String(label || '')
-    return text.length > 12 ? `${text.slice(0, 11)}…` : text
+function labelLines(label) {
+    const text = String(label || '').trim()
+    if (!text) return ['']
+    const maxCharsPerLine = Math.max(12, Math.floor(groupWidth.value / 6.2))
+    if (text.length <= maxCharsPerLine) return [text]
+
+    const words = text.split(/\s+/)
+    const lines = []
+    let current = ''
+
+    for (const word of words) {
+        if (!current) {
+            current = word
+        } else if (`${current} ${word}`.length <= maxCharsPerLine) {
+            current = `${current} ${word}`
+        } else {
+            lines.push(current)
+            current = word
+        }
+    }
+    if (current) lines.push(current)
+    return lines
 }
 
 function niceStep(value) {

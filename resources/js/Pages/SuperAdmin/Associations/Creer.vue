@@ -159,6 +159,21 @@
                             class="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent" />
                     </div>
 
+                    <div>
+                        <label class="block text-sm font-bold text-gray-900 mb-1">
+                            Moyen de paiement principal (facultatif)
+                        </label>
+                        <select
+                            v-model="form.association_moyen_paiement"
+                            class="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent bg-white"
+                        >
+                            <option value="">Sélectionner un moyen de paiement</option>
+                            <option value="Mobile Money (Wave, Orange, MTN)">Mobile Money (Wave, Orange, MTN)</option>
+                            <option value="Espèces">Espèces en main propre</option>
+                            <option value="Virement bancaire">Virement bancaire</option>
+                        </select>
+                    </div>
+
                     <div class="flex items-center justify-between pt-4 border-t border-gray-100">
                         <button type="button" @click="step--" class="text-sm font-semibold text-gray-600 hover:text-gray-900 cursor-pointer">
                             ← Retour à l'abonnement
@@ -199,14 +214,8 @@
 
                     <div>
                         <label class="block text-sm font-bold text-gray-900 mb-1">Rôle attribué</label>
-                        <div class="w-full px-4 py-3 rounded-xl border border-[#1B6B4A]/30 bg-[#1B6B4A]/5 flex items-center justify-between">
-                            <div>
-                                <span class="text-sm font-bold text-[#1B6B4A] capitalize">{{ adminRole?.nom || 'Administrateur' }}</span>
-                                <p class="text-xs text-gray-600 mt-0.5">
-                                    {{ adminRole?.description || "Accès complet à la gestion de l'association." }}
-                                </p>
-                            </div>
-                            <span class="px-2.5 py-1 rounded-full bg-[#1B6B4A] text-white text-[11px] font-bold shrink-0">Rôle unique</span>
+                        <div class="w-full px-4 py-3 rounded-xl border border-[#1B6B4A]/30 bg-[#1B6B4A]/5">
+                            <span class="text-sm font-bold text-[#1B6B4A] capitalize">{{ adminRole?.nom || 'Administrateur' }}</span>
                         </div>
                     </div>
 
@@ -306,6 +315,7 @@ const form = useForm({
     souscripteur_telephone: '',
     association_nom: '',
     association_adresse: '',
+    association_moyen_paiement: '',
     admin_nom: '',
     admin_email: '',
     contenu: '',

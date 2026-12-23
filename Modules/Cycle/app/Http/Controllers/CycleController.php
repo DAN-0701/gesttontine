@@ -194,78 +194,122 @@ class CycleController extends Controller
                 $tourOuvert = $cycle->tours->first();
             }
 
+            $toursFiltres = $cycle->tours->values();
+            $tourSelectionne = null;
+
+            if (! empty($filtresStatistiques['tour_id'])) {
+                $tourSelectionne = $cycle->tours->firstWhere('id', (int) $filtresStatistiques['tour_id']);
+                $toursFiltres = $tourSelectionne ? collect([$tourSelectionne]) : collect();
+            } elseif (($filtresStatistiques['periode'] ?? 'toutes') === 'personnalise'
+                && ! empty($filtresStatistiques['date_debut'])
+                && ! empty($filtresStatistiques['date_fin'])
+            ) {
+                $debutFiltre = Carbon::parse($filtresStatistiques['date_debut'])->startOfDay();
+                $finFiltre = Carbon::parse($filtresStatistiques['date_fin'])->endOfDay();
+
+                $toursFiltres = $cycle->tours->filter(function ($t) use ($debutFiltre, $finFiltre) {
+                    $dateRef = $t->date_prevue ?: $t->date_echeance;
+                    if (! $dateRef) {
+                        return false;
+                    }
+                    $d = Carbon::parse($dateRef);
+
+                    return $d->between($debutFiltre, $finFiltre);
+                })->values();
+            }
+
+            $tourReference = $tourSelectionne ?: $tourOuvert;
             $totalMembres = $cycle->membres->count();
 
             $encaisse = 0;
+            $totalAttendu = 0;
+            $membresPayes = 0;
+            $totalCotisationsFiltrees = 0;
             $cotisationsEnRetard = 0;
             $montantRetard = 0;
+            $montantPenalitesDues = 0;
             $retards = [];
+            $toleranceJours = $cycle->delai_tolerance_jours ?? 0;
 
-            // Calcul de la date limite avec délai de tolérance (Demande 6)
-            $dateToleranceLimite = null;
-            $isRetardApplicable = false;
+            foreach ($toursFiltres as $tourItem) {
+                $isRetardApplicable = false;
+                if ($tourItem->date_prevue) {
+                    $dateToleranceLimite = Carbon::parse($tourItem->date_prevue)->addDays($toleranceJours);
+                    $isRetardApplicable = Carbon::today()->greaterThan($dateToleranceLimite);
+                }
 
-            if ($tourOuvert && $tourOuvert->date_prevue) {
-                $toleranceJours = $cycle->delai_tolerance_jours ?? 0;
-                $dateToleranceLimite = Carbon::parse($tourOuvert->date_prevue)->addDays($toleranceJours);
-                // Si la date du jour est strictement supérieure à date_prevue + tolérance
-                $isRetardApplicable = Carbon::today()->greaterThan($dateToleranceLimite);
-            }
+                if ($tourItem->cotisations) {
+                    foreach ($tourItem->cotisations as $cotisation) {
+                        $totalCotisationsFiltrees++;
+                        $totalAttendu += (float) $cotisation->montant_attendu;
+                        $encaisse += (float) $cotisation->montant_paye;
 
-            if ($tourOuvert && $tourOuvert->cotisations) {
-                foreach ($tourOuvert->cotisations as $cotisation) {
-                    $encaisse += $cotisation->montant_paye;
+                        if (in_array($cotisation->statut, ['paye', 'payee', 'paye_par_caution'], true)) {
+                            $membresPayes++;
+                        }
 
-                    $reste = max(0, $cotisation->montant_attendu - $cotisation->montant_paye);
+                        $reste = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
+                        $estEnRetard = ($cotisation->statut === 'en_retard') ||
+                            ($reste > 0 && ! in_array($cotisation->statut, ['paye', 'payee', 'paye_par_caution'], true) && $isRetardApplicable);
 
-                    // Si pas totalement payé ET que le délai de tolérance est dépassé => en retard
-                    $estEnRetard = ($cotisation->statut === 'en_retard') ||
-                        ($reste > 0 && ! in_array($cotisation->statut, ['paye', 'payee']) && $isRetardApplicable);
-
-                    if ($estEnRetard) {
-                        $cotisationsEnRetard++;
-                        $montantRetard += $reste;
-                        $membre = $cotisation->membre;
-                        $penalite = $cotisation->penalite;
-                        $retards[] = [
-                            'membre' => $membre ? $membre->prenom.' '.$membre->nom : '',
-                            'telephone' => $membre ? $membre->telephone : '',
-                            'reste_du' => $reste,
-                            'penalite' => $penalite ? $penalite->montant : ($cycle->montant_penalite ?? 0),
-                        ];
+                        if ($estEnRetard) {
+                            $cotisationsEnRetard++;
+                            $montantRetard += $reste;
+                            $membre = $cotisation->membre;
+                            $penalite = $cotisation->penalite;
+                            $montantPen = (float) ($penalite ? $penalite->montant : ($cycle->montant_penalite ?? 0));
+                            $montantPenalitesDues += $montantPen;
+                            $retards[] = [
+                                'membre' => $membre ? $membre->prenom.' '.$membre->nom : '',
+                                'telephone' => $membre ? $membre->telephone : '',
+                                'tour_numero' => $tourItem->numero,
+                                'reste_du' => $reste,
+                                'penalite' => $montantPen,
+                            ];
+                        }
                     }
                 }
             }
 
-            $totalAttendu = $tourOuvert && $tourOuvert->cotisations ? $tourOuvert->cotisations->sum('montant_attendu') : ($totalMembres * $cycle->montant_cotisation);
-            $membresPayes = $tourOuvert && $tourOuvert->cotisations ? $tourOuvert->cotisations->whereIn('statut', ['paye', 'payee'])->count() : 0;
+            if (($filtresStatistiques['periode'] ?? 'toutes') === 'personnalise') {
+                $encaisse = collect($data['statistiquesCotisations'])->sum('collecte');
+            }
+
+            if ($toursFiltres->isEmpty() && $tourSelectionne === null && ($filtresStatistiques['periode'] ?? 'toutes') === 'toutes') {
+                $totalAttendu = $totalMembres * $cycle->montant_cotisation;
+            }
+
+            $dateToleranceLimiteRef = ($tourReference && $tourReference->date_prevue)
+                ? Carbon::parse($tourReference->date_prevue)->addDays($toleranceJours)
+                : null;
             $cagnotte = max(0, $encaisse - ($cycle->frais_gestion ?? 0));
 
             $data['cycle'] = [
                 'id' => $cycle->id,
                 'libelle' => $cycle->libelle,
                 'statut' => $cycle->statut,
-                'tour_actuel' => $tourOuvert ? $tourOuvert->numero : 1,
+                'tour_actuel' => $tourReference ? $tourReference->numero : 1,
                 'total_tours' => $cycle->tours->count() > 0 ? $cycle->tours->count() : $totalMembres,
-                'date_echeance' => $tourOuvert ? $tourOuvert->date_prevue : null,
-                'delai_tolerance' => $cycle->delai_tolerance_jours ?? 0,
-                'date_tolerance_limite' => $dateToleranceLimite ? $dateToleranceLimite->toDateString() : null,
+                'date_echeance' => $tourReference ? $tourReference->date_prevue : null,
+                'delai_tolerance' => $toleranceJours,
+                'date_tolerance_limite' => $dateToleranceLimiteRef ? $dateToleranceLimiteRef->toDateString() : null,
                 'encaisse' => $encaisse,
                 'total_attendu' => $totalAttendu,
                 'membres_payes' => $membresPayes,
+                'total_cotisations' => $totalCotisationsFiltrees,
                 'total_membres' => $totalMembres,
                 'cotisations_en_retard' => $cotisationsEnRetard,
                 'montant_retard' => $montantRetard,
                 'penalites_dues' => count($retards),
-                'montant_penalite' => count($retards) * ($cycle->montant_penalite ?? 0),
+                'montant_penalite' => $montantPenalitesDues,
                 'cagnotte' => $cagnotte,
                 'frais_gestion' => $cycle->frais_gestion ?? 0,
                 'devise_id' => $cycle->devise_id,
                 'devise_code' => $cycle->devise_code ?: ($cycle->devise?->code_devise),
                 'devise_symbole' => $cycle->devise_symbole ?: ($cycle->devise?->symbole ?: ($cycle->devise?->code_devise ?: 'FCFA')),
-                'beneficiaire' => $tourOuvert && $tourOuvert->beneficiaire ? [
-                    'nom' => $tourOuvert->beneficiaire->prenom.' '.$tourOuvert->beneficiaire->nom,
-                    'rang' => $tourOuvert->numero,
+                'beneficiaire' => $tourReference && $tourReference->beneficiaire ? [
+                    'nom' => $tourReference->beneficiaire->prenom.' '.$tourReference->beneficiaire->nom,
+                    'rang' => $tourReference->numero,
                 ] : null,
                 'retards' => $retards,
             ];

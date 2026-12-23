@@ -53,9 +53,6 @@ class AccountSecurityController extends Controller
 
         return Inertia::render('Auth/MfaChallenge', [
             'maskedEmail' => $pending['masked_email'] ?? '',
-            'ipAddress' => $challenge->ip_address,
-            'userAgent' => $challenge->user_agent,
-            'requestedAt' => $challenge->created_at?->format('d/m/Y à H:i'),
         ]);
     }
 
@@ -143,6 +140,9 @@ class AccountSecurityController extends Controller
         $request->session()->put("mfa.verified.{$guard}", (int) $account->getAuthIdentifier());
 
         if ($account instanceof Users) {
+            if ($account->isSuperAdmin()) {
+                $request->session()->forget('active_association_id');
+            }
             $account->update(['last_login_at' => now()]);
             AccountStatus::promotePendingUserToActive($account);
 

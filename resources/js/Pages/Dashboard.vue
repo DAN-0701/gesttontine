@@ -10,13 +10,17 @@
                     </p>
                 </div>
 
-                <div v-if="canViewCycles && availableCycles && availableCycles.length > 0" class="flex items-center gap-2">
+                <div v-if="canViewCycles" class="flex items-center gap-2">
                     <label class="text-xs font-semibold text-gray-700 whitespace-nowrap">Cycle observé :</label>
                     <select
-                        :value="selectedCycleId"
+                        :value="selectedCycleId || ''"
+                        :disabled="!availableCycles || availableCycles.length === 0"
                         @change="onCycleChange($event.target.value)"
-                        class="px-3 py-2 text-xs font-semibold rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none cursor-pointer"
+                        class="px-3 py-2 text-xs font-semibold rounded-xl border border-gray-300 bg-white text-gray-900 shadow-2xs focus:ring-2 focus:ring-[#1B6B4A] focus:outline-none cursor-pointer disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
                     >
+                        <option v-if="!availableCycles || availableCycles.length === 0" value="" disabled>
+                            Aucun cycle disponible
+                        </option>
                         <option
                             v-for="c in availableCycles"
                             :key="c.id"
@@ -99,7 +103,7 @@
                 <div class="bg-white p-4 rounded-xl border border-gray-100 shadow-2xs flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
                     <div>
                         <p class="text-sm font-bold text-gray-900">Analyse du cycle</p>
-                        <p class="text-xs text-gray-500 mt-0.5">Les deux graphiques ci-dessous suivent ces filtres.</p>
+                        <p class="text-xs text-gray-500 mt-0.5">Les indicateurs et graphiques ci-dessous suivent ces filtres.</p>
                     </div>
 
                     <div class="flex flex-wrap items-end gap-3">
@@ -162,7 +166,9 @@
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div class="bg-white p-5 rounded-xl border border-gray-100 shadow-sm">
                         <div class="flex items-center justify-between">
-                            <p class="text-xs font-medium text-gray-500">Encaissé sur ce tour</p>
+                            <p class="text-xs font-medium text-gray-500">
+                                {{ tourSelectionne === 'tous' ? 'Encaissé (tous les tours)' : 'Encaissé sur ce tour' }}
+                            </p>
                             <svg class="w-4 h-4 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                             </svg>
@@ -177,7 +183,13 @@
                             ></div>
                         </div>
                         <p class="text-xs text-gray-500 mt-2">
-                            sur {{ formatMoney(displayCycle.total_attendu) }} attendus · {{ displayCycle.membres_payes }} membres sur {{ displayCycle.total_membres }}
+                            sur {{ formatMoney(displayCycle.total_attendu) }} attendus ·
+                            <template v-if="tourSelectionne === 'tous'">
+                                {{ displayCycle.membres_payes }} cotisation(s) payée(s) sur {{ displayCycle.total_cotisations ?? displayCycle.total_membres }}
+                            </template>
+                            <template v-else>
+                                {{ displayCycle.membres_payes }} membres sur {{ displayCycle.total_membres }}
+                            </template>
                         </p>
                     </div>
 
