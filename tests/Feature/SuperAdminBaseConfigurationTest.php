@@ -21,6 +21,7 @@ class SuperAdminBaseConfigurationTest extends TestCase
     {
         return Users::create([
             'association_id' => null,
+            'is_super_admin' => true,
             'name' => 'Super Administrateur',
             'email' => 'super-admin-base-config@example.test',
             'password' => bcrypt('secret'),

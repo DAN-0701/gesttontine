@@ -1,0 +1,28 @@
+{
+    "name": "nwidart/superadmin",
+    "description": "Module SuperAdmin de GestTontine",
+    "authors": [
+        {
+            "name": "GestTontine",
+            "email": "contact@gesttontine.com"
+        }
+    ],
+    "extra": {
+        "laravel": {
+            "providers": [],
+            "aliases": {}
+        }
+    },
+    "autoload": {
+        "psr-4": {
+            "Modules\\SuperAdmin\\": "app/",
+            "Modules\\SuperAdmin\\Database\\Factories\\": "database/factories/",
+            "Modules\\SuperAdmin\\Database\\Seeders\\": "database/seeders/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Modules\\SuperAdmin\\Tests\\": "tests/"
+        }
+    }
+}

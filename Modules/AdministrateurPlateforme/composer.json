@@ -1,0 +1,28 @@
+{
+    "name": "nwidart/administrateurplateforme",
+    "description": "Module AdministrateurPlateforme de GestTontine",
+    "authors": [
+        {
+            "name": "GestTontine",
+            "email": "contact@gesttontine.com"
+        }
+    ],
+    "extra": {
+        "laravel": {
+            "providers": [],
+            "aliases": {}
+        }
+    },
+    "autoload": {
+        "psr-4": {
+            "Modules\\AdministrateurPlateforme\\": "app/",
+            "Modules\\AdministrateurPlateforme\\Database\\Factories\\": "database/factories/",
+            "Modules\\AdministrateurPlateforme\\Database\\Seeders\\": "database/seeders/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Modules\\AdministrateurPlateforme\\Tests\\": "tests/"
+        }
+    }
+}

@@ -3,12 +3,14 @@
 namespace Modules\Cotisation\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Services\ActiveMemberResolver;
+use App\Support\LoginIdentity;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
-use Modules\Administration\Models\Notification;
+use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
 use Modules\Association\Models\Devise;
@@ -27,14 +29,14 @@ class OnlinePaymentController extends Controller
      */
     public function initier(Request $request)
     {
-        $account = Auth::guard('member')->user();
-        if (! $account) {
+        $identity = LoginIdentity::fromRequest($request);
+        if (! $identity) {
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
-        $member = Member::withoutGlobalScopes()->find($account->member_id);
+        $member = app(ActiveMemberResolver::class)->resolve($identity);
         if (! $member) {
-            return response()->json(['message' => 'Membre introuvable.'], 404);
+            return response()->json(['message' => 'Membre introuvable ou non rattaché.'], 403);
         }
 
         $validated = $request->validate([

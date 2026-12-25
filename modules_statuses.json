@@ -2,7 +2,9 @@
     "Members": true,
     "Cycle": true,
     "Cotisation": true,
-    "Administration": true,
     "Association": true,
-    "Abonnement": true
+    "Abonnement": true,
+    "SuperAdmin": true,
+    "AdministrateurPlateforme": true,
+    "Gestionnaire": true
 }

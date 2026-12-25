@@ -27,7 +27,7 @@ class PaiementPartielTest extends TestCase
     {
         $roleId = DB::table('roles')->insertGetId([
             'association_id' => $this->associationId,
-            'nom' => 'gestionnaire',
+            'nom' => 'responsable_operations',
             'statut' => true,
             'est_defaut' => false,
         ]);
@@ -48,7 +48,7 @@ class PaiementPartielTest extends TestCase
             'name' => 'Gestionnaire Paiement',
             'email' => 'gestionnaire.paiement@example.test',
             'password' => bcrypt('secret'),
-            'role' => 'gestionnaire',
+            'role' => 'responsable_operations',
         ]);
     }
 

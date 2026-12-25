@@ -23,7 +23,7 @@ class AssociationSubscriptionFlowTest extends TestCase
 
     private function userForRenewal(bool $mfaEnabled = false, ?string $roleName = null): array
     {
-        $roleName ??= $mfaEnabled ? 'administrateur' : 'gestionnaire';
+        $roleName ??= $mfaEnabled ? 'administrateur' : 'responsable_operations';
         $associationId = DB::table('associations')->insertGetId([
             'nom' => 'Association Renouvellement',
             'statut' => 'en_activite',
@@ -460,7 +460,7 @@ class AssociationSubscriptionFlowTest extends TestCase
     public function test_la_permission_de_renouvellement_garde_la_mfa_et_limite_la_session_a_l_abonnement(): void
     {
         Notification::fake();
-        [$associationId, $user] = $this->userForRenewal(mfaEnabled: true, roleName: 'gestionnaire');
+        [$associationId, $user] = $this->userForRenewal(mfaEnabled: true, roleName: 'responsable_operations');
         $this->grantPermission($user, 'renouveler_abonnement');
         $this->createExpiredSubscription($associationId, $this->creerAbonnement()->id);
 

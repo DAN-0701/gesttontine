@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Modules\Abonnement\Models\AssociationAbonnement;
-use Modules\Administration\Models\Notification;
+use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CategorieMembre;
 use Modules\Association\Models\Caution;
@@ -81,12 +81,7 @@ class CycleController extends Controller
     public function dashboard(Request $request)
     {
         $authUser = Auth::user();
-        $canViewCycles = false;
-        if ($authUser && method_exists($authUser, 'isAssociationAdmin') && $authUser->isAssociationAdmin()) {
-            $canViewCycles = true;
-        } elseif ($authUser && method_exists($authUser, 'hasPermission')) {
-            $canViewCycles = $authUser->hasPermission('voir_cycles');
-        }
+        $canViewCycles = (bool) ($authUser && method_exists($authUser, 'hasPermission') && $authUser->hasPermission('voir_cycles'));
 
         if (! $canViewCycles) {
             return Inertia::render('Dashboard', [

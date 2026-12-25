@@ -1,16 +1,17 @@
 <?php
 
 use App\Http\Controllers\AccountSecurityController;
+use App\Http\Controllers\IdentitySpaceController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PublicController;
 use App\Http\Controllers\user;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Modules\Abonnement\Http\Controllers\AbonnementController;
-use Modules\Administration\Http\Controllers\AssociationAdminController;
-use Modules\Administration\Http\Controllers\NotificationController;
-use Modules\Administration\Http\Controllers\ParametrePenaliteController;
-use Modules\Administration\Http\Controllers\PlatformAdminController;
+use Modules\Gestionnaire\Http\Controllers\AssociationAdminController;
+use Modules\Gestionnaire\Http\Controllers\NotificationController;
+use Modules\Gestionnaire\Http\Controllers\ParametrePenaliteController;
+use Modules\Gestionnaire\Http\Controllers\PlatformAdminController;
 use Modules\Association\Http\Controllers\AssociationRegistrationController;
 use Modules\Cotisation\Http\Controllers\OnlinePaymentController;
 use Modules\Cotisation\Http\Controllers\PaiementController;
@@ -43,6 +44,19 @@ Route::middleware(['auth:web', 'assistance.audit'])->group(function () {
     Route::post('/profil/password', [user::class, 'updatePassword'])->name('profil.password');
     Route::post('/profil/mfa', [AccountSecurityController::class, 'updateMfaPreference'])->name('profil.mfa');
 });
+
+Route::middleware(['auth.identity'])->group(function () {
+    Route::get('/mes-associations', [IdentitySpaceController::class, 'index'])->name('identity.spaces');
+    Route::post('/mes-associations/selectionner', [IdentitySpaceController::class, 'select'])->name('identity.spaces.select');
+    Route::post('/mes-associations/code', [IdentitySpaceController::class, 'issueCode'])->middleware('throttle:5,1')->name('identity.code.issue');
+    Route::post('/mes-associations/code/revoquer', [IdentitySpaceController::class, 'revokeCode'])->name('identity.code.revoke');
+    Route::post('/mes-associations/rattacher', [IdentitySpaceController::class, 'rattacher'])->middleware('throttle:5,1')->name('identity.rattacher');
+    Route::post('/mes-associations/fusion', [IdentitySpaceController::class, 'startMerge'])->middleware('throttle:5,1')->name('identity.merge.start');
+    Route::post('/mes-associations/email', [IdentitySpaceController::class, 'startEmailChange'])->middleware('throttle:5,1')->name('identity.email.start');
+});
+
+Route::get('/mes-associations/fusion/confirmer/{token}', [IdentitySpaceController::class, 'confirmMerge'])->name('identite.merge.confirm');
+Route::get('/mes-associations/email/confirmer/{token}', [IdentitySpaceController::class, 'confirmEmailChange'])->name('identite.email.confirm');
 
 Route::middleware(['auth:web', 'association.context', 'assistance.audit'])->group(function () {
     Route::post('/update', [user::class, 'update'])->name('password.update');
@@ -172,6 +186,8 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::post('/super-admins/{user}/toggle', [PlatformAdminController::class, 'toggleSuperAdmin'])->name('superadmin.super-admins.toggle');
     Route::post('/super-admins/{user}/supprimer', [PlatformAdminController::class, 'destroySuperAdmin'])->name('superadmin.super-admins.destroy');
     Route::post('/super-admins/{user}/restaurer', [PlatformAdminController::class, 'restoreSuperAdmin'])->name('superadmin.super-admins.restore');
+    Route::post('/platform-admins', [PlatformAdminController::class, 'storePlatformAdmin'])->name('superadmin.platform-admins.store');
+    Route::post('/platform-admins/{user}/permissions', [PlatformAdminController::class, 'updatePlatformAdminPermission'])->name('superadmin.platform-admins.permissions.update');
     Route::get('/types-pieces', [PlatformAdminController::class, 'typesPieces'])->name('superadmin.types-pieces');
     Route::post('/types-pieces', [PlatformAdminController::class, 'storeTypePiece'])->name('superadmin.types-pieces.store');
     Route::post('/types-pieces/{id}', [PlatformAdminController::class, 'updateTypePiece'])->name('superadmin.types-pieces.update');

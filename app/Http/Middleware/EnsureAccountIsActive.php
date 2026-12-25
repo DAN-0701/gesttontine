@@ -3,22 +3,28 @@
 namespace App\Http\Middleware;
 
 use App\Models\Users;
+use App\Services\ActiveMemberResolver;
+use App\Services\IdentitySpaceService;
 use App\Support\AccountStatus;
+use App\Support\LoginIdentity;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Modules\Abonnement\Services\AssociationSubscriptionAccessService;
-use Modules\Members\Models\members;
+use Modules\Association\Models\Association;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Bloque l'accès aux pages protégées lorsque le compte (utilisateur ou membre)
- * n'est pas au statut "actif", ou lorsque l'association est suspendue.
+ * n'est pas au statut "actif", lorsque l'association active est suspendue, ou
+ * lorsque le contexte d'espace sélectionné n'est plus valide.
  */
 class EnsureAccountIsActive
 {
     public function __construct(
-        private readonly AssociationSubscriptionAccessService $subscriptionAccess
+        private readonly AssociationSubscriptionAccessService $subscriptionAccess,
+        private readonly IdentitySpaceService $identitySpaces,
+        private readonly ActiveMemberResolver $activeMembers,
     ) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -30,7 +36,12 @@ class EnsureAccountIsActive
             return $next($request);
         }
 
-        if (in_array('web', $guards, true)) {
+        $identity = LoginIdentity::fromRequest($request);
+        if ($identity !== null) {
+            $this->identitySpaces->validateActiveContext($request, $identity);
+        }
+
+        if (in_array('web', $guards, true) || in_array('auth.identity', $guards, true)) {
             $user = Auth::guard('web')->user();
 
             if ($user) {
@@ -52,24 +63,13 @@ class EnsureAccountIsActive
             }
         }
 
-        if (in_array('member', $guards, true)) {
+        if (in_array('member', $guards, true) || in_array('auth.identity', $guards, true)) {
             $account = Auth::guard('member')->user();
 
             if ($account) {
-                $member = members::withoutGlobalScopes()->find($account->member_id);
-
-                if (! $member) {
-                    return $this->deny($request, AccountStatus::denialMessage());
-                }
-
-                if ($this->subscriptionAccess->isExpired($member->association)
-                    || AccountStatus::isAssociationSuspended($member->association)
-                ) {
-                    return $this->deny($request, AccountStatus::suspendedMessage());
-                }
-
-                if (! $account->actif || ! AccountStatus::isMemberAllowed($member)) {
-                    return $this->deny($request, AccountStatus::denialMessage());
+                $response = $this->checkMemberAccountAccess($request, $account);
+                if ($response) {
+                    return $response;
                 }
             }
         }
@@ -102,6 +102,8 @@ class EnsureAccountIsActive
                 $guards = ! empty($matches[1])
                     ? array_map('trim', explode(',', $matches[1]))
                     : [config('auth.defaults.guard', 'web')];
+            } elseif ($middleware === 'auth.identity') {
+                $guards[] = 'auth.identity';
             }
         }
 
@@ -111,8 +113,9 @@ class EnsureAccountIsActive
     private function checkUserAccess(Request $request, Users $user): ?Response
     {
         $routeName = $request->route()?->getName();
+        $association = $this->activeAssociation($request, $user);
 
-        $subscriptionExpired = $this->subscriptionAccess->isExpired($user->association);
+        $subscriptionExpired = $this->subscriptionAccess->isExpired($association);
         if ($subscriptionExpired) {
             if (! $this->subscriptionAccess->canRecover($user)) {
                 return $this->deny($request, AccountStatus::suspendedMessage());
@@ -128,7 +131,7 @@ class EnsureAccountIsActive
 
                 return redirect()->route('abonnement.index');
             }
-        } elseif (AccountStatus::isAssociationSuspended($user->association)) {
+        } elseif (AccountStatus::isAssociationSuspended($association)) {
             return $this->deny($request, AccountStatus::suspendedMessage());
         }
 
@@ -141,6 +144,60 @@ class EnsureAccountIsActive
         }
 
         return null;
+    }
+
+    private function checkMemberAccountAccess(Request $request, $account): ?Response
+    {
+        if ($account->deactivated_at !== null || $account->merged_into_id !== null || ! $account->actif) {
+            return $this->deny($request, AccountStatus::denialMessage());
+        }
+
+        $identity = LoginIdentity::fromMemberAccount($account);
+        $selectedAssociationId = $request->session()->get(ActiveMemberResolver::SESSION_KEY);
+
+        if ($selectedAssociationId !== null) {
+            $member = $this->activeMembers->resolve($identity, (int) $selectedAssociationId);
+            if (! $member) {
+                return $this->deny($request, AccountStatus::denialMessage());
+            }
+
+            $association = Association::find($member->association_id);
+            if ($this->subscriptionAccess->isExpired($association) || AccountStatus::isAssociationSuspended($association)) {
+                return $this->deny($request, AccountStatus::suspendedMessage());
+            }
+
+            if (! AccountStatus::isMemberAllowed($member)) {
+                return $this->deny($request, AccountStatus::denialMessage());
+            }
+
+            return null;
+        }
+
+        $available = $this->activeMembers->availableMembers($identity);
+        if ($available->isEmpty()) {
+            return $this->deny($request, AccountStatus::denialMessage());
+        }
+
+        $hasNonExpiredAssociation = $available->contains(function ($member) {
+            $association = Association::find($member->association_id);
+
+            return ! $this->subscriptionAccess->isExpired($association)
+                && ! AccountStatus::isAssociationSuspended($association);
+        });
+
+        if (! $hasNonExpiredAssociation) {
+            return $this->deny($request, AccountStatus::suspendedMessage());
+        }
+
+        return null;
+    }
+
+    private function activeAssociation(Request $request, Users $user): ?Association
+    {
+        $effectiveId = method_exists($user, 'effectiveAssociationId') ? $user->effectiveAssociationId() : $user->association_id;
+        $sessionId = $request->hasSession() ? $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION) : null;
+
+        return Association::find($sessionId ?? $effectiveId);
     }
 
     private function deny(Request $request, string $message): Response

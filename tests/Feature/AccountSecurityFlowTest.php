@@ -70,13 +70,21 @@ class AccountSecurityFlowTest extends TestCase
         $this->post('/mot-de-passe-obligatoire', [
             'password' => 'PersonalPassword456!',
             'password_confirmation' => 'PersonalPassword456!',
-        ])->assertRedirect('/mfa/verify');
+        ])->assertRedirect('/login');
 
         $user->refresh();
         $this->assertFalse($user->force_password_change);
         $this->assertNull($user->temporary_password_expires_at);
         $this->assertTrue(Hash::check('PersonalPassword456!', $user->password));
         $this->assertGuest('web');
+
+        // La connexion avec le mot de passe personnel déclenche alors la MFA obligatoire.
+        $this->postJson('/login', [
+            'email' => $user->email,
+            'password' => 'PersonalPassword456!',
+        ])->assertOk()
+            ->assertJsonPath('mfa_required', true)
+            ->assertJsonPath('redirect', '/mfa/verify');
         Notification::assertSentOnDemand(LoginApprovalNotification::class);
     }
 
@@ -113,13 +121,20 @@ class AccountSecurityFlowTest extends TestCase
         $this->post('/mot-de-passe-obligatoire', [
             'password' => 'PersonalPassword456!',
             'password_confirmation' => 'PersonalPassword456!',
-        ])->assertRedirect('/mfa/verify');
+        ])->assertRedirect('/login');
 
         $user->refresh();
         $this->assertFalse($user->force_password_change);
         $this->assertNull($user->temporary_password_expires_at);
         $this->assertTrue(Hash::check('PersonalPassword456!', $user->password));
         $this->assertGuest('web');
+
+        $this->postJson('/login', [
+            'email' => $user->email,
+            'password' => 'PersonalPassword456!',
+        ])->assertOk()
+            ->assertJsonPath('mfa_required', true)
+            ->assertJsonPath('redirect', '/mfa/verify');
 
         $token = $this->decisionToken();
         $this->post('/mfa/decision/'.$token, ['decision' => 'approved'])
@@ -340,6 +355,7 @@ class AccountSecurityFlowTest extends TestCase
     ): Users {
         return Users::create([
             'association_id' => null,
+            'is_super_admin' => true,
             'name' => 'Administrateur de sécurité',
             'email' => $email,
             'password' => $forcePasswordChange ? 'TemporaryPassword123!' : 'PersonalPassword456!',

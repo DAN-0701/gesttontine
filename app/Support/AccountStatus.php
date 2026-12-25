@@ -23,8 +23,9 @@ class AccountStatus
 
     public static function userCode(Users $user): string
     {
-        if ($user->statut_id) {
-            $statut = StatutUser::withoutGlobalScopes()->find($user->statut_id);
+        $statutId = method_exists($user, 'effectiveStatutId') ? $user->effectiveStatutId() : $user->statut_id;
+        if ($statutId) {
+            $statut = StatutUser::withoutGlobalScopes()->find($statutId);
             if ($statut) {
                 return self::normalize($statut->code_statut);
             }
@@ -47,6 +48,10 @@ class AccountStatus
 
     public static function isUserAllowed(Users $user): bool
     {
+        if ($user->deactivated_at !== null || $user->merged_into_id !== null) {
+            return false;
+        }
+
         if ($user->isSuperAdmin()) {
             return true;
         }

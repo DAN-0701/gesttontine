@@ -4,7 +4,9 @@ namespace Modules\Members\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Support\DateFr;
+use App\Support\MemberPhone;
 use App\Support\PerPage;
+use App\Support\PhoneNumberFormatter;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -658,6 +660,9 @@ class MembrePortalController extends Controller
         ]);
 
         $cycle = Cycle::withoutGlobalScopes()->with('devise')->findOrFail($validated['cycle_id']);
+        if ((int) $cycle->association_id !== (int) $member->association_id) {
+            return response()->json(['message' => 'Ce cycle n\'appartient pas à votre association.'], 403);
+        }
         $montantParTour = (float) $cycle->montant_cotisation;
         $deviseSymbole = $cycle->devise_symbole_affiche;
 
@@ -706,7 +711,7 @@ class MembrePortalController extends Controller
                     'mode' => $validated['moyen_reglement'] ?? 'En ligne',
                     'type_paiement' => $typePaiement,
                     'annule' => false,
-                    'enregistre_par' => Auth::id() ?? 1,
+                    'enregistre_par' => Auth::guard('web')->id(),
                 ]);
 
                 // Marquer la cotisation comme payée
@@ -754,6 +759,7 @@ class MembrePortalController extends Controller
                 'prenom' => $member->prenom,
                 'email' => $member->email ?: $account->login,
                 'telephone' => $member->telephone,
+                'pays_residence' => $member->pays_residence,
                 'adresse' => $member->adresse,
                 'role' => 'Membre',
                 'association_nom' => $member->association?->nom ?: 'Espace Membre',
@@ -785,20 +791,42 @@ class MembrePortalController extends Controller
             return back()->withErrors(['error' => 'Non authentifié.']);
         }
 
+        if ($request->exists('pays_residence')) {
+            $request->merge([
+                'pays_residence' => PhoneNumberFormatter::normalizeCountry($request->input('pays_residence')),
+            ]);
+        }
+
+        $telephoneInchange = MemberPhone::sameAsStored($request->input('telephone'), $member->telephone);
+
         $validated = $request->validate([
             'nom' => 'required|string|max:255',
             'prenom' => 'required|string|max:255',
-            'telephone' => 'required|string|digits:10',
+            'telephone' => $telephoneInchange
+                ? ['required', 'string', 'max:30']
+                : array_merge(MemberPhone::validationRule('pays_residence', true), [
+                    'unique:members,telephone,'.$member->id,
+                ]),
+            'pays_residence' => 'nullable|string|size:2',
             'adresse' => 'nullable|string|max:255',
             'old_password' => 'nullable|string',
             'new_password' => 'nullable|string|min:8',
+        ], [
+            'pays_residence.size' => 'Le code pays de résidence est invalide.',
         ]);
+
+        $telephone = $telephoneInchange
+            ? $member->telephone
+            : MemberPhone::normalize($validated['telephone'], $validated['pays_residence'] ?? null);
 
         // Mise à jour des informations de base
         $member->update([
             'nom' => $validated['nom'],
             'prenom' => $validated['prenom'],
-            'telephone' => $validated['telephone'],
+            'telephone' => $telephone,
+            'pays_residence' => array_key_exists('pays_residence', $validated)
+                ? ($validated['pays_residence'] ?? null)
+                : $member->pays_residence,
             'adresse' => $validated['adresse'] ?? $member->adresse,
         ]);
 

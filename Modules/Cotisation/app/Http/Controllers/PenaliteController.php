@@ -28,10 +28,8 @@ class PenaliteController extends Controller
             abort(401);
         }
 
-        if (method_exists($user, 'isAssociationAdmin') && $user->isAssociationAdmin()) {
-            return;
-        }
-
+        // hasPermission() inclut les droits de l'administrateur tout en respectant
+        // les révocations verrouillées par le Super Admin.
         if (method_exists($user, 'hasPermission') && ! $user->hasPermission($permission)) {
             abort(403, "Action non autorisée : permission '{$permission}' requise.");
         }

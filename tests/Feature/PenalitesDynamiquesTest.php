@@ -381,7 +381,7 @@ class PenalitesDynamiquesTest extends TestCase
             'name' => 'Gestionnaire A',
             'email' => 'gestionnaire.a@example.test',
             'password' => bcrypt('secret'),
-            'role' => 'gestionnaire',
+            'role' => 'responsable_operations',
         ]);
 
         DB::table('user_permissions')->insert([
@@ -426,7 +426,7 @@ class PenalitesDynamiquesTest extends TestCase
             'name' => 'Gestionnaire B',
             'email' => 'gestionnaire.b@example.test',
             'password' => bcrypt('secret'),
-            'role' => 'gestionnaire',
+            'role' => 'responsable_operations',
         ]);
 
         DB::table('user_permissions')->insert([

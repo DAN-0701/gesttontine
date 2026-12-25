@@ -5,11 +5,14 @@ namespace Modules\Members\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Models\Users;
 use App\Services\TemporaryPasswordService;
+use App\Support\MemberPhone;
+use App\Support\PhoneNumberFormatter;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CategorieMembre;
@@ -22,14 +25,14 @@ class MembersController extends Controller
 {
     private function associationIdCourante(): ?int
     {
-        $user = Auth::user();
+        $user = Auth::guard('web')->user() ?? request()->user();
 
         return $user instanceof Users ? $user->effectiveAssociationId() : null;
     }
 
     private function checkPermission(string $permission)
     {
-        $user = Auth::user();
+        $user = Auth::guard('web')->user() ?? request()->user();
         if ($user && method_exists($user, 'hasPermission')) {
             if (! $user->hasPermission($permission)) {
                 abort(403, "Action non autorisée : permission '{$permission}' requise.");
@@ -218,6 +221,16 @@ class MembersController extends Controller
         ]);
     }
 
+    private function phoneValidationRule(?string $countryField = 'pays_residence', bool $required = true): array
+    {
+        return MemberPhone::validationRule($countryField, $required);
+    }
+
+    private function normalizePhoneOrFail(?string $phone, ?string $country = null): ?string
+    {
+        return MemberPhone::normalize($phone, $country);
+    }
+
     /**
      * Enregistrer un nouveau membre
      */
@@ -229,11 +242,17 @@ class MembersController extends Controller
         $statutIdsDisponibles = $this->statutsDisponibles($assocId)->pluck('id')->all();
         $categorieIdsDisponibles = $this->categoriesDisponibles($assocId)->pluck('id')->all();
 
+        $request->merge([
+            'pays_residence' => PhoneNumberFormatter::normalizeCountry($request->input('pays_residence')),
+            'telephone' => PhoneNumberFormatter::trim($request->input('telephone')),
+        ]);
+
         $data = $request->validate([
             'nom' => 'required|string|max:100',
             'prenom' => 'required|string|max:100',
             'email' => 'required|email|unique:members,email',
-            'telephone' => 'required|string|size:10|unique:members,telephone',
+            'telephone' => array_merge($this->phoneValidationRule('pays_residence', true), ['unique:members,telephone']),
+            'pays_residence' => 'nullable|string|size:2',
             'adresse' => 'required|string',
             'date_adhesion' => 'required|date',
             'statut_id' => ['required', 'integer', Rule::in($statutIdsDisponibles)],
@@ -242,8 +261,8 @@ class MembersController extends Controller
             'type_piece_identite' => 'nullable|string',
             'numero_piece_identite' => 'nullable|string',
         ], [
-            'telephone.size' => 'Le numéro de téléphone doit comporter exactement 10 chiffres.',
             'email.required' => 'L\'adresse email est obligatoire pour créer le compte membre.',
+            'pays_residence.size' => 'Le code pays de résidence est invalide.',
         ]);
 
         $statutCode = $data['statut'] ?? 'actif';
@@ -254,12 +273,20 @@ class MembersController extends Controller
             }
         }
 
+        $telephone = $this->normalizePhoneOrFail($data['telephone'], $data['pays_residence'] ?? null);
+        if (members::withoutGlobalScopes()->where('telephone', $telephone)->exists()) {
+            throw ValidationException::withMessages([
+                'telephone' => 'Ce numéro de téléphone est déjà utilisé par un autre membre.',
+            ]);
+        }
+
         $member = members::create([
             'association_id' => $assocId,
             'nom' => $data['nom'],
             'prenom' => $data['prenom'],
             'email' => $data['email'],
-            'telephone' => $data['telephone'],
+            'telephone' => $telephone,
+            'pays_residence' => $data['pays_residence'] ?? null,
             'adresse' => $data['adresse'],
             'date_adhesion' => $data['date_adhesion'],
             'statut' => in_array($statutCode, ['actif', 'desactive']) ? $statutCode : 'actif',
@@ -354,10 +381,21 @@ class MembersController extends Controller
         $assocId = $this->associationIdCourante();
         $categorieIdsDisponibles = $this->categoriesDisponibles($assocId)->pluck('id')->all();
 
+        if ($request->exists('pays_residence')) {
+            $request->merge([
+                'pays_residence' => PhoneNumberFormatter::normalizeCountry($request->input('pays_residence')),
+            ]);
+        }
+
+        $telephoneInchange = MemberPhone::sameAsStored($request->input('telephone'), $member->telephone);
+
         $data = $request->validate([
             'nom' => 'required|string',
             'prenom' => 'required|string',
-            'telephone' => 'required|unique:members,telephone,'.$member->id,
+            'telephone' => $telephoneInchange
+                ? ['required', 'string', 'max:30']
+                : array_merge($this->phoneValidationRule('pays_residence', true), ['unique:members,telephone,'.$member->id]),
+            'pays_residence' => 'nullable|string|size:2',
             'email' => 'nullable|email|unique:members,email,'.$member->id,
             'adresse' => 'required|string',
             'date_adhesion' => 'required|date',
@@ -366,6 +404,8 @@ class MembersController extends Controller
             'statut' => 'nullable|in:actif,desactive,radie,suspendu',
             'type_piece_identite' => 'nullable|string',
             'numero_piece_identite' => 'nullable|string',
+        ], [
+            'pays_residence.size' => 'Le code pays de résidence est invalide.',
         ]);
 
         $statutCode = $data['statut'] ?? $member->statut ?? 'actif';
@@ -376,10 +416,25 @@ class MembersController extends Controller
             }
         }
 
+        $telephone = $telephoneInchange
+            ? $member->telephone
+            : $this->normalizePhoneOrFail($data['telephone'], $data['pays_residence'] ?? null);
+
+        if (! $telephoneInchange && members::withoutGlobalScopes()
+            ->where('telephone', $telephone)
+            ->where('id', '!=', $member->id)
+            ->exists()
+        ) {
+            throw ValidationException::withMessages([
+                'telephone' => 'Ce numéro de téléphone est déjà utilisé par un autre membre.',
+            ]);
+        }
+
         $payload = [
             'nom' => $data['nom'],
             'prenom' => $data['prenom'],
-            'telephone' => $data['telephone'],
+            'telephone' => $telephone,
+            'pays_residence' => array_key_exists('pays_residence', $data) ? ($data['pays_residence'] ?? null) : $member->pays_residence,
             'email' => $data['email'] ?? null,
             'adresse' => $data['adresse'],
             'date_adhesion' => $data['date_adhesion'],
@@ -608,14 +663,16 @@ class MembersController extends Controller
             throw new \RuntimeException('L’extension PHP ZipArchive est nécessaire pour générer le modèle Excel.');
         }
 
+        // Ordre aligné sur le formulaire membre (pays de résidence à côté du téléphone).
         $columns = [
-            'nom', 'prenom', 'telephone', 'email', 'adresse', 'date_adhesion',
+            'nom', 'prenom', 'telephone', 'pays_residence', 'email', 'adresse', 'date_adhesion',
             'statut', 'categorie_membre', 'type_piece_identite', 'numero_piece_identite',
         ];
+        // Les numéros sont écrits en texte (inlineStr) pour préserver le "+" et les zéros initiaux.
         $examples = [
-            ['Kouassi', 'Jean', '0701992231', 'jean.kouassi@email.com', 'Abidjan Cocody', '2026-01-15', 'actif', 'standard', 'CNI', 'CI0012345678'],
-            ['Konan', 'Amoin Estelle', '0502334455', 'estelle.konan@email.com', 'Yopougon Selmer', '2026-02-01', 'actif', 'vip', 'PASSEPORT', 'P1234567'],
-            ['Diallo', 'Mamadou', '0103445566', '', 'Treichville Arras', '2026-02-10', 'actif', '', '', ''],
+            ['Kouassi', 'Jean', '+2250701992231', 'CI', 'jean.kouassi@email.com', 'Abidjan Cocody', '2026-01-15', 'actif', 'standard', 'CNI', 'CI0012345678'],
+            ['Konan', 'Amoin Estelle', '+33612345678', 'FR', 'estelle.konan@email.com', 'Yopougon Selmer', '2026-02-01', 'actif', 'vip', 'PASSEPORT', 'P1234567'],
+            ['Diallo', 'Mamadou', '+221771234567', 'SN', '', 'Treichville Arras', '2026-02-10', 'actif', '', '', ''],
         ];
 
         $columnName = static function (int $index): string {
@@ -832,27 +889,50 @@ class MembersController extends Controller
             }
         };
 
-        $normalizePhone = function ($tel) {
-            if (! $tel) {
-                return null;
-            }
-            $clean = preg_replace('/[^\d+]/', '', (string) $tel);
-
-            // Supprimer le préfixe pays +225 ou 225
-            if (str_starts_with($clean, '+225')) {
-                $clean = substr($clean, 4);
-            } elseif (str_starts_with($clean, '225') && strlen($clean) > 10) {
-                $clean = substr($clean, 3);
-            }
-
-            // Si 9 chiffres et ne commence pas par 0 (Excel a tronqué le 0 initial)
-            if (strlen($clean) === 9 && ! str_starts_with($clean, '0')) {
-                $clean = '0'.$clean;
-            } elseif (strlen($clean) === 7 && ! str_starts_with($clean, '0')) {
-                $clean = '0'.$clean;
+        /**
+         * Retourne [?string $e164, ?string $erreur] pour un numéro de téléphone importé.
+         * Les indicatifs internationaux priment toujours ; un numéro local sans indicatif
+         * n'est accepté que dans le format historique ivoirien non ambigu (10 chiffres
+         * commençant par 0, sans pays ou avec pays_residence = CI), sinon une erreur
+         * explicite est renvoyée.
+         *
+         * @return array{0: ?string, 1: ?string}
+         */
+        $resolvePhone = function (?string $tel, ?string $paysResidence): array {
+            $clean = PhoneNumberFormatter::trim($tel);
+            if ($clean === null) {
+                return [null, 'numéro de téléphone manquant'];
             }
 
-            return $clean;
+            $international = str_starts_with($clean, '+') || str_starts_with($clean, '00');
+            if ($international) {
+                $candidate = str_starts_with($clean, '00') ? '+'.substr($clean, 2) : $clean;
+                if (! PhoneNumberFormatter::isValid($candidate, null)) {
+                    return [null, "numéro international « {$tel} » invalide"];
+                }
+
+                return [PhoneNumberFormatter::normalize($candidate, null), null];
+            }
+
+            // Compatibilité historique non ambiguë : ancien format local ivoirien
+            // (10 chiffres commençant par 0) sans pays de résidence ou avec CI.
+            if (($paysResidence === null || $paysResidence === 'CI') && preg_match('/^0\d{9}$/', $clean)) {
+                $candidate = '+225'.$clean;
+                if (PhoneNumberFormatter::isValid($candidate, null)) {
+                    return [$candidate, null];
+                }
+            }
+
+            // Récupération Excel : un "+" saisi peut être supprimé si la cellule est en format nombre.
+            // On n'accepte que si les chiffres, préfixés de "+", forment un numéro international valide.
+            if (preg_match('/^\d{8,15}$/', $clean) && ! str_starts_with($clean, '0')) {
+                $candidate = '+'.$clean;
+                if (PhoneNumberFormatter::isValid($candidate, null)) {
+                    return [PhoneNumberFormatter::normalize($candidate, null), null];
+                }
+            }
+
+            return [null, "numéro « {$tel} » sans indicatif international (ex: +225...). Dans Excel, mettez la cellule en format Texte pour conserver le « + »."];
         };
 
         // Ligne 1 = En-têtes normalisés
@@ -885,20 +965,23 @@ class MembersController extends Controller
         $categorieIdx = $findCol(['categorie_membre', 'categorie'], $headers);
         $typePieceIdx = $findCol(['type_piece', 'type de piece', 'typepiece'], $headers);
         $numeroPieceIdx = $findCol(['numero_piece', 'numero de piece', 'num_piece', 'n_piece'], $headers);
+        $paysResidenceIdx = $findCol(['pays_residence', 'pays de residence', 'pays residence'], $headers);
 
         if ($nomIdx === false || $prenomIdx === false || $telIdx === false) {
-            // Si pas d'en-tête explicite détecté, assumer l'ordre par colonnes par défaut:
-            // 0: nom, 1: prenom, 2: telephone, 3: email, 4: adresse, 5: date_adhesion,
-            // 6: statut, 7: type_piece_identite, 8: numero_piece_identite
+            // Si pas d'en-tête explicite détecté, assumer l'ordre du modèle (aligné formulaire) :
+            // 0: nom, 1: prenom, 2: telephone, 3: pays_residence, 4: email, 5: adresse,
+            // 6: date_adhesion, 7: statut, 8: categorie_membre, 9: type_piece_identite, 10: numero_piece_identite
             $nomIdx = 0;
             $prenomIdx = 1;
             $telIdx = 2;
-            $emailIdx = 3;
-            $adresseIdx = 4;
-            $dateAdhIdx = 5;
-            $statutIdx = 6;
-            $typePieceIdx = 7;
-            $numeroPieceIdx = 8;
+            $paysResidenceIdx = 3;
+            $emailIdx = 4;
+            $adresseIdx = 5;
+            $dateAdhIdx = 6;
+            $statutIdx = 7;
+            $categorieIdx = 8;
+            $typePieceIdx = 9;
+            $numeroPieceIdx = 10;
         }
 
         $assocId = $this->associationIdCourante();
@@ -974,6 +1057,8 @@ class MembersController extends Controller
         $statutsInvalides = 0;
         $categoriesInvalides = 0;
         $typesPiecesInvalides = 0;
+        $paysInvalides = 0;
+        $telephonesInvalides = 0;
         $lignesRejetees = [];
         $seenInFile = [];
 
@@ -986,7 +1071,28 @@ class MembersController extends Controller
             $nom = isset($row[$nomIdx]) ? trim((string) $row[$nomIdx]) : null;
             $prenom = isset($row[$prenomIdx]) ? trim((string) $row[$prenomIdx]) : null;
             $telRaw = isset($row[$telIdx]) ? trim((string) $row[$telIdx]) : null;
-            $telephone = $normalizePhone($telRaw);
+            $paysResidenceRaw = ($paysResidenceIdx !== false && isset($row[$paysResidenceIdx])) ? trim((string) $row[$paysResidenceIdx]) : '';
+            $paysResidence = null;
+            if ($paysResidenceRaw !== '') {
+                $paysResidence = PhoneNumberFormatter::normalizeCountry($paysResidenceRaw);
+                if ($paysResidence === null) {
+                    $paysInvalides++;
+                    if (count($lignesRejetees) < 5) {
+                        $lignesRejetees[] = 'ligne '.($i + 1)." : code pays de résidence « {$paysResidenceRaw} » invalide (code ISO 2 lettres attendu, ex: CI, FR)";
+                    }
+
+                    continue;
+                }
+            }
+            [$telephone, $erreurTelephone] = $resolvePhone($telRaw, $paysResidence);
+            if ($erreurTelephone !== null) {
+                $telephonesInvalides++;
+                if (count($lignesRejetees) < 5) {
+                    $lignesRejetees[] = 'ligne '.($i + 1).' : '.$erreurTelephone;
+                }
+
+                continue;
+            }
 
             $email = ($emailIdx !== false && isset($row[$emailIdx]) && trim((string) $row[$emailIdx]) !== '') ? trim((string) $row[$emailIdx]) : null;
             $adresse = ($adresseIdx !== false && isset($row[$adresseIdx]) && trim((string) $row[$adresseIdx]) !== '') ? trim((string) $row[$adresseIdx]) : 'Non renseignée';
@@ -1075,6 +1181,7 @@ class MembersController extends Controller
                 'nom' => $nom,
                 'prenom' => $prenom,
                 'telephone' => $telephone,
+                'pays_residence' => $paysResidence,
                 'email' => $email,
                 'adresse' => $adresse,
                 'date_adhesion' => $dateAdh,
@@ -1125,6 +1232,12 @@ class MembersController extends Controller
             $details[] = "{$typesPiecesInvalides} ligne(s) rejetée(s) pour type de pièce inconnu"
                 .($libellesTypesPieces !== '' ? " (types acceptés : {$libellesTypesPieces})" : '');
         }
+        if ($paysInvalides > 0) {
+            $details[] = "{$paysInvalides} ligne(s) rejetée(s) pour code pays de résidence invalide";
+        }
+        if ($telephonesInvalides > 0) {
+            $details[] = "{$telephonesInvalides} ligne(s) rejetée(s) pour numéro de téléphone invalide";
+        }
 
         $message = "Résultat de l'import : ".implode(', ', $details).'.';
         if (! empty($lignesRejetees)) {
@@ -1145,12 +1258,14 @@ class MembersController extends Controller
                     'incomplets' => $missingInfo,
                     'statuts_invalides' => $statutsInvalides,
                     'types_pieces_invalides' => $typesPiecesInvalides,
+                    'pays_invalides' => $paysInvalides,
+                    'telephones_invalides' => $telephonesInvalides,
                 ],
                 'ip_address' => request()->ip(),
             ]);
         }
 
-        $flashType = ($imported === 0 && ($statutsInvalides > 0 || $typesPiecesInvalides > 0))
+        $flashType = ($imported === 0 && ($statutsInvalides > 0 || $typesPiecesInvalides > 0 || $paysInvalides > 0 || $telephonesInvalides > 0))
             ? 'error'
             : 'success';
 

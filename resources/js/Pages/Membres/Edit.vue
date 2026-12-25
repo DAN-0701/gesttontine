@@ -41,25 +41,14 @@
                         </div>
                     </div>
 
-                    <!-- Row 2: Téléphone & Email -->
+                    <!-- Row 2: Pays de résidence & Email -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <div>
-                            <label class="block text-xs font-semibold text-gray-900 mb-1.5">Téléphone</label>
-                            <input
-                                v-model="form.telephone"
-                                type="text"
-                                placeholder="ex: 0700123456"
-                                :class="[
-                                    'w-full px-4 py-2.5 rounded-lg border text-sm text-gray-900 focus:outline-none',
-                                    form.errors.telephone
-                                        ? 'border-red-500 focus:ring-2 focus:ring-red-400'
-                                        : 'border-gray-300 bg-white focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent'
-                                ]"
-                            />
-                            <p v-if="form.errors.telephone" class="mt-1.5 text-xs text-red-600 font-medium leading-relaxed">
-                                {{ form.errors.telephone }}
-                            </p>
-                        </div>
+                        <CountrySelect
+                            v-model="form.pays_residence"
+                            label="Pays de résidence"
+                            :error="form.errors.pays_residence"
+                            hint="Indépendant du pays du numéro de téléphone."
+                        />
                         <div>
                             <label class="block text-xs font-semibold text-gray-900 mb-1.5">Email</label>
                             <input
@@ -71,6 +60,15 @@
                             <p v-if="form.errors.email" class="mt-1 text-xs text-red-600">{{ form.errors.email }}</p>
                         </div>
                     </div>
+
+                    <!-- Row 2b: Téléphone international -->
+                    <InternationalPhoneInput
+                        v-model="form.telephone"
+                        :default-country="form.pays_residence"
+                        label="Téléphone"
+                        :error="form.errors.telephone"
+                        hint="Anciens numéros locaux conservés tels quels tant qu'ils ne sont pas modifiés."
+                    />
 
                     <!-- Row 3: Adresse -->
                     <div>
@@ -175,6 +173,8 @@
 import { computed } from 'vue'
 import { Link, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import CountrySelect from '@/Components/CountrySelect.vue'
+import InternationalPhoneInput from '@/Components/InternationalPhoneInput.vue'
 
 const props = defineProps({
     member: {
@@ -220,6 +220,7 @@ const form = useForm({
     nom: props.member?.nom || '',
     prenom: props.member?.prenom || '',
     telephone: props.member?.telephone || '',
+    pays_residence: props.member?.pays_residence || '',
     email: props.member?.email || '',
     adresse: props.member?.adresse || '',
     type_piece_identite: props.member?.type_piece_identite || (typesPiecesList.value[0]?.code_piece || 'CNI'),

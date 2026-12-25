@@ -30,6 +30,7 @@ class Users extends Authenticatable
      */
     protected $fillable = [
         'association_id',
+        'is_super_admin',
         'role_id',
         'statut_id',
         'name',
@@ -54,6 +55,7 @@ class Users extends Authenticatable
     {
         return [
             'password' => 'hashed',
+            'is_super_admin' => 'boolean',
             'force_password_change' => 'boolean',
             'temporary_password_expires_at' => 'datetime',
             'mfa_enabled' => 'boolean',
@@ -106,7 +108,64 @@ class Users extends Authenticatable
 
     public function isSuperAdmin(): bool
     {
+        return (bool) $this->is_super_admin;
+    }
+
+    /**
+     * Compte rattaché à l'entreprise (aucune association), sans privilege
+     * implicite : Super Admin et Administrateur plateforme sont identifiés
+     * respectivement par is_super_admin et par le rôle platform_admin.
+     */
+    public function isCompanyAccount(): bool
+    {
         return $this->association_id === null;
+    }
+
+    public function isPlatformAdmin(): bool
+    {
+        if ($this->association_id !== null || $this->isSuperAdmin()) {
+            return false;
+        }
+
+        if ($this->role_id) {
+            $roleNom = Role::withoutGlobalScopes()
+                ->whereKey($this->role_id)
+                ->whereNull('association_id')
+                ->where('statut', true)
+                ->whereNull('deleted_at')
+                ->value('nom');
+
+            if ($roleNom !== null) {
+                return strtolower((string) $roleNom) === 'platform_admin';
+            }
+
+            return false;
+        }
+
+        return strtolower((string) $this->role) === 'platform_admin';
+    }
+
+    /**
+     * Gestionnaire d'association : successeur de l'ancien « Administrateur
+     * d'association ». L'alias isAssociationAdmin() est conservé pour la
+     * compatibilité des appels existants.
+     */
+    public function isGestionnaire(): bool
+    {
+        if ($this->association_id === null || $this->isSuperAdmin() || $this->isPlatformAdmin()) {
+            return false;
+        }
+
+        $role = $this->effectiveRole();
+        if ($role !== null) {
+            return in_array(strtolower($role->nom), ['gestionnaire', 'administrateur'], true);
+        }
+
+        if ($this->role_id) {
+            return false;
+        }
+
+        return in_array(strtolower((string) $this->role), ['gestionnaire', 'administrateur'], true);
     }
 
     /**
@@ -120,10 +179,30 @@ class Users extends Authenticatable
     public function effectiveAssociationId(): ?int
     {
         if ($this->association_id !== null) {
+            $request = request();
+            $canUseSession = app()->bound('session') && $request && $request->hasSession()
+                && \Illuminate\Support\Facades\Auth::guard('web')->id() === $this->id
+                && $request->session()->get('active_space') !== 'membre';
+            $sessionId = $canUseSession
+                ? $request->session()->get('active_association_id')
+                : null;
+
+            if ($sessionId !== null && (int) $sessionId !== (int) $this->association_id) {
+                $allowed = DB::table('user_association_memberships')
+                    ->where('user_id', $this->id)
+                    ->where('association_id', (int) $sessionId)
+                    ->where('actif', true)
+                    ->exists();
+
+                if ($allowed) {
+                    return (int) $sessionId;
+                }
+            }
+
             return (int) $this->association_id;
         }
 
-        if (! $this->isSuperAdmin()) {
+        if (! $this->isSuperAdmin() && ! ($this->isPlatformAdmin() && $this->hasPermission('gerer_associations_plateforme'))) {
             return null;
         }
 
@@ -143,11 +222,12 @@ class Users extends Authenticatable
     }
 
     /**
-     * Indique si le Super Administrateur administre actuellement une association active.
+     * Indique si le Super Administrateur ou l'Administrateur plateforme
+     * administre actuellement une association active.
      */
     public function isAdministeringAssociation(): bool
     {
-        return $this->isSuperAdmin() && $this->effectiveAssociationId() !== null;
+        return ($this->isSuperAdmin() || $this->isPlatformAdmin()) && $this->effectiveAssociationId() !== null;
     }
 
     /**
@@ -168,12 +248,29 @@ class Users extends Authenticatable
      */
     public function effectiveRole(): ?Role
     {
-        if (! $this->role_id) {
+        $activeAssociationId = $this->effectiveAssociationId();
+        $roleId = $this->role_id;
+
+        if ($activeAssociationId !== null && $this->association_id !== null
+            && $activeAssociationId !== (int) $this->association_id
+        ) {
+            $membership = DB::table('user_association_memberships')
+                ->where('user_id', $this->id)
+                ->where('association_id', $activeAssociationId)
+                ->where('actif', true)
+                ->first();
+
+            if ($membership && $membership->role_id) {
+                $roleId = (int) $membership->role_id;
+            }
+        }
+
+        if (! $roleId) {
             return null;
         }
 
         $assigned = Role::withoutGlobalScopes()
-            ->where('id', $this->role_id)
+            ->where('id', $roleId)
             ->whereNull('deleted_at')
             ->first();
 
@@ -183,9 +280,9 @@ class Users extends Authenticatable
 
         // Un rôle de l'association portant le même nom que le rôle assigné
         // (généralement global) est prioritaire au sein de cette association.
-        if ($this->association_id !== null) {
+        if ($activeAssociationId !== null) {
             $override = Role::withoutGlobalScopes()
-                ->where('association_id', $this->association_id)
+                ->where('association_id', $activeAssociationId)
                 ->where('nom', $assigned->nom)
                 ->whereNull('deleted_at')
                 ->where('statut', true)
@@ -196,9 +293,9 @@ class Users extends Authenticatable
             }
         }
 
-        if ($assigned->association_id === null && $this->association_id !== null) {
+        if ($assigned->association_id === null && $activeAssociationId !== null) {
             $associationStatus = DB::table('association_role_settings')
-                ->where('association_id', $this->association_id)
+                ->where('association_id', $activeAssociationId)
                 ->where('role_id', $assigned->id)
                 ->value('actif');
 
@@ -214,30 +311,35 @@ class Users extends Authenticatable
         return $assigned;
     }
 
+    /**
+     * Statut effectif de l'utilisateur dans l'association active.
+     */
+    public function effectiveStatutId(): ?int
+    {
+        $activeAssociationId = $this->effectiveAssociationId();
+        if ($activeAssociationId !== null && $this->association_id !== null
+            && $activeAssociationId !== (int) $this->association_id
+        ) {
+            $statutId = DB::table('user_association_memberships')
+                ->where('user_id', $this->id)
+                ->where('association_id', $activeAssociationId)
+                ->where('actif', true)
+                ->value('statut_id');
+
+            return $statutId ? (int) $statutId : null;
+        }
+
+        return $this->statut_id ? (int) $this->statut_id : null;
+    }
+
     public function isAssociationAdmin(): bool
     {
-        if ($this->isSuperAdmin()) {
-            return true;
-        }
-
-        if ($this->role_id) {
-            $role = $this->effectiveRole();
-
-            return $role !== null && strtolower($role->nom) === 'administrateur';
-        }
-
-        if ($this->role === 'administrateur') {
-            return true;
-        }
-
-        $role = $this->effectiveRole();
-
-        return $role !== null && strtolower($role->nom) === 'administrateur';
+        return $this->isSuperAdmin() || $this->isGestionnaire();
     }
 
     public function isMfaMandatory(): bool
     {
-        return $this->isSuperAdmin() || $this->isAssociationAdmin();
+        return $this->isSuperAdmin() || $this->isPlatformAdmin() || $this->isGestionnaire();
     }
 
     public function requiresMfa(): bool
@@ -262,13 +364,24 @@ class Users extends Authenticatable
             return true;
         }
 
+        // Les permissions de niveau plateforme (*_plateforme) sont strictement
+        // réservées aux comptes entreprise (Super Admin / Administrateur plateforme).
+        // Aucun Gestionnaire ni autre rôle associatif ne peut jamais en disposer.
+        if (str_ends_with($permissionNom, '_plateforme') && ! $this->isPlatformAdmin()) {
+            return false;
+        }
+
         // On utilise withoutGlobalScopes() pour éviter l'interférence du scope
         // BelongsToAssociation qui peut empêcher de trouver les enregistrements.
         // On récupère TOUS les IDs de permission correspondant au nom (global + association)
+        $activeAssociationId = str_ends_with($permissionNom, '_plateforme')
+            ? null
+            : $this->effectiveAssociationId();
+
         $permissionIds = Permission::withoutGlobalScopes()
             ->where('nom', $permissionNom)
-            ->where(function ($q) {
-                $q->where('association_id', $this->association_id)
+            ->where(function ($q) use ($activeAssociationId) {
+                $q->where('association_id', $activeAssociationId)
                     ->orWhereNull('association_id');
             })
             ->pluck('id')
@@ -288,8 +401,10 @@ class Users extends Authenticatable
             }
         }
 
-        // 3. Admin de l'association
-        if ($this->isAssociationAdmin()) {
+        // 3. Gestionnaire d'association (ancien administrateur), sauf droit verrouillé.
+        // L'administrateur plateforme ne bénéficie pas de ce contournement : ses
+        // permissions globales sont exclusivement définies par le Super Admin.
+        if ($this->isGestionnaire()) {
             return true;
         }
 
@@ -306,17 +421,26 @@ class Users extends Authenticatable
         }
 
         // 5. Vérification via le rôle dynamique (table roles_permissions)
-        $effectiveRole = $this->effectiveRole();
+        $effectiveRole = str_ends_with($permissionNom, '_plateforme')
+            ? ($this->role_id
+                ? Role::withoutGlobalScopes()
+                    ->whereKey($this->role_id)
+                    ->whereNull('association_id')
+                    ->where('statut', true)
+                    ->whereNull('deleted_at')
+                    ->first()
+                : null)
+            : $this->effectiveRole();
         if ($effectiveRole) {
-            if ($effectiveRole->association_id === null && $this->association_id !== null) {
+            if ($effectiveRole->association_id === null && $activeAssociationId !== null) {
                 $roleSettings = DB::table('association_role_settings')
-                    ->where('association_id', $this->association_id)
+                    ->where('association_id', $activeAssociationId)
                     ->where('role_id', $effectiveRole->id)
                     ->first();
 
                 if ($roleSettings && $roleSettings->permissions_customized) {
                     return ! empty($permissionIds) && DB::table('association_role_permissions')
-                        ->where('association_id', $this->association_id)
+                        ->where('association_id', $activeAssociationId)
                         ->where('role_id', $effectiveRole->id)
                         ->whereIn('permission_id', $permissionIds)
                         ->exists();
@@ -334,7 +458,7 @@ class Users extends Authenticatable
 
         // 6. Rétro-compatibilité avec les rôles codés en dur
         return match ($this->role) {
-            'gestionnaire' => match ($permissionNom) {
+            'responsable_operations', 'gestionnaire' => match ($permissionNom) {
                 'creer_membre', 'modifier_membre', 'supprimer_membre',
                 'creer_cycle', 'demarrer_cycle', 'cloturer_cycle', 'cloturer_tour',
                 'annuler_penalite', 'annuler_paiement',
@@ -369,6 +493,25 @@ class Users extends Authenticatable
     {
         if ($this->isSuperAdmin()) {
             return '/super-admin/dashboard';
+        }
+
+        if ($this->isPlatformAdmin()) {
+            $platformCandidates = [
+                'consulter_statistiques_plateforme' => '/super-admin/dashboard',
+                'gerer_associations_plateforme' => '/super-admin/associations',
+                'gerer_abonnements_plateforme' => '/super-admin/abonnements',
+                'gerer_comptes_plateforme' => '/super-admin/utilisateurs',
+                'gerer_roles_plateforme' => '/super-admin/roles',
+                'consulter_audit_plateforme' => '/super-admin/audit-logs',
+            ];
+
+            foreach ($platformCandidates as $permission => $path) {
+                if ($this->hasPermission($permission)) {
+                    return $path;
+                }
+            }
+
+            return '/profil';
         }
 
         if ($this->force_password_change) {
@@ -423,12 +566,17 @@ class Users extends Authenticatable
         ];
 
         // Charger aussi les permissions personnalisées définies dans la table permissions
-        $dbPerms = Permission::withoutGlobalScopes()
+        $dbPermsQuery = Permission::withoutGlobalScopes()
             ->where(function ($q) {
                 $q->where('association_id', $this->association_id)
                     ->orWhereNull('association_id');
-            })
-            ->pluck('nom')->toArray();
+            });
+
+        if (! $this->isSuperAdmin() && ! $this->isPlatformAdmin()) {
+            $dbPermsQuery->where('nom', 'not like', '%_plateforme');
+        }
+
+        $dbPerms = $dbPermsQuery->pluck('nom')->toArray();
         $allPerms = array_unique(array_merge($perms, $dbPerms));
 
         $result = [];

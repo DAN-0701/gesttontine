@@ -1,0 +1,11 @@
+{
+    "name": "Gestionnaire",
+    "alias": "gestionnaire",
+    "description": "",
+    "keywords": [],
+    "priority": 0,
+    "providers": [
+        "Modules\\Gestionnaire\\Providers\\GestionnaireServiceProvider"
+    ],
+    "files": []
+}

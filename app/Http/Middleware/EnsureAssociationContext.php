@@ -17,8 +17,27 @@ class EnsureAssociationContext
     {
         $user = $request->user();
 
-        if (! $user || ! method_exists($user, 'isSuperAdmin') || ! $user->isSuperAdmin()) {
+        if (! $user) {
             return $next($request);
+        }
+
+        $isSuperAdmin = method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin();
+        $isPlatformAdmin = method_exists($user, 'isPlatformAdmin') && $user->isPlatformAdmin();
+
+        if (! $isSuperAdmin && ! $isPlatformAdmin) {
+            return $next($request);
+        }
+
+        if ($isPlatformAdmin && $request->is('modules/gestionnaire*')) {
+            return $next($request);
+        }
+
+        if ($isPlatformAdmin && ! $user->hasPermission('gerer_associations_plateforme')) {
+            abort(403, 'La permission gerer_associations_plateforme est requise pour administrer une association.');
+        }
+
+        if ($request->hasSession() && $request->session()->get('active_space') === 'membre') {
+            abort(403, 'Choisissez l’espace Gestion dans « Mes associations » pour administrer une association.');
         }
 
         $assocId = $user->effectiveAssociationId();

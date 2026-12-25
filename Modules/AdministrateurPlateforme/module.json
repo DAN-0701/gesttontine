@@ -1,0 +1,11 @@
+{
+    "name": "AdministrateurPlateforme",
+    "alias": "administrateurplateforme",
+    "description": "Administration de la plateforme sous l'autorité du Super Admin : associations, abonnements et permissions globales déléguées.",
+    "keywords": [],
+    "priority": 0,
+    "providers": [
+        "Modules\\AdministrateurPlateforme\\Providers\\AdministrateurPlateformeServiceProvider"
+    ],
+    "files": []
+}

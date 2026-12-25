@@ -57,8 +57,9 @@
                 </div>
             </div>
 
-            <!-- Partie Droite : Notifications + ProfileDropdown aligné à droite sous la navbar -->
+            <!-- Partie Droite : Sélecteur d'espace + Notifications + ProfileDropdown -->
             <div class="flex items-center gap-3">
+                <SpaceSwitcher />
                 <div class="relative" ref="notifDropdownRef">
                     <button
                         type="button"
@@ -200,6 +201,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
 import { LayoutDashboard, RefreshCw, Receipt, ShieldCheck, AlertTriangle, Bell, X } from 'lucide-vue-next'
 import ProfileDropdown from '@/Components/ProfileDropdown.vue'
+import SpaceSwitcher from '@/Components/SpaceSwitcher.vue'
 
 const page = usePage()
 

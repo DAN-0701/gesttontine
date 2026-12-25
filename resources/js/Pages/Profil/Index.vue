@@ -92,6 +92,10 @@
                                     <p class="font-semibold text-gray-900 mt-1">{{ profil.telephone || '—' }}</p>
                                 </div>
                                 <div>
+                                    <p class="text-xs font-semibold text-gray-400 uppercase tracking-wider">Pays de résidence</p>
+                                    <p class="font-semibold text-gray-900 mt-1">{{ paysResidenceLibelle }}</p>
+                                </div>
+                                <div class="col-span-2">
                                     <p class="text-xs font-semibold text-gray-400 uppercase tracking-wider">Adresse</p>
                                     <p class="font-semibold text-gray-900 mt-1">{{ profil.adresse || '—' }}</p>
                                 </div>
@@ -171,17 +175,21 @@
                                     </div>
                                 </div>
 
-                                <div>
-                                    <label class="block text-xs font-bold text-gray-700 mb-1.5">Téléphone *</label>
-                                    <input
-                                        v-model="infoForm.telephone"
-                                        type="text"
-                                        maxlength="10"
-                                        required
-                                        class="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-sm focus:ring-2 focus:ring-[#1B6B4A] focus:border-[#1B6B4A] focus:outline-none"
-                                    />
-                                    <p v-if="infoForm.errors.telephone" class="text-xs text-red-600 mt-1">{{ infoForm.errors.telephone }}</p>
-                                </div>
+                                <CountrySelect
+                                    v-model="infoForm.pays_residence"
+                                    label="Pays de résidence"
+                                    :error="infoForm.errors.pays_residence"
+                                    hint="Indépendant du pays du numéro de téléphone."
+                                />
+
+                                <InternationalPhoneInput
+                                    v-model="infoForm.telephone"
+                                    :default-country="infoForm.pays_residence"
+                                    label="Téléphone"
+                                    :error="infoForm.errors.telephone"
+                                    required
+                                    hint="Ancien numéro local conservé tant qu'il n'est pas modifié."
+                                />
 
                                 <div>
                                     <label class="block text-xs font-bold text-gray-700 mb-1.5">Adresse</label>
@@ -361,6 +369,8 @@ import {
 import AppLayout from '@/Layouts/AppLayout.vue'
 import MemberLayout from '@/Layouts/MemberLayout.vue'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import CountrySelect from '@/Components/CountrySelect.vue'
+import InternationalPhoneInput from '@/Components/InternationalPhoneInput.vue'
 
 const props = defineProps({
     profil: {
@@ -407,6 +417,16 @@ const layoutComponent = computed(() => {
     return AppLayout
 })
 
+const paysResidenceLibelle = computed(() => {
+    const iso = String(props.profil?.pays_residence || '').toUpperCase()
+    if (!iso) return '—'
+    try {
+        return new Intl.DisplayNames(['fr'], { type: 'region' }).of(iso) || iso
+    } catch {
+        return iso
+    }
+})
+
 const initials = computed(() => {
     const name = props.profil?.name || 'U'
     const parts = name.trim().split(/\s+/)
@@ -429,6 +449,7 @@ const infoForm = useForm({
     nom: props.profil.nom || '',
     prenom: props.profil.prenom || '',
     telephone: props.profil.telephone || '',
+    pays_residence: props.profil.pays_residence || '',
     adresse: props.profil.adresse || '',
 })
 
@@ -447,6 +468,7 @@ function startEditInfo() {
     infoForm.nom = props.profil.nom || ''
     infoForm.prenom = props.profil.prenom || ''
     infoForm.telephone = props.profil.telephone || ''
+    infoForm.pays_residence = props.profil.pays_residence || ''
     infoForm.adresse = props.profil.adresse || ''
     infoForm.clearErrors()
     isEditingInfo.value = true

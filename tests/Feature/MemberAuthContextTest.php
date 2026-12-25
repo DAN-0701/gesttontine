@@ -103,12 +103,12 @@ class MemberAuthContextTest extends TestCase
             ->post('/membre/profil', [
                 'nom' => 'Blaise',
                 'prenom' => 'Pascal',
-                'telephone' => '0700000000',
+                'telephone' => '+2250700000000',
                 'adresse' => 'Cocody',
             ])
             ->assertRedirect();
 
-        $this->assertSame('0700000000', $compte->member->fresh()->telephone);
+        $this->assertSame('+2250700000000', $compte->member->fresh()->telephone);
         $this->assertSame('Cocody', $compte->member->fresh()->adresse);
     }
 

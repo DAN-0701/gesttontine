@@ -14,7 +14,7 @@ use Inertia\Inertia;
 use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
-use Modules\Administration\Models\Notification;
+use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AssociationMoyenPaiement;
 use Modules\Association\Models\AuditLog;
@@ -197,13 +197,14 @@ class AssociationRegistrationController extends Controller
 
         $adminRole = Role::withoutGlobalScopes()
             ->whereNull('association_id')
-            ->where('nom', 'administrateur')
+            ->whereIn('nom', ['gestionnaire', 'administrateur'])
             ->whereNull('deleted_at')
+            ->orderByRaw("CASE WHEN nom = 'gestionnaire' THEN 0 ELSE 1 END")
             ->first();
 
         if (! $adminRole) {
             return back()->withErrors([
-                'error' => 'Le rôle administrateur de cette association est introuvable.',
+                'error' => 'Le rôle gestionnaire de cette association est introuvable.',
             ]);
         }
 
@@ -213,7 +214,7 @@ class AssociationRegistrationController extends Controller
             'name' => $validated['name'],
             'email' => $validated['email'],
             'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
-            'role' => 'administrateur',
+            'role' => $adminRole->nom,
             'force_password_change' => true,
             'mfa_enabled' => true,
         ]);

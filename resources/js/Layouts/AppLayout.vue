@@ -97,8 +97,9 @@
                 </div>
             </div>
 
-            <!-- Partie Droite: Notifications + Profil utilisateur -->
+            <!-- Partie Droite: Sélecteur d'espace + Notifications + Profil utilisateur -->
             <div class="flex items-center gap-3">
+                <SpaceSwitcher />
 
                 <!-- Cloche Notifications (Demande 3) -->
                 <div class="relative" ref="notifDropdownRef">
@@ -333,6 +334,7 @@ import {
 } from 'lucide-vue-next'
 import ProgressBar from '@/Components/ProgressBar.vue'
 import ProfileDropdown from '@/Components/ProfileDropdown.vue'
+import SpaceSwitcher from '@/Components/SpaceSwitcher.vue'
 import SidebarMenuGroup from '@/Components/SidebarMenuGroup.vue'
 
 const page = usePage()

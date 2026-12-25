@@ -144,6 +144,7 @@ class DashboardStatistiquesCotisationTest extends TestCase
         $donnees = $this->donneesDeTest();
         $superAdmin = Users::create([
             'association_id' => null,
+            'is_super_admin' => true,
             'name' => 'Super Admin Assistance',
             'email' => 'super-admin-assistance@example.test',
             'password' => bcrypt('secret'),

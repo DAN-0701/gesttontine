@@ -4,7 +4,7 @@ namespace Modules\Abonnement\Services;
 
 use App\Models\Users;
 use App\Support\AccountStatus;
-use Modules\Administration\Models\Notification;
+use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\Association;
 
 /**

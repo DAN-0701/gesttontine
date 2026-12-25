@@ -97,7 +97,7 @@ class PermissionsViewTest extends TestCase
 
     public function test_un_role_ayant_voir_cycles_accede_au_tableau_de_bord(): void
     {
-        $gestionnaire = $this->createUserWithRole('gestionnaire', ['voir_cycles', 'voir_membres']);
+        $gestionnaire = $this->createUserWithRole('responsable_operations', ['voir_cycles', 'voir_membres']);
 
         $this->actingAs($gestionnaire, 'web')
             ->get('/dashboard')
@@ -119,24 +119,22 @@ class PermissionsViewTest extends TestCase
 
     public function test_les_roles_locaux_et_de_base_de_meme_nom_sont_visibles_separement(): void
     {
-        $admin = $this->createUserWithRole('administrateur', []);
-        $globalRoleId = DB::table('roles')->insertGetId([
-            'association_id' => null,
-            'nom' => 'administrateur',
-            'statut' => true,
-            'est_defaut' => false,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        $admin = $this->createUserWithRole('gestionnaire', []);
+        $globalRoleId = (int) DB::table('roles')
+            ->whereNull('association_id')
+            ->where('nom', 'gestionnaire')
+            ->value('id');
 
         $this->actingAs($admin, 'web')
             ->get('/administration/roles')
             ->assertSuccessful()
             ->assertInertia(fn (Assert $page) => $page
-                ->where('roles.0.nom', 'administrateur')
+                ->has('roles', 4)
+                ->where('roles.0.nom', 'gestionnaire')
                 ->where('roles.0.is_global', false)
-                ->where('roles.1.nom', 'administrateur')
-                ->where('roles.1.is_global', true)
+                ->where('roles.2.nom', 'gestionnaire')
+                ->where('roles.2.is_global', true)
+                ->where('roles.2.id', $globalRoleId)
             );
 
         $this->actingAs($admin, 'web')
@@ -144,7 +142,7 @@ class PermissionsViewTest extends TestCase
             ->assertSuccessful()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('roles.0.id', (int) $admin->role_id)
-                ->where('roles.1.id', $globalRoleId)
+                ->where('roles.2.id', $globalRoleId)
             );
     }
 
@@ -265,7 +263,7 @@ class PermissionsViewTest extends TestCase
             'role' => 'gestionnaire',
         ]);
 
-        $migration = require database_path('migrations/2026_12_20_183000_collapse_default_association_roles.php');
+        $migration = require base_path('Modules/Gestionnaire/database/migrations/2026_12_20_183000_collapse_default_association_roles.php');
         $migration->up();
 
         $this->assertSame($baseRoleId, (int) $user->fresh()->role_id);
@@ -391,6 +389,7 @@ class PermissionsViewTest extends TestCase
     {
         $superAdmin = Users::create([
             'association_id' => null,
+            'is_super_admin' => true,
             'name' => 'Super Admin',
             'email' => 'superadmin-roles@example.test',
             'password' => bcrypt('secret'),
@@ -412,7 +411,7 @@ class PermissionsViewTest extends TestCase
     public function test_la_page_de_permissions_individuelles_expose_les_droits_du_role(): void
     {
         $admin = $this->createUserWithRole('administrateur', []);
-        $gestionnaire = $this->createUserWithRole('gestionnaire', ['voir_membres']);
+        $gestionnaire = $this->createUserWithRole('responsable_operations', ['voir_membres']);
 
         $permissionId = (int) DB::table('permissions')
             ->whereNull('association_id')
@@ -451,7 +450,7 @@ class PermissionsViewTest extends TestCase
 
     public function test_un_role_suspendu_ne_peut_plus_acceder_a_l_application(): void
     {
-        $gestionnaire = $this->createUserWithRole('gestionnaire', ['voir_membres', 'voir_cycles']);
+        $gestionnaire = $this->createUserWithRole('responsable_operations', ['voir_membres', 'voir_cycles']);
 
         // Suspendre le rôle dynamique.
         DB::table('roles')->where('id', $gestionnaire->role_id)->update(['statut' => false]);
@@ -463,7 +462,7 @@ class PermissionsViewTest extends TestCase
 
     public function test_le_statut_d_un_membre_se_change_avec_la_permission_modifier_membre(): void
     {
-        $gestionnaire = $this->createUserWithRole('gestionnaire', ['voir_membres', 'modifier_membre']);
+        $gestionnaire = $this->createUserWithRole('responsable_operations', ['voir_membres', 'modifier_membre']);
 
         $statutId = DB::table('statuts_membres')->insertGetId([
             'association_id' => null,
@@ -494,7 +493,7 @@ class PermissionsViewTest extends TestCase
 
     public function test_un_statut_global_desactive_est_masque_et_refuse_a_la_creation_dun_membre(): void
     {
-        $gestionnaire = $this->createUserWithRole('gestionnaire', ['creer_membre']);
+        $gestionnaire = $this->createUserWithRole('responsable_operations', ['creer_membre']);
 
         DB::table('statuts_membres')->insert([
             [
@@ -545,7 +544,7 @@ class PermissionsViewTest extends TestCase
 
     public function test_les_formulaires_membre_n_affichent_qu_un_type_de_piece_par_code(): void
     {
-        $gestionnaire = $this->createUserWithRole('gestionnaire', ['creer_membre', 'modifier_membre']);
+        $gestionnaire = $this->createUserWithRole('responsable_operations', ['creer_membre', 'modifier_membre']);
         $codePiece = 'PIECE_DUPLIQUEE_TEST';
 
         DB::table('types_pieces_identite')->insert([
@@ -665,6 +664,7 @@ class PermissionsViewTest extends TestCase
         $admin = $this->createUserWithRole('administrateur', ['voir_membres', 'modifier_membre']);
         $superAdmin = Users::create([
             'association_id' => null,
+            'is_super_admin' => true,
             'name' => 'Super Admin',
             'email' => 'superadmin@example.test',
             'password' => bcrypt('secret'),
@@ -716,6 +716,7 @@ class PermissionsViewTest extends TestCase
         $admin = $this->createUserWithRole('administrateur', ['modifier_membre']);
         $superAdmin = Users::create([
             'association_id' => null,
+            'is_super_admin' => true,
             'name' => 'Super Admin',
             'email' => 'superadmin@example.test',
             'password' => bcrypt('secret'),
@@ -768,7 +769,7 @@ class PermissionsViewTest extends TestCase
 
     public function test_le_statut_d_un_utilisateur_se_change_avec_la_permission_modifier_utilisateur(): void
     {
-        $gestionnaire = $this->createUserWithRole('gestionnaire', ['voir_utilisateurs', 'modifier_utilisateur']);
+        $gestionnaire = $this->createUserWithRole('responsable_operations', ['voir_utilisateurs', 'modifier_utilisateur']);
 
         $statutId = DB::table('statuts_users')->insertGetId([
             'association_id' => null,
@@ -785,7 +786,7 @@ class PermissionsViewTest extends TestCase
             'name' => 'Cible Test',
             'email' => 'cible@example.test',
             'password' => bcrypt('secret'),
-            'role' => 'gestionnaire',
+            'role' => 'responsable_operations',
         ]);
 
         $this->actingAs($gestionnaire, 'web')
@@ -814,7 +815,7 @@ class PermissionsViewTest extends TestCase
             'name' => 'Cible Refus',
             'email' => 'cible-refus@example.test',
             'password' => bcrypt('secret'),
-            'role' => 'gestionnaire',
+            'role' => 'responsable_operations',
         ]);
 
         $this->actingAs($auditeur, 'web')

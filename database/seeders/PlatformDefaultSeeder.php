@@ -41,11 +41,12 @@ class PlatformDefaultSeeder extends Seeder
             );
         }
 
-        // 2. Rôles par défaut
+        // 2. Rôles par défaut (hiérarchie cible)
         $defaultRoles = [
-            ['nom' => 'administrateur', 'description' => 'Administrateur de l\'association - Pleins pouvoirs', 'statut' => true, 'est_defaut' => true],
-            ['nom' => 'gestionnaire', 'description' => 'Gestionnaire des cycles et des membres', 'statut' => true, 'est_defaut' => true],
+            ['nom' => 'gestionnaire', 'description' => 'Gestionnaire d’association - Pleins pouvoirs associatifs', 'statut' => true, 'est_defaut' => true],
+            ['nom' => 'responsable_operations', 'description' => 'Responsable des opérations : cycles et membres', 'statut' => true, 'est_defaut' => true],
             ['nom' => 'tresorier', 'description' => 'Gestion des paiements et trésorerie', 'statut' => true, 'est_defaut' => true],
+            ['nom' => 'platform_admin', 'description' => 'Administrateur plateforme : droits globaux définis par le Super Administrateur', 'statut' => true, 'est_defaut' => false],
         ];
         $roleModels = [];
         foreach ($defaultRoles as $r) {
@@ -84,6 +85,12 @@ class PlatformDefaultSeeder extends Seeder
             ['nom' => 'voir_abonnement', 'description' => 'Voir l’abonnement de l’association', 'groupe' => 'abonnements'],
             ['nom' => 'renouveler_abonnement', 'description' => 'Renouveler ou changer la formule de l’abonnement', 'groupe' => 'abonnements'],
             ['nom' => 'consulter', 'description' => 'Consulter les données générales', 'groupe' => 'general'],
+            ['nom' => 'gerer_associations_plateforme', 'description' => 'Gérer les associations de la plateforme', 'groupe' => 'plateforme'],
+            ['nom' => 'gerer_abonnements_plateforme', 'description' => 'Gérer les abonnements et souscriptions de la plateforme', 'groupe' => 'plateforme'],
+            ['nom' => 'gerer_comptes_plateforme', 'description' => 'Gérer les comptes administrateurs plateforme', 'groupe' => 'plateforme'],
+            ['nom' => 'gerer_roles_plateforme', 'description' => 'Gérer les rôles et permissions globales de la plateforme', 'groupe' => 'plateforme'],
+            ['nom' => 'consulter_audit_plateforme', 'description' => 'Consulter le journal d’audit de la plateforme', 'groupe' => 'plateforme'],
+            ['nom' => 'consulter_statistiques_plateforme', 'description' => 'Consulter les statistiques globales de la plateforme', 'groupe' => 'plateforme'],
         ];
 
         foreach ($permissionsList as $p) {
@@ -100,16 +107,20 @@ class PlatformDefaultSeeder extends Seeder
             }
 
             // Associer aux rôles par défaut
-            if (isset($roleModels['administrateur'])) {
-                RolePermission::firstOrCreate(['role_id' => $roleModels['administrateur']->id, 'permission_id' => $perm->id]);
+            if (isset($roleModels['gestionnaire'])) {
+                RolePermission::firstOrCreate(['role_id' => $roleModels['gestionnaire']->id, 'permission_id' => $perm->id]);
             }
 
-            if (isset($roleModels['gestionnaire']) && in_array($p['nom'], [
+            if (isset($roleModels['responsable_operations']) && in_array($p['nom'], [
                 'creer_membre', 'modifier_membre', 'creer_cycle', 'demarrer_cycle',
                 'cloturer_cycle', 'cloturer_tour', 'changer_beneficiaire', 'relancer_cycle',
                 'retirer_membre', 'penalite.consulter', 'consulter',
             ])) {
-                RolePermission::firstOrCreate(['role_id' => $roleModels['gestionnaire']->id, 'permission_id' => $perm->id]);
+                RolePermission::firstOrCreate(['role_id' => $roleModels['responsable_operations']->id, 'permission_id' => $perm->id]);
+            }
+
+            if (isset($roleModels['platform_admin']) && str_ends_with($p['nom'], '_plateforme')) {
+                RolePermission::firstOrCreate(['role_id' => $roleModels['platform_admin']->id, 'permission_id' => $perm->id]);
             }
 
             if (isset($roleModels['tresorier']) && in_array($p['nom'], [
@@ -179,16 +190,20 @@ class PlatformDefaultSeeder extends Seeder
             );
         }
 
-        // 8. Super Administrateur de la plateforme (association_id = null)
-        $superAdmin = Users::whereNull('association_id')->where('email', 'superadmin@gesttontine.com')->first();
+        // 8. Super Administrateur de la plateforme (identité explicite)
+        $superAdmin = Users::withoutGlobalScopes()
+            ->where('is_super_admin', true)
+            ->where('email', 'superadmin@gesttontine.com')
+            ->first();
         if (! $superAdmin) {
             $superAdmin = Users::create([
                 'association_id' => null,
-                'role_id' => $roleModels['administrateur']->id ?? null,
+                'is_super_admin' => true,
+                'role_id' => null,
                 'name' => 'Super Administrateur Plateforme',
                 'email' => 'superadmin@gesttontine.com',
                 'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
-                'role' => 'administrateur',
+                'role' => 'super_admin',
                 'force_password_change' => true,
                 'mfa_enabled' => true,
             ]);

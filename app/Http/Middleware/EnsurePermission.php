@@ -19,20 +19,25 @@ class EnsurePermission
 {
     public function handle(Request $request, Closure $next, string ...$permissions): Response
     {
-        $user = Auth::guard('web')->user();
+        $user = Auth::guard('web')->user() ?? $request->user();
 
         if (! $user) {
             abort(401);
+        }
+
+        // Un espace « Membre participant » explicitement sélectionné ne peut
+        // pas accéder aux opérations de gestion sans rebascule volontaire.
+        if ($request->hasSession() && $request->session()->get('active_space') === 'membre') {
+            abort(403, 'Choisissez l’espace Gestion dans « Mes associations » pour accéder à cette fonction.');
         }
 
         if (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) {
             return $next($request);
         }
 
-        if (method_exists($user, 'isAssociationAdmin') && $user->isAssociationAdmin()) {
-            return $next($request);
-        }
-
+        // hasPermission() applique les verrouillages locked_by_superadmin avant
+        // d'accorder les droits de l'administrateur d'association : on ne court-circuite
+        // plus ce contrôle, sinon une révocation du Super Admin serait contournée.
         if (method_exists($user, 'hasPermission')) {
             foreach ($permissions as $permission) {
                 if ($user->hasPermission($permission)) {

@@ -10,7 +10,7 @@
                     Nouveau membre
                 </h1>
                 <p class="text-sm text-gray-500 mt-1">
-                    Le téléphone doit comporter exactement 10 chiffres. Un compte d'accès à l'espace membre sera automatiquement créé avec son email.
+                    Le téléphone accepte les formats internationaux (ex: +2250700123456, +33612345678). Un compte d'accès à l'espace membre sera automatiquement créé avec son email.
                 </p>
             </div>
 
@@ -43,27 +43,14 @@
                         </div>
                     </div>
 
-                    <!-- Row 2: Téléphone & Email -->
+                    <!-- Row 2: Pays de résidence & Email -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <div>
-                            <label class="block text-xs font-semibold text-gray-900 mb-1.5">Téléphone (10 chiffres) <span class="text-red-500 font-bold">*</span></label>
-                            <input
-                                v-model="form.telephone"
-                                type="text"
-                                maxlength="10"
-                                required
-                                placeholder="ex: 0700123456"
-                                :class="[
-                                    'w-full px-4 py-2.5 rounded-lg border text-sm text-gray-900 focus:outline-none',
-                                    form.errors.telephone
-                                        ? 'border-red-500 focus:ring-2 focus:ring-red-400'
-                                        : 'border-gray-300 bg-white focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent'
-                                ]"
-                            />
-                            <p v-if="form.errors.telephone" class="mt-1.5 text-xs text-red-600 font-medium leading-relaxed">
-                                {{ form.errors.telephone }}
-                            </p>
-                        </div>
+                        <CountrySelect
+                            v-model="form.pays_residence"
+                            label="Pays de résidence"
+                            :error="form.errors.pays_residence"
+                            hint="Indépendant du pays du numéro de téléphone."
+                        />
                         <div>
                             <label class="block text-xs font-semibold text-gray-900 mb-1.5">Email (Login portail membre) <span class="text-red-500 font-bold">*</span></label>
                             <input
@@ -76,6 +63,16 @@
                             <p v-if="form.errors.email" class="mt-1 text-xs text-red-600">{{ form.errors.email }}</p>
                         </div>
                     </div>
+
+                    <!-- Row 2b: Téléphone international -->
+                    <InternationalPhoneInput
+                        v-model="form.telephone"
+                        :default-country="form.pays_residence"
+                        label="Téléphone"
+                        :error="form.errors.telephone"
+                        required
+                        hint="Le pays de résidence propose un indicatif par défaut ; vous pouvez choisir un autre pays."
+                    />
 
                     <!-- Row 3: Adresse -->
                     <div>
@@ -188,6 +185,8 @@
 import { ref, computed } from 'vue'
 import { Link, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import CountrySelect from '@/Components/CountrySelect.vue'
+import InternationalPhoneInput from '@/Components/InternationalPhoneInput.vue'
 
 const props = defineProps({
     statuts: Array,
@@ -221,6 +220,7 @@ const form = useForm({
     nom: '',
     prenom: '',
     telephone: '',
+    pays_residence: '',
     email: '',
     adresse: '',
     type_piece_identite: typesPiecesList.value.length > 0 ? typesPiecesList.value[0].code_piece : 'CNI',

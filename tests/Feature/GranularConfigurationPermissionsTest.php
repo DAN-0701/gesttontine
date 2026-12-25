@@ -292,7 +292,7 @@ class GranularConfigurationPermissionsTest extends TestCase
             $roles[$roleId] = $expectedPermissions;
         }
 
-        $migration = require database_path('migrations/2026_12_20_170000_seed_granular_configuration_permissions.php');
+        $migration = require base_path('Modules/Gestionnaire/database/migrations/2026_12_20_170000_seed_granular_configuration_permissions.php');
         $migration->up();
 
         foreach ($roles as $roleId => $expectedPermissions) {

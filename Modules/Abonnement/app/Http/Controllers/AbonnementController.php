@@ -18,7 +18,7 @@ use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
 use Modules\Abonnement\Services\AbonnementNotificationService;
 use Modules\Abonnement\Services\AssociationSubscriptionAccessService;
-use Modules\Administration\Models\Notification;
+use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CleAcces;

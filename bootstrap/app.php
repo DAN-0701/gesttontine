@@ -3,6 +3,7 @@
 use App\Http\Middleware\AuditAssistanceActions;
 use App\Http\Middleware\EnsureAccountIsActive;
 use App\Http\Middleware\EnsureAssociationContext;
+use App\Http\Middleware\EnsureIdentityAuthenticated;
 use App\Http\Middleware\EnsureMfaIsVerified;
 use App\Http\Middleware\EnsurePasswordIsChanged;
 use App\Http\Middleware\EnsurePaymentSimulationAllowed;
@@ -33,6 +34,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'permission' => EnsurePermission::class,
             'association.context' => EnsureAssociationContext::class,
             'assistance.audit' => AuditAssistanceActions::class,
+            'auth.identity' => EnsureIdentityAuthenticated::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

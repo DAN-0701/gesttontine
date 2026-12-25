@@ -500,15 +500,26 @@
                             </div>
                         </div>
                         <div class="grid grid-cols-2 gap-3">
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-800 mb-1">Téléphone (10 chiffres) <span class="text-red-500">*</span></label>
-                                <input v-model="newMemberForm.telephone" type="text" maxlength="10" required placeholder="ex: 0700123456" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
-                            </div>
+                            <CountrySelect
+                                v-model="newMemberForm.pays_residence"
+                                label="Pays de résidence"
+                                input-id="new_member_pays_residence"
+                                hint="Indicatif proposé par défaut, modifiable dans le champ téléphone."
+                            />
                             <div>
                                 <label class="block text-xs font-semibold text-gray-800 mb-1">Email (login portail) <span class="text-red-500">*</span></label>
                                 <input v-model="newMemberForm.email" type="email" required placeholder="ex: nom@mail.com" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
                             </div>
                         </div>
+                        <InternationalPhoneInput
+                            v-model="newMemberForm.telephone"
+                            :default-country="newMemberForm.pays_residence"
+                            label="Téléphone"
+                            input-id="new_member_telephone"
+                            name="telephone"
+                            required
+                            hint="Format international (ex: +2250700123456, +33612345678)."
+                        />
                         <div>
                             <label class="block text-xs font-semibold text-gray-800 mb-1">Adresse <span class="text-red-500">*</span></label>
                             <input v-model="newMemberForm.adresse" type="text" required placeholder="Lieu d'habitation" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
@@ -581,6 +592,8 @@ import { ref, computed, watch } from 'vue'
 import { Link, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
+import CountrySelect from '@/Components/CountrySelect.vue'
+import InternationalPhoneInput from '@/Components/InternationalPhoneInput.vue'
 
 const props = defineProps({
     cycle: Object,
@@ -939,6 +952,7 @@ const newMemberForm = ref({
     nom: '',
     prenom: '',
     telephone: '',
+    pays_residence: '',
     email: '',
     adresse: '',
     type_piece_identite: typesPiecesList.value[0]?.code_piece || 'CNI',
@@ -993,6 +1007,7 @@ async function submitCreateMember() {
                 nom: '',
                 prenom: '',
                 telephone: '',
+                pays_residence: '',
                 email: '',
                 adresse: '',
                 type_piece_identite: typesPiecesList.value[0]?.code_piece || 'CNI',

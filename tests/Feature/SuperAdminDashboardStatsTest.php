@@ -21,6 +21,7 @@ class SuperAdminDashboardStatsTest extends TestCase
     {
         return Users::create([
             'association_id' => null,
+            'is_super_admin' => true,
             'name' => 'Super Admin Dashboard',
             'email' => 'super-admin-dashboard@example.test',
             'password' => bcrypt('secret'),

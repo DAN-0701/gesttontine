@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\MfaLoginChallenge;
 use App\Models\Users;
+use App\Services\IdentitySpaceService;
 use App\Services\MfaChallengeService;
 use App\Support\AccountStatus;
 use App\Support\AssociationSubscriptionReturn;
+use App\Support\LoginIdentity;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -67,7 +69,7 @@ class AccountSecurityController extends Controller
                     'status' => 'authenticated',
                     'redirect' => $account instanceof Users
                         ? $this->userPostLoginRedirect($request, $account, $subscriptionAccess)
-                        : route('membre.dashboard'),
+                        : app(IdentitySpaceService::class)->postLoginRedirect($request, LoginIdentity::fromMemberAccount($account)),
                 ]);
             }
         }
@@ -96,7 +98,7 @@ class AccountSecurityController extends Controller
                 ) {
                     $redirect = $account instanceof Users
                         ? $this->userPostLoginRedirect($request, $account, $subscriptionAccess, consume: true)
-                        : route('membre.dashboard');
+                        : app(IdentitySpaceService::class)->postLoginRedirect($request, LoginIdentity::fromMemberAccount($account));
 
                     return redirect($redirect);
                 }
@@ -158,7 +160,9 @@ class AccountSecurityController extends Controller
             return redirect($redirect);
         }
 
-        return redirect()->route('membre.dashboard');
+        return redirect(
+            app(IdentitySpaceService::class)->postLoginRedirect($request, LoginIdentity::fromMemberAccount($account))
+        );
     }
 
     public function decision(Request $request, string $token): InertiaResponse
@@ -420,8 +424,20 @@ class AccountSecurityController extends Controller
             AssociationSubscriptionReturn::remember($request, (int) $user->effectiveAssociationId());
         }
 
-        return AssociationSubscriptionReturn::destination($request, $user, consume: $consume)
-            ?? ($user->isSuperAdmin() ? '/super-admin/dashboard' : $user->homePath());
+        $subscriptionRedirect = AssociationSubscriptionReturn::destination($request, $user, consume: $consume);
+        if ($subscriptionRedirect) {
+            return $subscriptionRedirect;
+        }
+
+        if ($user->isSuperAdmin()) {
+            return '/super-admin/dashboard';
+        }
+
+        if ($user->isPlatformAdmin()) {
+            return $user->homePath();
+        }
+
+        return app(IdentitySpaceService::class)->postLoginRedirect($request, LoginIdentity::fromUser($user));
     }
 
     private function accountName(Users|MemberAccount $account): string

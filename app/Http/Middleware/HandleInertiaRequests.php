@@ -2,6 +2,9 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\ActiveMemberResolver;
+use App\Services\IdentitySpaceService;
+use App\Support\LoginIdentity;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Middleware;
@@ -26,17 +29,34 @@ class HandleInertiaRequests extends Middleware
         $user = Auth::guard('web')->user();
         $memberAccount = Auth::guard('member')->user();
 
-        // Contexte « Administration Association » du Super Administrateur.
+        // Contexte « Administration Association » du Super Administrateur / Admin Plateforme.
         $isSuperAdmin = $user && method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin();
-        $activeAssociationId = $isSuperAdmin
+        $isPlatformAdmin = $user && method_exists($user, 'isPlatformAdmin') && $user->isPlatformAdmin();
+        $activeAssociationId = ($isSuperAdmin || $isPlatformAdmin)
             ? $request->session()->get('active_association_id')
             : null;
         $activeAssociation = $activeAssociationId
             ? Association::find((int) $activeAssociationId)
             : null;
         $adminAssociationActif = $activeAssociation !== null;
-        $superAdminAssociations = $isSuperAdmin
+        $superAdminAssociations = ($isSuperAdmin || ($isPlatformAdmin && $user->hasPermission('gerer_associations_plateforme')))
             ? Association::query()->orderBy('nom')->get(['id', 'nom', 'statut'])
+            : collect();
+
+        $identity = LoginIdentity::fromRequest($request);
+        $activeMember = null;
+        if ($memberAccount) {
+            $activeMember = app(ActiveMemberResolver::class)->resolve(
+                LoginIdentity::fromMemberAccount($memberAccount),
+                $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION)
+                    ? (int) $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION)
+                    : null
+            );
+            $activeMember?->loadMissing('association');
+        }
+
+        $identitySpaces = $identity
+            ? app(IdentitySpaceService::class)->spaces($identity)->values()
             : collect();
 
         return [
@@ -53,6 +73,7 @@ class HandleInertiaRequests extends Middleware
                         : $user->association_id,
                     'association_nom' => $user->association ? $user->association->nom : $activeAssociation?->nom,
                     'is_super_admin' => $isSuperAdmin,
+                    'is_platform_admin' => $isPlatformAdmin,
                     'is_administering_association' => $adminAssociationActif,
                     'is_association_admin' => method_exists($user, 'isAssociationAdmin') ? $user->isAssociationAdmin() : ($user->role === 'administrateur'),
                     'home_path' => method_exists($user, 'homePath') ? $user->homePath() : '/dashboard',
@@ -62,17 +83,23 @@ class HandleInertiaRequests extends Middleware
                 ] : null,
                 'member' => $memberAccount ? [
                     'id' => $memberAccount->id,
-                    'member_id' => $memberAccount->member_id,
+                    'member_id' => $activeMember?->id ?? $memberAccount->member_id,
                     'login' => $memberAccount->login,
-                    'name' => $memberAccount->member ? "{$memberAccount->member->prenom} {$memberAccount->member->nom}" : $memberAccount->login,
-                    'nom' => $memberAccount->member ? $memberAccount->member->nom : '',
-                    'prenom' => $memberAccount->member ? $memberAccount->member->prenom : '',
-                    'email' => $memberAccount->member ? $memberAccount->member->email : $memberAccount->login,
-                    'telephone' => $memberAccount->member ? $memberAccount->member->telephone : '',
-                    'adresse' => $memberAccount->member ? $memberAccount->member->adresse : '',
-                    'association_nom' => $memberAccount->member && $memberAccount->member->association ? $memberAccount->member->association->nom : null,
+                    'name' => $activeMember ? "{$activeMember->prenom} {$activeMember->nom}" : $memberAccount->login,
+                    'nom' => $activeMember ? $activeMember->nom : '',
+                    'prenom' => $activeMember ? $activeMember->prenom : '',
+                    'email' => $activeMember ? $activeMember->email : $memberAccount->login,
+                    'telephone' => $activeMember ? $activeMember->telephone : '',
+                    'adresse' => $activeMember ? $activeMember->adresse : '',
+                    'association_id' => $activeMember?->association_id,
+                    'association_nom' => $activeMember?->association?->nom,
                     'role' => 'membre',
                 ] : null,
+            ],
+            'identitySpaces' => [
+                'spaces' => $identitySpaces,
+                'active_association_id' => $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION),
+                'active_space' => $request->session()->get(IdentitySpaceService::SESSION_SPACE),
             ],
             'adminAssociation' => [
                 'active' => $adminAssociationActif,

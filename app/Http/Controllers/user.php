@@ -3,11 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\Users;
+use App\Services\IdentitySpaceService;
 use App\Services\MfaChallengeService;
 use App\Services\TemporaryPasswordService;
 use App\Support\AccountStatus;
 use App\Support\AssociationSubscriptionReturn;
 use App\Support\DateFr;
+use App\Support\LoginIdentity;
 use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -34,7 +36,6 @@ class user extends Controller
         abort_unless($authUser, 401);
 
         $canList = $authUser->isSuperAdmin()
-            || $authUser->isAssociationAdmin()
             || (method_exists($authUser, 'hasPermission') && (
                 $authUser->hasPermission('voir_utilisateurs')
                 || $authUser->hasPermission('creer_utilisateur')
@@ -126,7 +127,7 @@ class user extends Controller
         $roles = Role::withoutGlobalScopes()->where(function ($q) use ($associationId) {
             $q->where('association_id', $associationId)
                 ->orWhereNull('association_id');
-        })->whereNull('deleted_at')->where('statut', true)
+        })->where('nom', '!=', 'platform_admin')->whereNull('deleted_at')->where('statut', true)
             ->orderByRaw('association_id IS NULL')
             ->get()
             ->filter(function ($role) use ($associationId) {
@@ -252,7 +253,6 @@ class user extends Controller
         abort_unless($authUser, 401);
 
         $canAssign = $authUser->isSuperAdmin()
-            || $authUser->isAssociationAdmin()
             || (method_exists($authUser, 'hasPermission') && $authUser->hasPermission('gerer_roles'));
 
         if (! $canAssign) {
@@ -315,6 +315,10 @@ class user extends Controller
 
     private function roleAvailableForAssociation(Role $role, ?int $associationId): bool
     {
+        if (strtolower($role->nom) === 'platform_admin') {
+            return false;
+        }
+
         if ($role->association_id !== null || $associationId === null) {
             return true;
         }
@@ -336,7 +340,6 @@ class user extends Controller
         abort_unless($authUser, 401);
 
         $canToggle = $authUser->isSuperAdmin()
-            || $authUser->isAssociationAdmin()
             || (method_exists($authUser, 'hasPermission') && $authUser->hasPermission('gerer_roles'));
 
         if (! $canToggle) {
@@ -409,7 +412,6 @@ class user extends Controller
         abort_unless($authUser, 401);
 
         $canManage = $authUser->isSuperAdmin()
-            || $authUser->isAssociationAdmin()
             || (method_exists($authUser, 'hasPermission') && (
                 $authUser->hasPermission('modifier_utilisateur')
                 || $authUser->hasPermission('gerer_roles')
@@ -558,7 +560,17 @@ class user extends Controller
             }
 
             if (! $authUser->force_password_change) {
-                $redirect = AssociationSubscriptionReturn::destination($request, $authUser, consume: true) ?? $redirect;
+                $subscriptionRedirect = AssociationSubscriptionReturn::destination($request, $authUser, consume: true);
+                if ($subscriptionRedirect) {
+                    $redirect = $subscriptionRedirect;
+                } elseif (! $authUser->isSuperAdmin() && ! $authUser->isPlatformAdmin()) {
+                    $redirect = app(IdentitySpaceService::class)->postLoginRedirect(
+                        $request,
+                        LoginIdentity::fromUser($authUser)
+                    );
+                } elseif ($authUser->isPlatformAdmin()) {
+                    $redirect = $authUser->homePath();
+                }
             }
 
             $authUser->update(['last_login_at' => now()]);
@@ -632,7 +644,12 @@ class user extends Controller
                 ]);
             }
 
-            $redirect = $memberAccount->force_password_change ? '/mot-de-passe-obligatoire' : '/membre/dashboard';
+            $redirect = $memberAccount->force_password_change
+                ? '/mot-de-passe-obligatoire'
+                : app(IdentitySpaceService::class)->postLoginRedirect(
+                    $request,
+                    LoginIdentity::fromMemberAccount($memberAccount)
+                );
 
             return response()->json([
                 'message' => 'connexion reussi',
@@ -701,7 +718,7 @@ class user extends Controller
         $isSelf = (int) $target->id === (int) $authUser->id;
 
         $canManageOther = $authUser->isSuperAdmin()
-            || ($authUser->isAssociationAdmin()
+            || ($authUser->hasPermission('modifier_utilisateur')
                 && (int) $target->association_id === (int) $authUser->effectiveAssociationId());
 
         if (! $isSelf && ! $canManageOther) {
@@ -746,7 +763,7 @@ class user extends Controller
 
         $isSelf = (int) $authUser->id === (int) $user->id;
         $canManage = $authUser->isSuperAdmin()
-            || ($authUser->isAssociationAdmin()
+            || ($authUser->hasPermission('modifier_utilisateur')
                 && (int) $user->association_id === (int) $authUser->effectiveAssociationId());
 
         if (! $isSelf && ! $canManage) {

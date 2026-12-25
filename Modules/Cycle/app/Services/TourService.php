@@ -4,7 +4,7 @@ namespace Modules\Cycle\Services;
 
 use App\Models\Users;
 use Carbon\Carbon;
-use Modules\Administration\Models\Notification;
+use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
 use Modules\Cotisation\Models\Cotisation;

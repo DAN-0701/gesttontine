@@ -71,15 +71,13 @@ class AssociationSubscriptionAccessService
     public function canRecover(Users $user): bool
     {
         return $user->effectiveAssociationId() !== null
-            && ($user->isAssociationAdmin() || $user->hasPermission('renouveler_abonnement'));
+            && $user->hasPermission('renouveler_abonnement');
     }
 
     public function canView(Users $user): bool
     {
         return $user->effectiveAssociationId() !== null
-            && ($user->isAssociationAdmin()
-                || $user->hasPermission('voir_abonnement')
-                || $this->canRecover($user));
+            && ($user->hasPermission('voir_abonnement') || $this->canRecover($user));
     }
 
     public function canRenew(Users $user): bool

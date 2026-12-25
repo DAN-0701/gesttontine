@@ -2,8 +2,13 @@
 
 namespace Modules\Members\Models;
 
+use App\Models\Users;
 use App\Traits\BelongsToAssociation;
 use Illuminate\Database\Eloquent\Model;
+use Modules\Association\Models\Association;
+use Modules\Association\Models\CategorieMembre;
+use Modules\Association\Models\MemberAccount;
+use Modules\Association\Models\StatutMembre;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cycle\Models\cycle;
 use Modules\Cycle\Models\CycleMembers;
@@ -12,16 +17,19 @@ use Modules\Cycle\Models\tours;
 class members extends Model
 {
     use BelongsToAssociation;
+
     /**
      * The attributes that are mass assignable.
      */
     public $timestamps = false;
+
     protected $fillable = [
         'association_id',
         'nom',
         'prenom',
         'email',
         'telephone',
+        'pays_residence',
         'adresse',
         'date_adhesion',
         'statut',
@@ -30,6 +38,7 @@ class members extends Model
         'type_piece_identite',
         'numero_piece_identite',
         'user_id',
+        'en_attente_rattachement',
     ];
 
     protected $appends = [
@@ -40,29 +49,29 @@ class members extends Model
 
     public function association()
     {
-        return $this->belongsTo(\Modules\Association\Models\Association::class, 'association_id');
+        return $this->belongsTo(Association::class, 'association_id');
     }
 
     public function user()
     {
-        return $this->belongsTo(\App\Models\Users::class, 'user_id');
+        return $this->belongsTo(Users::class, 'user_id');
     }
 
     public function statutModel()
     {
-        return $this->belongsTo(\Modules\Association\Models\StatutMembre::class, 'statut_id');
+        return $this->belongsTo(StatutMembre::class, 'statut_id');
     }
 
     public function categorieModel()
     {
-        return $this->belongsTo(\Modules\Association\Models\CategorieMembre::class, 'categorie_membre_id');
+        return $this->belongsTo(CategorieMembre::class, 'categorie_membre_id');
     }
 
     private bool $statutResolu = false;
 
-    private ?\Modules\Association\Models\StatutMembre $statutReference = null;
+    private ?StatutMembre $statutReference = null;
 
-    private function resolveStatutReference(): ?\Modules\Association\Models\StatutMembre
+    private function resolveStatutReference(): ?StatutMembre
     {
         if ($this->statutResolu) {
             return $this->statutReference;
@@ -70,7 +79,7 @@ class members extends Model
 
         $this->statutResolu = true;
         $this->statutReference = $this->statut_id
-            ? \Modules\Association\Models\StatutMembre::withoutGlobalScopes()->find($this->statut_id)
+            ? StatutMembre::withoutGlobalScopes()->find($this->statut_id)
             : null;
 
         return $this->statutReference;
@@ -107,18 +116,26 @@ class members extends Model
 
     public function account()
     {
-        return $this->hasOne(\Modules\Association\Models\MemberAccount::class, 'member_id');
+        return $this->hasOne(MemberAccount::class, 'member_id');
     }
-    public function cycle(){
+
+    public function cycle()
+    {
         return $this->belongsToMany(cycle::class, 'cycle_member', 'member_id', 'cycle_id')->withPivot('rang');
     }
-    public function cycleMembers(){
+
+    public function cycleMembers()
+    {
         return $this->hasMany(CycleMembers::class);
     }
-    public function cotisation(){
+
+    public function cotisation()
+    {
         return $this->hasMany(Cotisation::class);
     }
-    public function toursbeneficiaire(){
-        return $this->hasMany(tours::class,'beneficiaire_id');
+
+    public function toursbeneficiaire()
+    {
+        return $this->hasMany(tours::class, 'beneficiaire_id');
     }
 }

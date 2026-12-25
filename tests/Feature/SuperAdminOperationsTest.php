@@ -17,6 +17,7 @@ class SuperAdminOperationsTest extends TestCase
     {
         return Users::create([
             'association_id' => null,
+            'is_super_admin' => true,
             'name' => 'Super Administrateur',
             'email' => 'super-admin-operations@example.test',
             'password' => bcrypt('secret'),
@@ -42,7 +43,7 @@ class SuperAdminOperationsTest extends TestCase
             'name' => 'Utilisateur association',
             'email' => 'association-notifications@example.test',
             'password' => bcrypt('secret'),
-            'role' => 'gestionnaire',
+            'role' => 'responsable_operations',
         ]);
 
         $this->actingAs($associationUser, 'web')

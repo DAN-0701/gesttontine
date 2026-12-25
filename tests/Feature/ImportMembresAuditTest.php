@@ -133,7 +133,7 @@ class ImportMembresAuditTest extends TestCase
             ->assertRedirect()
             ->assertSessionHas('success');
 
-        $membre = DB::table('members')->where('telephone', '0103445566')->first();
+        $membre = DB::table('members')->where('telephone', '+2250103445566')->first();
 
         $this->assertNotNull($membre);
         $this->assertSame($this->associationId, (int) $membre->association_id);

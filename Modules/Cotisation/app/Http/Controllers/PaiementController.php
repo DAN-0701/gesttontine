@@ -8,7 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
-use Modules\Administration\Models\Notification;
+use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
 use Modules\Association\Models\MoyenPaiement;
@@ -23,9 +23,6 @@ class PaiementController extends Controller
     {
         if (! $user) {
             return false;
-        }
-        if (method_exists($user, 'isAssociationAdmin') && $user->isAssociationAdmin()) {
-            return true;
         }
         if (method_exists($user, 'hasPermission')) {
             return $user->hasPermission('enregistrer_paiement_manuel') || $user->hasPermission('enregistrer_paiement');
@@ -492,10 +489,8 @@ class PaiementController extends Controller
     public function utiliserCaution(Request $request, Cotisation $cotisation)
     {
         $user = Auth::user();
-        if ($user && method_exists($user, 'hasPermission') && ! $user->isAssociationAdmin()) {
-            if (! $user->hasPermission('utiliser_caution')) {
-                abort(403, "Action non autorisée : permission 'utiliser_caution' requise.");
-            }
+        if ($user && method_exists($user, 'hasPermission') && ! $user->hasPermission('utiliser_caution')) {
+            abort(403, "Action non autorisée : permission 'utiliser_caution' requise.");
         }
 
         $result = (new CautionService)->utiliserPourCotisation(
@@ -518,10 +513,8 @@ class PaiementController extends Controller
     public function payerParCaution(Request $request)
     {
         $user = Auth::user();
-        if ($user && method_exists($user, 'hasPermission') && ! $user->isAssociationAdmin()) {
-            if (! $user->hasPermission('utiliser_caution')) {
-                abort(403, "Action non autorisée : permission 'utiliser_caution' requise.");
-            }
+        if ($user && method_exists($user, 'hasPermission') && ! $user->hasPermission('utiliser_caution')) {
+            abort(403, "Action non autorisée : permission 'utiliser_caution' requise.");
         }
 
         $validated = $request->validate([

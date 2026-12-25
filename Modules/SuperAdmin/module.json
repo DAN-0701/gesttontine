@@ -1,0 +1,11 @@
+{
+    "name": "SuperAdmin",
+    "alias": "superadmin",
+    "description": "Gouvernance de la plateforme : identité Super Admin, comptes administrateurs plateforme et permissions globales.",
+    "keywords": [],
+    "priority": 0,
+    "providers": [
+        "Modules\\SuperAdmin\\Providers\\SuperAdminServiceProvider"
+    ],
+    "files": []
+}
