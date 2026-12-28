@@ -180,6 +180,7 @@ class AssociationSubscriptionFlowTest extends TestCase
             ], $default['extra']));
         }
 
+        // Rôle historique conservé pour vérifier que le gestionnaire reste prioritaire.
         $adminRoleId = DB::table('roles')->insertGetId([
             'association_id' => null,
             'nom' => 'administrateur',
@@ -246,11 +247,15 @@ class AssociationSubscriptionFlowTest extends TestCase
             'association_id' => $association->id,
             'nom' => 'administrateur',
         ]);
+        $gestionnaireRoleId = (int) DB::table('roles')
+            ->whereNull('association_id')
+            ->where('nom', 'gestionnaire')
+            ->value('id');
         $this->get(route('association.step2', $association))
             ->assertSuccessful()
             ->assertInertia(fn (Assert $page) => $page
-                ->where('adminRole.id', $adminRoleId)
-                ->where('adminRole.nom', 'administrateur'));
+                ->where('adminRole.id', $gestionnaireRoleId)
+                ->where('adminRole.nom', 'gestionnaire'));
 
         $abonnementActif = AssociationAbonnement::where('association_id', $association->id)
             ->where('statut', 'actif')

@@ -10,7 +10,6 @@ use Illuminate\Support\Str;
 use Modules\Abonnement\Http\Controllers\AbonnementController;
 use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
-use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Http\Controllers\AssociationRegistrationController;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
@@ -18,6 +17,7 @@ use Modules\Association\Models\Charte;
 use Modules\Association\Models\CleAcces;
 use Modules\Association\Models\MoyenPaiement;
 use Modules\Association\Models\Role;
+use Modules\Gestionnaire\Models\Notification;
 
 /**
  * Création d'une association "en entreprise" par le superadministrateur :
@@ -99,14 +99,9 @@ class AssociationCreationService
                 $data['association_moyen_paiement'] ?? null
             );
 
-            $adminRole = Role::withoutGlobalScopes()
-                ->whereNull('association_id')
-                ->whereIn('nom', ['gestionnaire', 'administrateur'])
-                ->whereNull('deleted_at')
-                ->orderByRaw("CASE WHEN nom = 'gestionnaire' THEN 0 ELSE 1 END")
-                ->first();
+            $adminRole = Role::premierRoleAssociation();
 
-            abort_if(! $adminRole, 422, "Le rôle gestionnaire de la plateforme est introuvable.");
+            abort_if(! $adminRole, 422, 'Le rôle gestionnaire de la plateforme est introuvable.');
 
             $admin = Users::create([
                 'association_id' => $association->id,

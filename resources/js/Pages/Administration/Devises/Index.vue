@@ -25,6 +25,27 @@
             </div>
 
             <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+                <div class="p-4 border-b border-gray-100 flex flex-col sm:flex-row gap-3">
+                    <div class="relative flex-1">
+                        <Search class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            v-model="search"
+                            type="text"
+                            placeholder="Rechercher par code, nom ou symbole..."
+                            class="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                    </div>
+                    <select v-model="filtreCinetpay" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Paiement en ligne : Tous</option>
+                        <option value="oui">CinetPay OK</option>
+                        <option value="non">Manuel uniquement</option>
+                    </select>
+                    <select v-model="filtreStatut" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Disponibilité : Toutes</option>
+                        <option value="actif">Disponible</option>
+                        <option value="inactif">Non disponible</option>
+                    </select>
+                </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
@@ -38,7 +59,7 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
-                            <tr v-for="d in devises" :key="d.id" :class="d.est_defaut ? 'bg-emerald-50/40' : 'hover:bg-gray-50/50'">
+                            <tr v-for="d in filteredDevises" :key="d.id" :class="d.est_defaut ? 'bg-emerald-50/40' : 'hover:bg-gray-50/50'">
                                 <td class="p-3.5 font-mono font-bold text-gray-900">
                                     {{ d.code_devise }}
                                     <span v-if="d.est_defaut" class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1B6B4A] text-white">
@@ -122,7 +143,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { router } from '@inertiajs/vue3'
-import { Coins } from 'lucide-vue-next'
+import { Coins, Search } from 'lucide-vue-next'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
 
@@ -140,6 +161,27 @@ const props = defineProps({
 const activeDevise = computed(() =>
     props.devises.find((d) => Number(d.id) === Number(props.deviseActiveId)) || null
 )
+
+const search = ref('')
+const filtreCinetpay = ref('all')
+const filtreStatut = ref('all')
+
+const filteredDevises = computed(() => {
+    const q = search.value.trim().toLowerCase()
+    return props.devises.filter((d) => {
+        const matchText = !q
+            || (d.code_devise || '').toLowerCase().includes(q)
+            || (d.nom_devise || '').toLowerCase().includes(q)
+            || (d.symbole || '').toLowerCase().includes(q)
+        const matchCp = filtreCinetpay.value === 'all'
+            || (filtreCinetpay.value === 'oui' && d.supporte_cinetpay)
+            || (filtreCinetpay.value === 'non' && !d.supporte_cinetpay)
+        const matchStatut = filtreStatut.value === 'all'
+            || (filtreStatut.value === 'actif' && d.est_actif)
+            || (filtreStatut.value === 'inactif' && !d.est_actif)
+        return matchText && matchCp && matchStatut
+    })
+})
 
 const confirm = ref({
     show: false,

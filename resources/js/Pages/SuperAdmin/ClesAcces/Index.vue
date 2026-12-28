@@ -24,6 +24,29 @@
 
             <!-- Table -->
             <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+                <form @submit.prevent="rechercher" class="p-4 border-b border-gray-100 flex flex-col sm:flex-row gap-3">
+                    <div class="relative flex-1">
+                        <Search class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            v-model="search"
+                            type="text"
+                            placeholder="Rechercher par clé ou association..."
+                            class="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                    </div>
+                    <select v-model="statut" @change="rechercher" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="">Tous les statuts</option>
+                        <option value="non_utilise">Non utilisée</option>
+                        <option value="utilise">Utilisée</option>
+                        <option value="revoque">Révoquée</option>
+                    </select>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold cursor-pointer">
+                        Rechercher
+                    </button>
+                    <button v-if="search || statut" type="button" @click="reinitialiser" class="px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50 cursor-pointer">
+                        Effacer
+                    </button>
+                </form>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
@@ -129,14 +152,36 @@
 <script setup>
 import { ref, reactive } from 'vue'
 import { router } from '@inertiajs/vue3'
+import { Search } from 'lucide-vue-next'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 import Pagination from '@/Components/Pagination.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
 import { formatDateFr } from '@/utils/date'
 
-defineProps({
+const props = defineProps({
     cles: Object,
+    filters: {
+        type: Object,
+        default: () => ({ search: '', statut: '' }),
+    },
 })
+
+const search = ref(props.filters?.search || '')
+const statut = ref(props.filters?.statut || '')
+
+function rechercher() {
+    router.get('/super-admin/cles-acces', {
+        search: search.value || undefined,
+        statut: statut.value || undefined,
+        per_page: props.cles?.per_page || 10,
+    }, { preserveState: true, preserveScroll: true, replace: true })
+}
+
+function reinitialiser() {
+    search.value = ''
+    statut.value = ''
+    rechercher()
+}
 
 const nombreCles = ref(1)
 const revelees = reactive({})
@@ -177,7 +222,11 @@ async function copierCle(cle) {
 }
 
 function changePerPage(value) {
-    router.get('/super-admin/cles-acces', { per_page: Number(value) || 10 }, {
+    router.get('/super-admin/cles-acces', {
+        search: search.value || undefined,
+        statut: statut.value || undefined,
+        per_page: Number(value) || 10,
+    }, {
         preserveState: true,
         preserveScroll: true,
         replace: true,

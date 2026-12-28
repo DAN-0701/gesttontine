@@ -18,8 +18,8 @@ class AdministrationController extends Controller
     private function checkAdmin()
     {
         $user = Auth::user();
-        if (! $user || $user->role !== 'administrateur') {
-            abort(403, 'Accès réservé au super administrateur.');
+        if (! $user || ! method_exists($user, 'isGestionnaire') || ! $user->isGestionnaire()) {
+            abort(403, 'Accès réservé au gestionnaire de l’association.');
         }
     }
 
@@ -30,7 +30,7 @@ class AdministrationController extends Controller
     {
         $this->checkAdmin();
 
-        $users = Users::whereIn('role', ['gestionnaire', 'tresorier'])
+        $users = Users::whereIn('role', ['gestionnaire', 'responsable_operations', 'administrateur', 'tresorier'])
             ->with(['userPermissions.permission'])
             ->get()
             ->map(function ($u) {

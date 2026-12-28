@@ -22,6 +22,27 @@
 
             <!-- Tableau des pièces -->
             <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+                <div class="p-4 border-b border-gray-100 flex flex-col sm:flex-row gap-3">
+                    <div class="relative flex-1">
+                        <Search class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            v-model="search"
+                            type="text"
+                            placeholder="Rechercher par code, nom ou description..."
+                            class="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                    </div>
+                    <select v-model="origineFilter" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Toutes les origines</option>
+                        <option value="global">De base (Plateforme)</option>
+                        <option value="local">Personnalisée</option>
+                    </select>
+                    <select v-model="statutFilter" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Tous les statuts</option>
+                        <option value="actif">Active</option>
+                        <option value="inactif">Désactivée</option>
+                    </select>
+                </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
@@ -35,7 +56,7 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
-                            <tr v-for="p in pieces" :key="p.id" class="hover:bg-gray-50/50">
+                            <tr v-for="p in filteredPieces" :key="p.id" class="hover:bg-gray-50/50">
                                 <td class="p-3.5 font-mono font-bold text-gray-900">{{ p.code_piece }}</td>
                                 <td class="p-3.5 font-semibold text-gray-900">{{ p.nom_piece }}</td>
                                 <td class="p-3.5 text-gray-500">{{ p.description || '—' }}</td>
@@ -56,9 +77,9 @@
                                     </span>
                                 </td>
                                 <td class="p-3.5 text-right">
-                                    <div v-if="p.peut_modifier" class="inline-flex items-center gap-2">
+                                    <div class="inline-flex items-center gap-2">
                                         <button
-                                            v-if="can('modifier_type_piece')"
+                                            v-if="p.peut_modifier && can('modifier_type_piece')"
                                             type="button"
                                             @click="openModifier(p)"
                                             class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-gray-200 hover:bg-gray-50 cursor-pointer"
@@ -74,31 +95,37 @@
                                             {{ p.statut ? 'Désactiver' : 'Activer' }}
                                         </button>
                                         <button
-                                            v-if="can('supprimer_type_piece')"
+                                            v-if="p.peut_modifier && can('supprimer_type_piece')"
                                             type="button"
                                             @click="supprimer(p)"
                                             class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
                                         >
                                             Supprimer
                                         </button>
-                                    </div>
-                                    <div v-else class="inline-flex items-center gap-2">
                                         <button
-                                            v-if="can('creer_type_piece') || can('modifier_type_piece')"
+                                            v-if="!p.peut_modifier && (can('creer_type_piece') || can('modifier_type_piece'))"
                                             type="button"
                                             @click="personnaliser(p)"
                                             class="px-2.5 py-1 text-xs font-semibold rounded-lg border border-[#1B6B4A]/30 text-[#1B6B4A] hover:bg-emerald-50 cursor-pointer"
                                         >
                                             Personnaliser
                                         </button>
-                                        <span v-else class="text-[10px] text-gray-400">Géré par la plateforme</span>
+                                        <span
+                                            v-if="!p.peut_modifier && !can('creer_type_piece') && !can('modifier_type_piece') && !(p.statut ? can('desactiver_type_piece') : can('activer_type_piece'))"
+                                            class="text-[10px] text-gray-400"
+                                        >
+                                            Géré par la plateforme
+                                        </span>
+                                        <span
+                                            v-if="p.peut_modifier && !can('modifier_type_piece') && !(p.statut ? can('desactiver_type_piece') : can('activer_type_piece')) && !can('supprimer_type_piece')"
+                                            class="text-[10px] text-gray-400"
+                                        >
+                                            Action non autorisée
+                                        </span>
                                     </div>
-                                    <span v-if="p.peut_modifier && !can('modifier_type_piece') && !(p.statut ? can('desactiver_type_piece') : can('activer_type_piece')) && !can('supprimer_type_piece')" class="text-[10px] text-gray-400">
-                                        Action non autorisée
-                                    </span>
                                 </td>
                             </tr>
-                            <tr v-if="!pieces || pieces.length === 0">
+                            <tr v-if="filteredPieces.length === 0">
                                 <td colspan="6" class="p-8 text-center text-gray-400">
                                     Aucun type de pièce d'identité disponible.
                                 </td>
@@ -181,43 +208,45 @@
                 </form>
             </div>
         </div>
-        <ConfirmModal
-            :show="confirmState.show"
-            :title="confirmState.title"
-            :message="confirmState.message"
-            :confirm-text="confirmState.confirmText"
-            :is-danger="confirmState.isDanger"
-            @confirm="confirmAction"
-            @cancel="confirmState.show = false"
-        />
     </AppLayout>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useForm, router, usePage } from '@inertiajs/vue3'
+import { Search } from 'lucide-vue-next'
 import AppLayout from '@/Layouts/AppLayout.vue'
-import ConfirmModal from '@/Components/ConfirmModal.vue'
+import { askConfirm, hasSuccessfulResponse } from '@/utils/confirm'
 
-defineProps({
+const props = defineProps({
     pieces: Array,
+})
+
+const search = ref('')
+const origineFilter = ref('all')
+const statutFilter = ref('all')
+
+const filteredPieces = computed(() => {
+    const q = search.value.trim().toLowerCase()
+    return (props.pieces || []).filter((p) => {
+        const matchText = !q
+            || (p.code_piece || '').toLowerCase().includes(q)
+            || (p.nom_piece || '').toLowerCase().includes(q)
+            || (p.description || '').toLowerCase().includes(q)
+        const matchOrigine = origineFilter.value === 'all'
+            || (origineFilter.value === 'global' && !p.association_id)
+            || (origineFilter.value === 'local' && !!p.association_id)
+        const matchStatut = statutFilter.value === 'all'
+            || (statutFilter.value === 'actif' && p.statut)
+            || (statutFilter.value === 'inactif' && !p.statut)
+        return matchText && matchOrigine && matchStatut
+    })
 })
 
 const page = usePage()
 
 const showModal = ref(false)
 const pieceEnEdition = ref(null)
-const confirmState = ref({ show: false, title: '', message: '', confirmText: 'Confirmer', isDanger: false, action: null })
-
-function askConfirm({ title, message, confirmText = 'Confirmer', isDanger = false, action }) {
-    confirmState.value = { show: true, title, message, confirmText, isDanger, action }
-}
-
-function confirmAction() {
-    const action = confirmState.value.action
-    confirmState.value.show = false
-    if (action) action()
-}
 
 const form = useForm({
     code_piece: '',
@@ -228,7 +257,7 @@ const form = useForm({
 function can(permission) {
     const user = page.props.auth?.user
     if (!user) return false
-    if (user.is_association_admin || user.is_super_admin) return true
+    if (user.is_super_admin) return true
     return !!user.permissions?.[permission]
 }
 
@@ -256,24 +285,44 @@ function fermerModal() {
 }
 
 function soumettre() {
-    const options = {
-        preserveScroll: true,
-        onSuccess: () => fermerModal(),
-    }
-
-    if (pieceEnEdition.value) {
-        form.post(`/administration/types-pieces/${pieceEnEdition.value.id}`, options)
-    } else {
-        form.post('/administration/types-pieces', options)
-    }
+    const url = pieceEnEdition.value
+        ? `/administration/types-pieces/${pieceEnEdition.value.id}`
+        : '/administration/types-pieces'
+    askConfirm({
+        title: pieceEnEdition.value ? 'Enregistrer les modifications ?' : 'Ajouter ce type de pièce ?',
+        message: `Le type de pièce « ${form.nom_piece} » sera ${pieceEnEdition.value ? 'mis à jour' : 'ajouté'} pour votre association.`,
+        confirmText: 'Enregistrer',
+        action: () => {
+            form.post(url, {
+                preserveScroll: true,
+                onSuccess: (response) => {
+                    if (hasSuccessfulResponse(response)) {
+                        fermerModal()
+                    }
+                },
+            })
+        },
+    })
 }
 
 function toggleStatut(p) {
-    router.post(`/administration/types-pieces/${p.id}/toggle`, {}, { preserveScroll: true })
+    const action = p.statut ? 'désactiver' : 'activer'
+    askConfirm({
+        title: p.statut ? 'Désactiver ce type de pièce ?' : 'Activer ce type de pièce ?',
+        message: `Voulez-vous vraiment ${action} « ${p.nom_piece} » pour votre association ?`,
+        confirmText: p.statut ? 'Désactiver' : 'Activer',
+        isDanger: !!p.statut,
+        action: () => router.post(`/administration/types-pieces/${p.id}/toggle`, {}, { preserveScroll: true }),
+    })
 }
 
 function personnaliser(piece) {
-    router.post(`/administration/types-pieces/${piece.id}/personnaliser`, {}, { preserveScroll: true })
+    askConfirm({
+        title: 'Personnaliser ce type de pièce ?',
+        message: `Une version personnalisée de « ${piece.nom_piece} » sera créée pour votre association afin de la gérer indépendamment du référentiel de base.`,
+        confirmText: 'Personnaliser',
+        action: () => router.post(`/administration/types-pieces/${piece.id}/personnaliser`, {}, { preserveScroll: true }),
+    })
 }
 
 function supprimer(piece) {

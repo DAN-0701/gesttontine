@@ -10,6 +10,8 @@ use App\Support\PhoneNumberFormatter;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -19,7 +21,10 @@ use Modules\Association\Models\CategorieMembre;
 use Modules\Association\Models\MemberAccount;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\TypePieceIdentite;
+use Modules\Members\Models\MemberIdentityDocument;
 use Modules\Members\Models\members;
+use Modules\Members\Services\MemberIdentityVerificationService;
+use Modules\Members\Services\Ocr\OcrUnavailableException;
 
 class MembersController extends Controller
 {
@@ -179,6 +184,19 @@ class MembersController extends Controller
             }
         }
 
+        if ($docStatut = $request->input('verification_documentaire_statut')) {
+            if ($docStatut !== 'tous') {
+                if ($docStatut === 'en_attente_document') {
+                    $query->where(function ($q) {
+                        $q->where('verification_documentaire_statut', 'en_attente_document')
+                            ->orWhereNull('verification_documentaire_statut');
+                    });
+                } else {
+                    $query->where('verification_documentaire_statut', $docStatut);
+                }
+            }
+        }
+
         $perPage = (int) $request->input('per_page', 10);
         if (! in_array($perPage, [10, 25, 50, 100], true)) {
             $perPage = 10;
@@ -197,6 +215,7 @@ class MembersController extends Controller
                 'search' => $search,
                 'statut' => $statut ?? 'tous',
                 'categorie' => $categorie ?? 'tous',
+                'verification_documentaire_statut' => $docStatut ?? 'tous',
                 'per_page' => $perPage,
             ],
         ]);
@@ -234,8 +253,11 @@ class MembersController extends Controller
     /**
      * Enregistrer un nouveau membre
      */
-    public function store(Request $request, TemporaryPasswordService $temporaryPasswords)
-    {
+    public function store(
+        Request $request,
+        TemporaryPasswordService $temporaryPasswords,
+        MemberIdentityVerificationService $verification
+    ) {
         $this->checkGestionnaire();
 
         $assocId = $this->associationIdCourante();
@@ -247,7 +269,12 @@ class MembersController extends Controller
             'telephone' => PhoneNumberFormatter::trim($request->input('telephone')),
         ]);
 
-        $data = $request->validate([
+        $maxKb = (int) config('ocr.max_file_size_kb', 5120);
+        $allowedExt = implode(',', (array) config('ocr.allowed_extensions', ['jpg', 'jpeg', 'png', 'pdf']));
+        $requireOcrOnCreate = (bool) config('ocr.required_on_create', true);
+        $hasDocumentUpload = $request->hasFile('recto') || $request->hasFile('verso');
+
+        $rules = [
             'nom' => 'required|string|max:100',
             'prenom' => 'required|string|max:100',
             'email' => 'required|email|unique:members,email',
@@ -258,11 +285,20 @@ class MembersController extends Controller
             'statut_id' => ['required', 'integer', Rule::in($statutIdsDisponibles)],
             'categorie_membre_id' => ['nullable', 'integer', Rule::in($categorieIdsDisponibles)],
             'statut' => 'nullable|in:actif,desactive,radie,suspendu',
-            'type_piece_identite' => 'nullable|string',
-            'numero_piece_identite' => 'nullable|string',
-        ], [
+            'type_piece_identite' => $requireOcrOnCreate ? 'required|string' : 'nullable|string',
+            'numero_piece_identite' => $requireOcrOnCreate ? 'required|string' : 'nullable|string',
+            'recto' => [$requireOcrOnCreate ? 'required' : 'nullable', 'file', "mimes:{$allowedExt}", "max:{$maxKb}"],
+            'verso' => ['nullable', 'file', "mimes:{$allowedExt}", "max:{$maxKb}"],
+        ];
+
+        $data = $request->validate($rules, [
             'email.required' => 'L\'adresse email est obligatoire pour créer le compte membre.',
             'pays_residence.size' => 'Le code pays de résidence est invalide.',
+            'type_piece_identite.required' => 'Le type de pièce d’identité est obligatoire.',
+            'numero_piece_identite.required' => 'Le numéro de pièce d’identité est obligatoire.',
+            'recto.required' => 'Veuillez téléverser le recto de la pièce d’identité pour la vérification OCR.',
+            'recto.mimes' => 'Le document recto doit être au format JPG, JPEG, PNG ou PDF.',
+            'verso.mimes' => 'Le document verso doit être au format JPG, JPEG, PNG ou PDF.',
         ]);
 
         $statutCode = $data['statut'] ?? 'actif';
@@ -280,33 +316,144 @@ class MembersController extends Controller
             ]);
         }
 
-        $member = members::create([
-            'association_id' => $assocId,
-            'nom' => $data['nom'],
-            'prenom' => $data['prenom'],
-            'email' => $data['email'],
-            'telephone' => $telephone,
-            'pays_residence' => $data['pays_residence'] ?? null,
-            'adresse' => $data['adresse'],
-            'date_adhesion' => $data['date_adhesion'],
-            'statut' => in_array($statutCode, ['actif', 'desactive']) ? $statutCode : 'actif',
-            'statut_id' => $data['statut_id'] ?? null,
-            'categorie_membre_id' => $data['categorie_membre_id'] ?? null,
-            'type_piece_identite' => $data['type_piece_identite'] ?? null,
-            'numero_piece_identite' => $data['numero_piece_identite'] ?? null,
-            'user_id' => Auth::id(),
-        ]);
+        $ocrResult = null;
+        $tmpRecto = null;
+        $tmpVerso = null;
+        $typePieceModel = ! empty($data['type_piece_identite'])
+            ? $this->typesPiecesDisponibles($assocId)->firstWhere('code_piece', $data['type_piece_identite'])
+            : null;
 
-        // Création automatique du compte d'accès pour l'espace membre
-        $memberAccount = MemberAccount::create([
-            'member_id' => $member->id,
-            'login' => $member->email,
-            'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
-            'actif' => true,
-            'force_password_change' => true,
-            'mfa_enabled' => true,
-        ]);
-        $temporaryPasswords->issue($memberAccount);
+        if ($requireOcrOnCreate || $hasDocumentUpload) {
+            if (! $request->hasFile('recto')) {
+                throw ValidationException::withMessages([
+                    'recto' => 'Veuillez téléverser le recto de la pièce d’identité.',
+                ]);
+            }
+            if (empty($data['type_piece_identite']) || empty($data['numero_piece_identite'])) {
+                throw ValidationException::withMessages([
+                    'numero_piece_identite' => 'Le type et le numéro de pièce d’identité sont requis pour la vérification OCR.',
+                ]);
+            }
+            if ($verification->requiresVerso($data['type_piece_identite']) && ! $request->hasFile('verso')) {
+                throw ValidationException::withMessages([
+                    'verso' => 'Le verso du document est obligatoire pour ce type de pièce.',
+                ]);
+            }
+
+            $tmpRecto = $verification->storeTemporary($request->file('recto'), (int) $assocId);
+            if ($request->hasFile('verso')) {
+                $tmpVerso = $verification->storeTemporary($request->file('verso'), (int) $assocId);
+            }
+
+            try {
+                $ocrResult = $verification->verify($tmpRecto, $tmpVerso, [
+                    'nom' => $data['nom'],
+                    'prenom' => $data['prenom'],
+                    'numero_piece' => $data['numero_piece_identite'],
+                    'code_piece' => $data['type_piece_identite'],
+                    'nom_piece' => $typePieceModel?->nom_piece,
+                ]);
+            } catch (OcrUnavailableException $e) {
+                $verification->cleanup([$tmpRecto, $tmpVerso]);
+
+                throw ValidationException::withMessages([
+                    'recto' => $e->getMessage(),
+                ]);
+            }
+
+            if ($ocrResult['status'] !== MemberIdentityVerificationService::STATUS_CONFIRMEE) {
+                $verification->cleanup([$tmpRecto, $tmpVerso]);
+
+                throw ValidationException::withMessages(
+                    ! empty($ocrResult['mismatches']) ? $ocrResult['mismatches'] : ['recto' => $ocrResult['message']]
+                );
+            }
+        }
+
+        $emailNormalized = strtolower(trim($data['email']));
+        $existingAccount = MemberAccount::whereRaw('LOWER(login) = ?', [$emailNormalized])->exists();
+        $createdAccount = null;
+
+        $member = DB::transaction(function () use (
+            $data,
+            $assocId,
+            $telephone,
+            $statutCode,
+            $ocrResult,
+            $tmpRecto,
+            $tmpVerso,
+            $typePieceModel,
+            $verification,
+            $existingAccount,
+            $emailNormalized,
+            &$createdAccount
+        ) {
+            $member = members::create([
+                'association_id' => $assocId,
+                'nom' => $data['nom'],
+                'prenom' => $data['prenom'],
+                'email' => $emailNormalized,
+                'telephone' => $telephone,
+                'pays_residence' => $data['pays_residence'] ?? null,
+                'adresse' => $data['adresse'],
+                'date_adhesion' => $data['date_adhesion'],
+                'statut' => in_array($statutCode, ['actif', 'desactive']) ? $statutCode : 'actif',
+                'statut_id' => $data['statut_id'] ?? null,
+                'categorie_membre_id' => $data['categorie_membre_id'] ?? null,
+                'type_piece_identite' => $data['type_piece_identite'] ?? null,
+                'numero_piece_identite' => $data['numero_piece_identite'] ?? null,
+                'verification_documentaire_statut' => $ocrResult
+                    ? MemberIdentityVerificationService::STATUS_CONFIRMEE
+                    : null,
+                'user_id' => Auth::id(),
+                'en_attente_rattachement' => $existingAccount,
+            ]);
+
+            if ($ocrResult && $tmpRecto) {
+                $rectoPath = $verification->promoteToPermanent($tmpRecto, (int) $assocId, (int) $member->id, 'recto');
+                $versoPath = $tmpVerso
+                    ? $verification->promoteToPermanent($tmpVerso, (int) $assocId, (int) $member->id, 'verso')
+                    : null;
+
+                MemberIdentityDocument::create([
+                    'member_id' => $member->id,
+                    'association_id' => $assocId,
+                    'type_piece_identite_id' => $typePieceModel?->id,
+                    'code_piece_declare' => $data['type_piece_identite'] ?? null,
+                    'numero_piece' => $data['numero_piece_identite'] ?? null,
+                    'recto_path' => $rectoPath,
+                    'verso_path' => $versoPath,
+                    'verification_status' => MemberIdentityVerificationService::STATUS_CONFIRMEE,
+                    'ocr_result' => $ocrResult['summary'],
+                    'verified_at' => now(),
+                    'verified_by' => Auth::id(),
+                ]);
+            }
+
+            if (! $existingAccount) {
+                $createdAccount = MemberAccount::create([
+                    'member_id' => $member->id,
+                    'login' => $member->email,
+                    'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
+                    'actif' => true,
+                    'force_password_change' => true,
+                    'mfa_enabled' => true,
+                ]);
+            }
+
+            return $member;
+        });
+
+        // L'envoi d'email intervient uniquement après validation de la création en base.
+        $emailSent = false;
+        if ($createdAccount) {
+            try {
+                $temporaryPasswords->issue($createdAccount);
+                $emailSent = true;
+            } catch (\Throwable) {
+                $emailSent = false;
+            }
+        }
 
         // Journal d'audit
         AuditLog::create([
@@ -315,9 +462,19 @@ class MembersController extends Controller
             'action' => 'creation_membre',
             'model_type' => 'Member',
             'model_id' => $member->id,
-            'nouvelles_valeurs' => $member->toArray(),
+            'nouvelles_valeurs' => [
+                'nom' => $member->nom,
+                'prenom' => $member->prenom,
+                'email' => $member->email,
+                'verification_documentaire_statut' => $member->verification_documentaire_statut,
+                'email_envoye' => $emailSent,
+            ],
             'ip_address' => $request->ip(),
         ]);
+
+        $successMessage = $ocrResult
+            ? 'Membre créé avec succès. Les informations correspondent au document fourni.'
+            : 'Membre créé avec succès.';
 
         if ($request->wantsJson()) {
             $member->load(['categorieModel' => fn ($q) => $q->withoutGlobalScopes()]);
@@ -325,11 +482,12 @@ class MembersController extends Controller
             return response()->json([
                 'success' => true,
                 'member' => $member,
-                'message' => 'Membre créé avec succès.',
+                'message' => $successMessage,
+                'email_envoye' => $emailSent,
             ]);
         }
 
-        return redirect()->route('members.index')->with('success', 'Membre créé avec succès.');
+        return redirect()->route('members.index')->with('success', $successMessage);
     }
 
     /**
@@ -363,12 +521,33 @@ class MembersController extends Controller
         $statuts = $this->statutsDisponibles($assocId);
         $categories = $this->categoriesDisponibles($assocId);
         $typesPieces = $this->typesPiecesDisponibles($assocId);
+        $user = Auth::user();
+        $canViewDocs = $user && method_exists($user, 'hasPermission')
+            && ($user->hasPermission('membres.documents.voir') || $user->hasPermission('plateforme.documents.voir') || $user->isSuperAdmin() || $user->isGestionnaire());
+
+        $documents = $member->identityDocuments()
+            ->get(['id', 'code_piece_declare', 'numero_piece', 'verification_status', 'ocr_result', 'verified_at', 'recto_path', 'verso_path', 'created_at'])
+            ->map(fn (MemberIdentityDocument $doc) => [
+                'id' => $doc->id,
+                'code_piece_declare' => $doc->code_piece_declare,
+                'numero_piece' => $doc->numero_piece,
+                'verification_status' => $doc->verification_status,
+                'ocr_result' => $doc->ocr_result,
+                'verified_at' => $doc->verified_at?->toIso8601String(),
+                'has_recto' => $canViewDocs && ! empty($doc->recto_path),
+                'has_verso' => $canViewDocs && ! empty($doc->verso_path),
+                'recto_url' => ($canViewDocs && ! empty($doc->recto_path)) ? route('members.documents.download', [$member->id, $doc->id, 'recto']) : null,
+                'verso_url' => ($canViewDocs && ! empty($doc->verso_path)) ? route('members.documents.download', [$member->id, $doc->id, 'verso']) : null,
+                'created_at' => $doc->created_at?->toIso8601String(),
+            ]);
 
         return Inertia::render('Membres/Edit', [
             'member' => $member,
             'statuts' => $statuts,
             'categories' => $categories,
             'typesPieces' => $typesPieces,
+            'identityDocuments' => $documents,
+            'canViewDocuments' => $canViewDocs,
         ]);
     }
 
@@ -427,6 +606,19 @@ class MembersController extends Controller
         ) {
             throw ValidationException::withMessages([
                 'telephone' => 'Ce numéro de téléphone est déjà utilisé par un autre membre.',
+            ]);
+        }
+
+        $sensitiveChanged = (
+            trim((string) $data['nom']) !== trim((string) $member->nom)
+            || trim((string) $data['prenom']) !== trim((string) $member->prenom)
+            || trim((string) ($data['type_piece_identite'] ?? '')) !== trim((string) ($member->type_piece_identite ?? ''))
+            || trim((string) ($data['numero_piece_identite'] ?? '')) !== trim((string) ($member->numero_piece_identite ?? ''))
+        );
+
+        if ($sensitiveChanged && $member->verification_documentaire_statut === MemberIdentityVerificationService::STATUS_CONFIRMEE) {
+            throw ValidationException::withMessages([
+                'nom' => 'La modification du nom, prénom, type ou numéro de pièce exige une nouvelle vérification documentaire OCR depuis la section « Pièce d’identité & Vérification OCR ».',
             ]);
         }
 
@@ -1190,28 +1382,18 @@ class MembersController extends Controller
                 'categorie_membre_id' => $categorieId,
                 'type_piece_identite' => $typePieceCode,
                 'numero_piece_identite' => $numeroPiece !== '' ? $numeroPiece : null,
+                // Fiche administrative provisoire : pas de compte actif ni d'email avant vérification OCR
+                'verification_documentaire_statut' => MemberIdentityVerificationService::STATUS_EN_ATTENTE,
             ]);
-
-            $login = trim((string) ($member->email ?: $member->telephone));
-            if (filter_var($member->email, FILTER_VALIDATE_EMAIL)
-                && ! MemberAccount::where('login', $login)->exists()
-            ) {
-                $memberAccount = MemberAccount::create([
-                    'member_id' => $member->id,
-                    'login' => $login,
-                    'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
-                    'actif' => true,
-                    'mfa_enabled' => true,
-                    'force_password_change' => true,
-                ]);
-                $temporaryPasswords->issue($memberAccount);
-            }
 
             $imported++;
         }
 
         $details = [];
         $details[] = "{$imported} membre(s) créé(s)";
+        if ($imported > 0) {
+            $details[] = "{$imported} en attente de vérification documentaire (compte personnel non activé, aucun mot de passe envoyé)";
+        }
         if ($ignoredFileDuplicates > 0) {
             $details[] = "{$ignoredFileDuplicates} doublon(s) dans le fichier (enregistré une seule fois)";
         }
@@ -1270,5 +1452,233 @@ class MembersController extends Controller
             : 'success';
 
         return redirect()->back()->with($flashType, $message);
+    }
+
+    /**
+     * Vérifier (ou remplacer) la pièce d'identité d'un membre existant
+     * (notamment après un import Excel provisoire).
+     */
+    public function verifyDocument(
+        Request $request,
+        members $member,
+        MemberIdentityVerificationService $verification,
+        TemporaryPasswordService $temporaryPasswords
+    ) {
+        $user = Auth::guard('web')->user() ?? $request->user();
+        $canVerify = $user && method_exists($user, 'hasPermission') && (
+            $user->hasPermission('membres.documents.verifier')
+            || $user->hasPermission('modifier_membre')
+            || $user->isGestionnaire()
+            || $user->isSuperAdmin()
+        );
+        if (! $canVerify) {
+            abort(403, 'Action non autorisée : permission de vérification documentaire requise.');
+        }
+
+        $assocId = $this->associationIdCourante();
+        if ($assocId !== null && (int) $member->association_id !== (int) $assocId) {
+            abort(403, 'Ce membre appartient à une autre association.');
+        }
+
+        $maxKb = (int) config('ocr.max_file_size_kb', 5120);
+        $allowedExt = implode(',', (array) config('ocr.allowed_extensions', ['jpg', 'jpeg', 'png', 'pdf']));
+
+        $data = $request->validate([
+            'nom' => 'nullable|string|max:100',
+            'prenom' => 'nullable|string|max:100',
+            'type_piece_identite' => 'required|string|max:60',
+            'numero_piece_identite' => 'required|string|max:120',
+            'recto' => ['required', 'file', "mimes:{$allowedExt}", "max:{$maxKb}"],
+            'verso' => ['nullable', 'file', "mimes:{$allowedExt}", "max:{$maxKb}"],
+        ], [
+            'recto.required' => 'Veuillez téléverser le recto de la pièce d’identité.',
+            'type_piece_identite.required' => 'Le type de pièce d’identité est obligatoire.',
+            'numero_piece_identite.required' => 'Le numéro de pièce d’identité est obligatoire.',
+        ]);
+
+        if ($verification->requiresVerso($data['type_piece_identite']) && ! $request->hasFile('verso')) {
+            throw ValidationException::withMessages([
+                'verso' => 'Le verso du document est obligatoire pour ce type de pièce.',
+            ]);
+        }
+
+        $nomDeclare = trim((string) ($data['nom'] ?? $member->nom));
+        $prenomDeclare = trim((string) ($data['prenom'] ?? $member->prenom));
+        $typePieceModel = $this->typesPiecesDisponibles((int) $member->association_id)
+            ->firstWhere('code_piece', $data['type_piece_identite']);
+
+        $tmpRecto = $verification->storeTemporary($request->file('recto'), (int) $member->association_id);
+        $tmpVerso = $request->hasFile('verso')
+            ? $verification->storeTemporary($request->file('verso'), (int) $member->association_id)
+            : null;
+
+        try {
+            $ocrResult = $verification->verify($tmpRecto, $tmpVerso, [
+                'nom' => $nomDeclare,
+                'prenom' => $prenomDeclare,
+                'numero_piece' => $data['numero_piece_identite'],
+                'code_piece' => $data['type_piece_identite'],
+                'nom_piece' => $typePieceModel?->nom_piece,
+            ]);
+        } catch (OcrUnavailableException $e) {
+            $verification->cleanup([$tmpRecto, $tmpVerso]);
+
+            return back()->withErrors(['recto' => $e->getMessage()]);
+        }
+
+        if ($ocrResult['status'] !== MemberIdentityVerificationService::STATUS_CONFIRMEE) {
+            $verification->cleanup([$tmpRecto, $tmpVerso]);
+
+            // Conserver la fiche provisoire et enregistrer le statut d'échec/illisible
+            $member->update([
+                'verification_documentaire_statut' => $ocrResult['status'],
+            ]);
+
+            MemberIdentityDocument::create([
+                'member_id' => $member->id,
+                'association_id' => $member->association_id,
+                'type_piece_identite_id' => $typePieceModel?->id,
+                'code_piece_declare' => $data['type_piece_identite'],
+                'numero_piece' => $data['numero_piece_identite'],
+                'verification_status' => $ocrResult['status'],
+                'ocr_result' => $ocrResult['summary'],
+                'verified_at' => now(),
+                'verified_by' => Auth::id(),
+            ]);
+
+            return back()->withErrors(
+                ! empty($ocrResult['mismatches']) ? $ocrResult['mismatches'] : ['recto' => $ocrResult['message']]
+            );
+        }
+
+        $createdAccount = null;
+        DB::transaction(function () use (
+            $member,
+            $data,
+            $nomDeclare,
+            $prenomDeclare,
+            $typePieceModel,
+            $tmpRecto,
+            $tmpVerso,
+            $ocrResult,
+            $verification,
+            &$createdAccount
+        ) {
+            $rectoPath = $verification->promoteToPermanent($tmpRecto, (int) $member->association_id, (int) $member->id, 'recto');
+            $versoPath = $tmpVerso
+                ? $verification->promoteToPermanent($tmpVerso, (int) $member->association_id, (int) $member->id, 'verso')
+                : null;
+
+            $member->update([
+                'nom' => $nomDeclare,
+                'prenom' => $prenomDeclare,
+                'type_piece_identite' => $data['type_piece_identite'],
+                'numero_piece_identite' => $data['numero_piece_identite'],
+                'verification_documentaire_statut' => MemberIdentityVerificationService::STATUS_CONFIRMEE,
+            ]);
+
+            MemberIdentityDocument::create([
+                'member_id' => $member->id,
+                'association_id' => $member->association_id,
+                'type_piece_identite_id' => $typePieceModel?->id,
+                'code_piece_declare' => $data['type_piece_identite'],
+                'numero_piece' => $data['numero_piece_identite'],
+                'recto_path' => $rectoPath,
+                'verso_path' => $versoPath,
+                'verification_status' => MemberIdentityVerificationService::STATUS_CONFIRMEE,
+                'ocr_result' => $ocrResult['summary'],
+                'verified_at' => now(),
+                'verified_by' => Auth::id(),
+            ]);
+
+            $email = strtolower(trim((string) $member->email));
+            if (filter_var($email, FILTER_VALIDATE_EMAIL)
+                && ! MemberAccount::where('member_id', $member->id)->exists()
+                && ! MemberAccount::whereRaw('LOWER(login) = ?', [$email])->exists()
+            ) {
+                $createdAccount = MemberAccount::create([
+                    'member_id' => $member->id,
+                    'login' => $email,
+                    'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
+                    'actif' => true,
+                    'force_password_change' => true,
+                    'mfa_enabled' => true,
+                ]);
+            }
+        });
+
+        $emailSent = false;
+        if ($createdAccount) {
+            try {
+                $temporaryPasswords->issue($createdAccount);
+                $emailSent = true;
+            } catch (\Throwable) {
+                $emailSent = false;
+            }
+        }
+
+        AuditLog::create([
+            'association_id' => $member->association_id,
+            'user_id' => Auth::id(),
+            'action' => 'verification_documentaire_membre',
+            'model_type' => 'members',
+            'model_id' => $member->id,
+            'nouvelles_valeurs' => [
+                'statut' => MemberIdentityVerificationService::STATUS_CONFIRMEE,
+                'code_piece' => $data['type_piece_identite'],
+                'email_envoye' => $emailSent,
+            ],
+            'ip_address' => $request->ip(),
+        ]);
+
+        return back()->with('success', 'Correspondance documentaire confirmée. Les informations correspondent au document fourni.');
+    }
+
+    /**
+     * Téléchargement / prévisualisation privée sécurisée d'une pièce d'identité.
+     */
+    public function downloadDocument(Request $request, members $member, MemberIdentityDocument $document, string $side)
+    {
+        $user = Auth::guard('web')->user() ?? $request->user();
+        $canView = $user && method_exists($user, 'hasPermission') && (
+            $user->hasPermission('membres.documents.voir')
+            || $user->hasPermission('plateforme.documents.voir')
+            || $user->isSuperAdmin()
+            || $user->isGestionnaire()
+        );
+        if (! $canView) {
+            abort(403, 'Accès non autorisé aux documents d’identité.');
+        }
+
+        if ((int) $document->member_id !== (int) $member->id) {
+            abort(404);
+        }
+
+        $assocId = $this->associationIdCourante();
+        if (! $user->isSuperAdmin() && $assocId !== null && (int) $document->association_id !== (int) $assocId) {
+            abort(403, 'Ce document appartient à une autre association.');
+        }
+
+        $path = $side === 'verso' ? $document->verso_path : $document->recto_path;
+        $disk = Storage::disk((string) config('ocr.disk', 'local'));
+
+        if (! $path || ! $disk->exists($path)) {
+            abort(404, 'Document introuvable.');
+        }
+
+        AuditLog::create([
+            'association_id' => $document->association_id,
+            'user_id' => Auth::id(),
+            'action' => 'consultation_document_identite',
+            'model_type' => 'MemberIdentityDocument',
+            'model_id' => $document->id,
+            'nouvelles_valeurs' => [
+                'member_id' => $member->id,
+                'face' => $side,
+            ],
+            'ip_address' => $request->ip(),
+        ]);
+
+        return $disk->response($path);
     }
 }

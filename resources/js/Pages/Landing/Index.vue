@@ -643,7 +643,7 @@ const featureTabs = [
         description: 'Votre association dispose de ses propres rôles, permissions granulaires, devises autorisées et d\'un journal d\'audit complet de chaque opération.',
         points: [
             'Isolation stricte des membres, utilisateurs, cycles et paiements par association',
-            'Gestion fine des rôles et permissions par l\'administrateur local',
+            'Gestion fine des rôles et permissions par le gestionnaire local',
             'Support multi-devises par cycle et suivi complet dans le journal d\'audit',
         ],
     },
@@ -685,9 +685,9 @@ const workflowSteps = [
     },
     {
         num: '03',
-        title: 'Administrateur',
-        summary: 'Créez le compte du premier administrateur principal avec un mot de passe haute sécurité.',
-        detail: 'Le rôle Administrateur est attribué automatiquement pour piloter votre association.',
+        title: 'Gestionnaire',
+        summary: 'Créez le compte du premier gestionnaire avec un mot de passe haute sécurité.',
+        detail: 'Le rôle Gestionnaire est attribué automatiquement pour piloter votre association.',
     },
     {
         num: '04',

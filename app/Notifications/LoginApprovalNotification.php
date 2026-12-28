@@ -2,6 +2,7 @@
 
 namespace App\Notifications;
 
+use App\Services\PlatformSecuritySettingsService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -27,8 +28,25 @@ class LoginApprovalNotification extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
+        $settings = app(PlatformSecuritySettingsService::class);
+        $modele = $settings->modele('mfa_login_approval');
+        $rendu = $settings->rendreModele('mfa_login_approval', [
+            'nom' => $this->accountName,
+            'email' => $this->accountEmail,
+            'ip' => $this->ipAddress ?: 'non disponible',
+            'date' => $this->requestedAt,
+            'url_approbation' => $this->approveUrl,
+            'url_refus' => $this->denyUrl,
+        ]);
+
+        if ($modele['personnalise']) {
+            return (new MailMessage)
+                ->subject($rendu['sujet'])
+                ->line($rendu['corps']);
+        }
+
         return (new MailMessage)
-            ->subject('Confirmez votre tentative de connexion - Tontine')
+            ->subject($rendu['sujet'])
             ->markdown('emails.mfa-login-approval', [
                 'accountName' => $this->accountName,
                 'accountEmail' => $this->accountEmail,

@@ -3,19 +3,21 @@
 use App\Http\Controllers\AccountSecurityController;
 use App\Http\Controllers\IdentitySpaceController;
 use App\Http\Controllers\PasswordResetController;
+use App\Http\Controllers\PlatformConsultationController;
+use App\Http\Controllers\PlatformSecuritySettingsController;
 use App\Http\Controllers\PublicController;
 use App\Http\Controllers\user;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Modules\Abonnement\Http\Controllers\AbonnementController;
-use Modules\Gestionnaire\Http\Controllers\AssociationAdminController;
-use Modules\Gestionnaire\Http\Controllers\NotificationController;
-use Modules\Gestionnaire\Http\Controllers\ParametrePenaliteController;
-use Modules\Gestionnaire\Http\Controllers\PlatformAdminController;
 use Modules\Association\Http\Controllers\AssociationRegistrationController;
 use Modules\Cotisation\Http\Controllers\OnlinePaymentController;
 use Modules\Cotisation\Http\Controllers\PaiementController;
 use Modules\Cycle\Http\Controllers\CycleController;
+use Modules\Gestionnaire\Http\Controllers\AssociationAdminController;
+use Modules\Gestionnaire\Http\Controllers\NotificationController;
+use Modules\Gestionnaire\Http\Controllers\ParametrePenaliteController;
+use Modules\Gestionnaire\Http\Controllers\PlatformAdminController;
 use Modules\Members\Http\Controllers\MembrePortalController;
 
 /*
@@ -123,6 +125,10 @@ Route::prefix('membre')->middleware(['web', 'auth:member'])->group(function () {
     Route::post('/profil', [MembrePortalController::class, 'updateProfil'])->name('membre.profil.update');
     Route::post('/profil/password', [MembrePortalController::class, 'updatePassword'])->name('membre.profil.password');
     Route::post('/profil/mfa', [AccountSecurityController::class, 'updateMfaPreference'])->name('membre.profil.mfa');
+    Route::post('/profil/documents-identite', [MembrePortalController::class, 'uploadIdentityDocument'])->name('membre.profil.documents.upload');
+    Route::get('/profil/documents-identite/{document}/{side}', [MembrePortalController::class, 'downloadIdentityDocument'])
+        ->whereIn('side', ['recto', 'verso'])
+        ->name('membre.profil.documents.download');
 });
 
 // Retour & simulation passerelle en ligne (CinetPay)
@@ -186,8 +192,15 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::post('/super-admins/{user}/toggle', [PlatformAdminController::class, 'toggleSuperAdmin'])->name('superadmin.super-admins.toggle');
     Route::post('/super-admins/{user}/supprimer', [PlatformAdminController::class, 'destroySuperAdmin'])->name('superadmin.super-admins.destroy');
     Route::post('/super-admins/{user}/restaurer', [PlatformAdminController::class, 'restoreSuperAdmin'])->name('superadmin.super-admins.restore');
+    Route::get('/platform-admins', [PlatformAdminController::class, 'platformAdmins'])->name('superadmin.platform-admins');
     Route::post('/platform-admins', [PlatformAdminController::class, 'storePlatformAdmin'])->name('superadmin.platform-admins.store');
+    Route::get('/platform-admins/{user}/permissions', [PlatformAdminController::class, 'platformAdminPermissions'])->name('superadmin.platform-admins.permissions');
     Route::post('/platform-admins/{user}/permissions', [PlatformAdminController::class, 'updatePlatformAdminPermission'])->name('superadmin.platform-admins.permissions.update');
+    Route::post('/platform-admins/{user}/permissions/groupe', [PlatformAdminController::class, 'updatePlatformAdminPermissionsBulk'])->name('superadmin.platform-admins.permissions.groupe');
+    Route::post('/platform-admins/{user}', [PlatformAdminController::class, 'updatePlatformAdmin'])->name('superadmin.platform-admins.update');
+    Route::post('/platform-admins/{user}/toggle', [PlatformAdminController::class, 'togglePlatformAdmin'])->name('superadmin.platform-admins.toggle');
+    Route::post('/platform-admins/{user}/supprimer', [PlatformAdminController::class, 'destroyPlatformAdmin'])->name('superadmin.platform-admins.destroy');
+    Route::post('/platform-admins/{user}/restaurer', [PlatformAdminController::class, 'restorePlatformAdmin'])->name('superadmin.platform-admins.restore');
     Route::get('/types-pieces', [PlatformAdminController::class, 'typesPieces'])->name('superadmin.types-pieces');
     Route::post('/types-pieces', [PlatformAdminController::class, 'storeTypePiece'])->name('superadmin.types-pieces.store');
     Route::post('/types-pieces/{id}', [PlatformAdminController::class, 'updateTypePiece'])->name('superadmin.types-pieces.update');
@@ -212,6 +225,19 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::post('/souscriptions/{souscription}/regenerer-cle', [PlatformAdminController::class, 'regenererCleSouscription'])->name('superadmin.souscriptions.regenerer');
     Route::post('/souscriptions/{souscription}/revoquer-cle', [PlatformAdminController::class, 'revoquerCleSouscription'])->name('superadmin.souscriptions.revoquer');
     Route::get('/audit-logs', [PlatformAdminController::class, 'auditLogs'])->name('superadmin.audit-logs');
+
+    // Supervision consultative et configuration de securite (Super Admin).
+    Route::get('/cautions-penalites', [PlatformConsultationController::class, 'cautionsPenalites'])->name('superadmin.cautions-penalites');
+    Route::get('/historique-interventions', [PlatformConsultationController::class, 'historiqueInterventions'])->name('superadmin.historique-interventions');
+    Route::get('/restrictions-securite', [PlatformConsultationController::class, 'restrictionsSecurite'])->name('superadmin.restrictions-securite');
+
+    Route::get('/securite-comptes-emails', [PlatformSecuritySettingsController::class, 'index'])->name('superadmin.securite-comptes-emails');
+    Route::post('/securite-comptes-emails/durees', [PlatformSecuritySettingsController::class, 'updateDurations'])->name('superadmin.securite.durees.update');
+    Route::post('/securite-comptes-emails/modeles', [PlatformSecuritySettingsController::class, 'updateTemplate'])->name('superadmin.securite.modeles.update');
+    Route::post('/securite-comptes-emails/modeles/restaurer', [PlatformSecuritySettingsController::class, 'restoreTemplate'])->name('superadmin.securite.modeles.restaurer');
+    Route::post('/securite-comptes-emails/modeles/apercu', [PlatformSecuritySettingsController::class, 'previewTemplate'])->name('superadmin.securite.modeles.apercu');
+    Route::post('/securite-comptes-emails/envoi-actif', [PlatformSecuritySettingsController::class, 'updateEnvoiActif'])->name('superadmin.securite.envoi-actif.update');
+    Route::post('/securite-comptes-emails/test-email', [PlatformSecuritySettingsController::class, 'sendTestMail'])->name('superadmin.securite.test-email');
 });
 
 /*

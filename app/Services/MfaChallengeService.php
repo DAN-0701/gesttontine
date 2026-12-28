@@ -37,7 +37,9 @@ class MfaChallengeService
             'token_hash' => hash('sha256', $token),
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent() ? Str::limit($request->userAgent(), 500, '') : null,
-            'expires_at' => now()->addMinutes(10),
+            'expires_at' => now()->addMinutes(
+                app(PlatformSecuritySettingsService::class)->duree('mfa_challenge_ttl_minutes')
+            ),
         ]);
 
         $name = $account instanceof Users

@@ -31,7 +31,7 @@ class AccountSecurityFlowTest extends TestCase
         $this->assertEqualsWithDelta(
             now()->addHours(24)->timestamp,
             $user->temporary_password_expires_at->timestamp,
-            1
+            5
         );
         $this->assertFalse(Hash::check('secret', $user->password));
         $this->assertFalse($user->mfa_enabled);

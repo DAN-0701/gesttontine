@@ -21,6 +21,22 @@
 
             <!-- Tableau complet des pièces -->
             <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+                <div class="p-4 border-b border-gray-100 flex flex-col sm:flex-row gap-3">
+                    <div class="relative flex-1">
+                        <Search class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            v-model="search"
+                            type="text"
+                            placeholder="Rechercher par code, nom ou description..."
+                            class="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                    </div>
+                    <select v-model="statutFilter" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Tous les statuts</option>
+                        <option value="actif">Active</option>
+                        <option value="inactif">Désactivée</option>
+                    </select>
+                </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
@@ -33,7 +49,7 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
-                            <tr v-for="p in pieces" :key="p.id" class="hover:bg-gray-50/50">
+                            <tr v-for="p in filteredPieces" :key="p.id" class="hover:bg-gray-50/50">
                                 <td class="p-3.5 font-mono font-bold text-gray-900">{{ p.code_piece }}</td>
                                 <td class="p-3.5 font-semibold text-gray-900">{{ p.nom_piece }}</td>
                                 <td class="p-3.5 text-gray-500">{{ p.description || '—' }}</td>
@@ -63,7 +79,7 @@
                                     </button>
                                 </td>
                             </tr>
-                            <tr v-if="!pieces || pieces.length === 0">
+                            <tr v-if="filteredPieces.length === 0">
                                 <td colspan="5" class="p-8 text-center text-gray-400">
                                     Aucun type de pièce enregistré.
                                 </td>
@@ -157,12 +173,31 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useForm, router } from '@inertiajs/vue3'
+import { Search } from 'lucide-vue-next'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
+import { askConfirm, hasSuccessfulResponse } from '@/utils/confirm'
 
-defineProps({
+const props = defineProps({
     pieces: Array,
+})
+
+const search = ref('')
+const statutFilter = ref('all')
+
+const filteredPieces = computed(() => {
+    const q = search.value.trim().toLowerCase()
+    return (props.pieces || []).filter((p) => {
+        const matchText = !q
+            || (p.code_piece || '').toLowerCase().includes(q)
+            || (p.nom_piece || '').toLowerCase().includes(q)
+            || (p.description || '').toLowerCase().includes(q)
+        const matchStatut = statutFilter.value === 'all'
+            || (statutFilter.value === 'actif' && p.statut)
+            || (statutFilter.value === 'inactif' && !p.statut)
+        return matchText && matchStatut
+    })
 })
 
 const showModal = ref(false)
@@ -199,20 +234,40 @@ function submit() {
     const url = editingPiece.value
         ? `/super-admin/types-pieces/${editingPiece.value.id}`
         : '/super-admin/types-pieces'
+    const label = editingPiece.value ? 'Enregistrer les modifications ?' : 'Ajouter ce type de pièce de base ?'
 
-    form.post(url, {
-        preserveScroll: true,
-        onSuccess: () => {
-            form.reset()
-            editingPiece.value = null
-            showModal.value = false
+    askConfirm({
+        title: label,
+        message: editingPiece.value
+            ? `Le type de pièce « ${form.nom_piece} » sera mis à jour pour toutes les associations.`
+            : `Le type de pièce « ${form.nom_piece} » sera ajouté au référentiel de base de la plateforme.`,
+        confirmText: 'Enregistrer',
+        action: () => {
+            form.post(url, {
+                preserveScroll: true,
+                onSuccess: (page) => {
+                    if (hasSuccessfulResponse(page)) {
+                        form.reset()
+                        editingPiece.value = null
+                        showModal.value = false
+                    }
+                },
+            })
         },
     })
 }
 
 function toggleStatut(p) {
-    router.post(`/super-admin/types-pieces/${p.id}`, {
-        statut: !p.statut
-    }, { preserveScroll: true })
+    askConfirm({
+        title: p.statut ? 'Désactiver ce type de pièce ?' : 'Activer ce type de pièce ?',
+        message: `Voulez-vous vraiment ${p.statut ? 'désactiver' : 'activer'} le type de pièce « ${p.nom_piece} » ?`,
+        confirmText: p.statut ? 'Désactiver' : 'Activer',
+        isDanger: !!p.statut,
+        action: () => {
+            router.post(`/super-admin/types-pieces/${p.id}`, {
+                statut: !p.statut
+            }, { preserveScroll: true })
+        },
+    })
 }
 </script>

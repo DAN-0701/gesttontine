@@ -2,6 +2,7 @@
 
 namespace App\Notifications;
 
+use App\Services\PlatformSecuritySettingsService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -24,6 +25,19 @@ class IdentityConfirmationNotification extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
+        $settings = app(PlatformSecuritySettingsService::class);
+        if ($settings->modele('identity_confirmation')['personnalise']) {
+            $rendu = $settings->rendreModele('identity_confirmation', [
+                'message' => $this->message,
+                'libelle_action' => $this->actionLabel,
+                'lien_confirmation' => $this->actionUrl,
+            ]);
+
+            return (new MailMessage)
+                ->subject($rendu['sujet'])
+                ->line($rendu['corps']);
+        }
+
         return (new MailMessage)
             ->subject($this->subject)
             ->line($this->message)

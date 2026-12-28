@@ -28,7 +28,7 @@
                     <div class="flex-1 min-w-[16px] h-0.5 bg-gray-200"></div>
                     <div class="flex items-center gap-2 opacity-40 shrink-0">
                         <span class="w-8 h-8 rounded-full bg-gray-200 text-gray-700 flex items-center justify-center font-bold text-sm">3</span>
-                        <span class="text-xs sm:text-sm font-medium text-gray-600">Administrateur</span>
+                        <span class="text-xs sm:text-sm font-medium text-gray-600">Gestionnaire</span>
                     </div>
                     <div class="flex-1 min-w-[16px] h-0.5 bg-gray-200"></div>
                     <div class="flex items-center gap-2 opacity-40 shrink-0">

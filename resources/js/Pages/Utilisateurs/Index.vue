@@ -446,6 +446,62 @@
                             </select>
                         </div>
 
+                        <div v-if="permissionGroups.length > 0">
+                            <div class="flex items-center justify-between mb-1.5">
+                                <label class="block text-xs font-semibold text-gray-800">
+                                    Permissions individuelles (optionnel — {{ form.permission_ids.length }} sélectionnée(s))
+                                </label>
+                                <button
+                                    type="button"
+                                    @click="toggleAllPermissionGroups"
+                                    class="text-[10px] font-bold text-[#1B6B4A] hover:underline cursor-pointer"
+                                >
+                                    {{ permissionGroupsExpanded ? 'Tout replier' : 'Tout déplier' }}
+                                </button>
+                            </div>
+                            <div class="border border-gray-200 rounded-xl overflow-hidden max-h-56 overflow-y-auto">
+                                <div
+                                    v-for="group in permissionGroups"
+                                    :key="group.key"
+                                    class="border-b last:border-b-0 border-gray-100"
+                                >
+                                    <div class="px-3 py-2 bg-[#F5F5F0] flex items-center justify-between gap-2">
+                                        <button
+                                            type="button"
+                                            @click="togglePermissionGroup(group.key)"
+                                            class="flex items-center gap-1.5 text-xs font-bold text-gray-900 cursor-pointer text-left"
+                                        >
+                                            <ChevronDown :class="['w-3.5 h-3.5 text-gray-500 transition-transform', expandedPermissionGroups[group.key] !== false ? '' : '-rotate-90']" />
+                                            <span>{{ group.label }}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            @click="togglePermissionGroupSelection(group)"
+                                            class="text-[10px] font-bold text-[#1B6B4A] hover:underline cursor-pointer"
+                                        >
+                                            {{ isPermissionGroupFull(group) ? 'Retirer le groupe' : 'Sélectionner le groupe' }}
+                                        </button>
+                                    </div>
+                                    <div v-show="expandedPermissionGroups[group.key] !== false" class="px-3 py-2 space-y-1.5 bg-white">
+                                        <label
+                                            v-for="p in group.items"
+                                            :key="p.id"
+                                            class="flex items-center gap-2 text-xs text-gray-700 cursor-pointer"
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                :value="p.id"
+                                                v-model="form.permission_ids"
+                                                class="rounded border-gray-300 text-[#1B6B4A] focus:ring-[#1B6B4A] cursor-pointer"
+                                            />
+                                            <span>{{ p.description || p.nom }}</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                            <p v-if="form.errors.permission_ids" class="mt-1 text-xs text-red-600">{{ form.errors.permission_ids }}</p>
+                        </div>
+
                         <div class="flex items-center gap-3 pt-3 border-t border-gray-100">
                             <button
                                 type="submit"
@@ -537,11 +593,13 @@ import { ref, computed } from 'vue'
 import { Link, router, useForm, usePage } from '@inertiajs/vue3'
 import {
     Users, UserPlus, Search, Shield, ShieldCheck, SlidersHorizontal,
-    Calendar, Clock, CheckCircle2, Plus, Save, X, Eye, EyeOff
+    Calendar, Clock, CheckCircle2, Plus, Save, X, Eye, EyeOff, ChevronDown
 } from 'lucide-vue-next'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import Pagination from '@/Components/Pagination.vue'
 import { statutStyle, statutLabel } from '@/utils/statut'
+import { groupPermissionsList } from '@/utils/permissions'
+import { askConfirm, hasSuccessfulResponse } from '@/utils/confirm'
 
 const page = usePage()
 
@@ -554,6 +612,10 @@ const props = defineProps({
         default: () => [],
     },
     membres: Array,
+    permissions: {
+        type: Array,
+        default: () => [],
+    },
 })
 
 const usersPagination = computed(() => Array.isArray(props.users) ? null : props.users)
@@ -564,39 +626,29 @@ const showRoleModal = ref(false)
 const selectedUser = ref(null)
 const showStatutModal = ref(false)
 const statutEnEdition = ref(null)
+const expandedPermissionGroups = ref({})
+const permissionGroupsExpanded = ref(false)
 
 const can = (permission) => {
     const user = page.props.auth?.user
     if (!user) return false
-    if (user.is_association_admin || user.is_super_admin) return true
+    if (user.is_super_admin) return true
     return !!user.permissions?.[permission]
 }
+
+const permissionGroups = computed(() => groupPermissionsList(props.permissions || []))
 
 const searchQuery = ref('')
 const roleFilter = ref('')
 const statutFilter = ref('')
 
-const canCreateUser = computed(() => {
-    if (page.props.auth?.user?.permissions) {
-        return !!page.props.auth.user.permissions.creer_utilisateur
-    }
-    const role = page.props.auth?.user?.role
-    return role === 'administrateur' || role === 'gestionnaire' || page.props.auth?.user?.is_association_admin
-})
+const canCreateUser = computed(() => can('creer_utilisateur'))
 
 const currentUserId = computed(() => page.props.auth?.user?.id ?? null)
 
-const isAdmin = computed(() => {
-    return page.props.auth?.user?.role === 'administrateur' || page.props.auth?.user?.is_association_admin || page.props.auth?.user?.is_super_admin
-})
+const isAdmin = computed(() => can('gerer_roles'))
 
-const canManageUsers = computed(() => {
-    const perms = page.props.auth?.user?.permissions
-    if (perms) {
-        return !!(perms.modifier_utilisateur || perms.gerer_roles)
-    }
-    return isAdmin.value
-})
+const canManageUsers = computed(() => can('modifier_utilisateur') || can('gerer_roles'))
 
 const statutsQuickList = computed(() => {
     return props.statutsUsersActifs && props.statutsUsersActifs.length > 0
@@ -654,7 +706,39 @@ const form = useForm({
     email: '',
     role_id: rolesList.value.length > 0 ? rolesList.value[0].id : null,
     statut_id: null,
+    permission_ids: [],
 })
+
+function togglePermissionGroup(key) {
+    expandedPermissionGroups.value[key] = expandedPermissionGroups.value[key] === false
+}
+
+function toggleAllPermissionGroups() {
+    permissionGroupsExpanded.value = !permissionGroupsExpanded.value
+    const next = {}
+    for (const group of permissionGroups.value) {
+        next[group.key] = permissionGroupsExpanded.value
+    }
+    expandedPermissionGroups.value = next
+}
+
+function isPermissionGroupFull(group) {
+    const selected = new Set(form.permission_ids.map(Number))
+    return group.items.length > 0 && group.items.every((p) => selected.has(Number(p.id)))
+}
+
+function togglePermissionGroupSelection(group) {
+    const groupIds = group.items.map((p) => Number(p.id))
+    const selected = new Set(form.permission_ids.map(Number))
+    if (isPermissionGroupFull(group)) {
+        form.permission_ids = Array.from(selected).filter((id) => !groupIds.includes(id))
+    } else {
+        for (const id of groupIds) {
+            selected.add(id)
+        }
+        form.permission_ids = Array.from(selected)
+    }
+}
 
 const roleAssignForm = useForm({
     role_id: null,
@@ -673,15 +757,25 @@ function updateRole(u, event) {
     if (u.id === currentUserId.value) return
     const roleId = Number(event.target.value)
     if (!roleId || roleId === u.role_id) return
+    const role = rolesList.value.find((r) => Number(r.id) === roleId)
 
-    router.post(`/utilisateurs/${u.id}/role`, {
-        role_id: roleId,
-        statut_id: u.statut_id ?? null,
-    }, {
-        preserveScroll: true,
-        onError: () => {
-            // On remet l'ancienne valeur en cas d'erreur de validation.
+    askConfirm({
+        title: 'Modifier le rôle de cet utilisateur ?',
+        message: `Le rôle de ${u.name} passera de « ${u.role} » à « ${role?.nom || roleId} ».`,
+        confirmText: 'Modifier',
+        onCancel: () => {
             event.target.value = u.role_id
+        },
+        action: () => {
+            router.post(`/utilisateurs/${u.id}/role`, {
+                role_id: roleId,
+                statut_id: u.statut_id ?? null,
+            }, {
+                preserveScroll: true,
+                onError: () => {
+                    event.target.value = u.role_id
+                },
+            })
         },
     })
 }
@@ -693,11 +787,22 @@ function updateStatut(u, event) {
     if (u.id === currentUserId.value) return
     const statutId = Number(event.target.value)
     if (!statutId || statutId === u.statut_id) return
+    const statut = statutsQuickList.value.find((s) => Number(s.id) === statutId)
 
-    router.post(`/utilisateurs/${u.id}/statut`, { statut_id: statutId }, {
-        preserveScroll: true,
-        onError: () => {
+    askConfirm({
+        title: 'Modifier le statut de cet utilisateur ?',
+        message: `Le statut de ${u.name} sera changé en « ${statut?.description_statut || statut?.code_statut || statutId} ».`,
+        confirmText: 'Modifier',
+        onCancel: () => {
             event.target.value = u.statut_id ?? ''
+        },
+        action: () => {
+            router.post(`/utilisateurs/${u.id}/statut`, { statut_id: statutId }, {
+                preserveScroll: true,
+                onError: () => {
+                    event.target.value = u.statut_id ?? ''
+                },
+            })
         },
     })
 }
@@ -711,21 +816,40 @@ function openRoleModal(u) {
 
 function submitRoleAssignment() {
     if (!selectedUser.value) return
-    roleAssignForm.post(`/utilisateurs/${selectedUser.value.id}/role`, {
-        preserveScroll: true,
-        onSuccess: () => {
-            showRoleModal.value = false
-            selectedUser.value = null
+    const role = rolesList.value.find((r) => Number(r.id) === Number(roleAssignForm.role_id))
+    askConfirm({
+        title: 'Enregistrer l’attribution du rôle ?',
+        message: `Le rôle de ${selectedUser.value.name} sera modifié${role ? ` en « ${role.nom} »` : ''}.`,
+        confirmText: 'Enregistrer',
+        action: () => {
+            roleAssignForm.post(`/utilisateurs/${selectedUser.value.id}/role`, {
+                preserveScroll: true,
+                onSuccess: (page) => {
+                    if (hasSuccessfulResponse(page)) {
+                        showRoleModal.value = false
+                        selectedUser.value = null
+                    }
+                },
+            })
         },
     })
 }
 
 function submit() {
-    form.post('/utilisateurs', {
-        onSuccess: () => {
-            form.reset()
-            showCreateModal.value = false
-        }
+    askConfirm({
+        title: 'Créer cet utilisateur ?',
+        message: `Un mot de passe temporaire sera envoyé à ${form.email} pour le compte de ${form.name}.`,
+        confirmText: 'Créer',
+        action: () => {
+            form.post('/utilisateurs', {
+                onSuccess: (page) => {
+                    if (hasSuccessfulResponse(page)) {
+                        form.reset()
+                        showCreateModal.value = false
+                    }
+                },
+            })
+        },
     })
 }
 
@@ -752,19 +876,33 @@ function fermerStatutModal() {
 }
 
 function submitStatut() {
-    const options = {
-        preserveScroll: true,
-        onSuccess: () => fermerStatutModal(),
-    }
-
-    if (statutEnEdition.value) {
-        statutForm.post(`/administration/statuts-utilisateurs/${statutEnEdition.value.id}`, options)
-    } else {
-        statutForm.post('/administration/statuts-utilisateurs', options)
-    }
+    const url = statutEnEdition.value
+        ? `/administration/statuts-utilisateurs/${statutEnEdition.value.id}`
+        : '/administration/statuts-utilisateurs'
+    askConfirm({
+        title: statutEnEdition.value ? 'Enregistrer ce statut ?' : 'Ajouter ce statut ?',
+        message: `Le statut « ${statutForm.code_statut} » sera ${statutEnEdition.value ? 'mis à jour' : 'créé'} pour votre association.`,
+        confirmText: 'Enregistrer',
+        action: () => {
+            statutForm.post(url, {
+                preserveScroll: true,
+                onSuccess: (page) => {
+                    if (hasSuccessfulResponse(page)) {
+                        fermerStatutModal()
+                    }
+                },
+            })
+        },
+    })
 }
 
 function toggleStatutUser(s) {
-    router.post(`/administration/statuts-utilisateurs/${s.id}/toggle`, {}, { preserveScroll: true })
+    askConfirm({
+        title: s.actif ? 'Désactiver ce statut ?' : 'Activer ce statut ?',
+        message: `Voulez-vous vraiment ${s.actif ? 'désactiver' : 'activer'} le statut « ${s.description_statut || s.code_statut} » ?`,
+        confirmText: s.actif ? 'Désactiver' : 'Activer',
+        isDanger: !!s.actif,
+        action: () => router.post(`/administration/statuts-utilisateurs/${s.id}/toggle`, {}, { preserveScroll: true }),
+    })
 }
 </script>

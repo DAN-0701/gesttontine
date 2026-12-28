@@ -1,7 +1,7 @@
 <template>
     <div
         v-if="show"
-        class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in duration-150"
+        :class="['fixed inset-0 bg-black/50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in duration-150', overlayClass]"
         @click.self="cancel"
     >
         <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
@@ -74,6 +74,10 @@ defineProps({
     isDanger: {
         type: Boolean,
         default: false
+    },
+    overlayClass: {
+        type: String,
+        default: 'z-[110]'
     }
 })
 

@@ -28,7 +28,7 @@
                     <div class="flex-1 min-w-[16px] h-0.5 bg-[#1B6B4A]"></div>
                     <div class="flex items-center gap-2 shrink-0">
                         <span class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm">✓</span>
-                        <span class="text-xs sm:text-sm font-semibold text-gray-700">Administrateur</span>
+                        <span class="text-xs sm:text-sm font-semibold text-gray-700">Gestionnaire</span>
                     </div>
                     <div class="flex-1 min-w-[16px] h-0.5 bg-[#1B6B4A]"></div>
                     <div class="flex items-center gap-2 shrink-0">

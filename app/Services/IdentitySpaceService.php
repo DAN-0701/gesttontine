@@ -296,8 +296,15 @@ class IdentitySpaceService
             return;
         }
 
-        if ($identity->type === LoginIdentity::TYPE_USER
-            && $identity->model->isSuperAdmin()
+        $isPlatformOperator = $identity->type === LoginIdentity::TYPE_USER && (
+            $identity->model->isSuperAdmin()
+            || ($identity->model->isPlatformAdmin() && (
+                $identity->model->hasPermission('administrer_associations_plateforme')
+                || $identity->model->hasPermission('gerer_associations_plateforme')
+            ))
+        );
+
+        if ($isPlatformOperator
             && ($space === null || $space === 'gestion')
             && Association::find((int) $associationId) !== null
         ) {
@@ -320,9 +327,7 @@ class IdentitySpaceService
                 return '/super-admin/administration-association';
             }
 
-            return $user->isPlatformAdmin()
-                ? '/administrateur-plateforme/dashboard'
-                : ($user->homePath() ?: '/dashboard');
+            return $user->homePath() ?: '/dashboard';
         }
 
         return '/membre/dashboard';

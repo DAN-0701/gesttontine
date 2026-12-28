@@ -1,5 +1,6 @@
 <template>
-    <div v-if="show" class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-xs" @click.self="$emit('close')">
+    <Teleport to="body">
+    <div v-if="show" class="fixed inset-0 bg-black/50 z-[120] flex items-center justify-center p-4 backdrop-blur-xs" @click.self="$emit('close')">
         <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
             <div class="flex items-start gap-3">
                 <div :class="['w-10 h-10 rounded-full flex items-center justify-center shrink-0', isDanger ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-[#1B6B4A]']">
@@ -16,6 +17,7 @@
             </div>
         </div>
     </div>
+    </Teleport>
 </template>
 <script setup>
 defineProps({ show:Boolean, title:{type:String,default:'Information'}, message:{type:String,default:''}, isDanger:{type:Boolean,default:false} })

@@ -14,7 +14,6 @@ use Inertia\Inertia;
 use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\AssociationAbonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
-use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AssociationMoyenPaiement;
 use Modules\Association\Models\AuditLog;
@@ -27,6 +26,7 @@ use Modules\Association\Models\Permission;
 use Modules\Association\Models\Role;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\StatutUser;
+use Modules\Gestionnaire\Models\Notification;
 
 class AssociationRegistrationController extends Controller
 {
@@ -167,11 +167,7 @@ class AssociationRegistrationController extends Controller
      */
     public function showStep2(Association $association)
     {
-        $adminRole = Role::withoutGlobalScopes()
-            ->whereNull('association_id')
-            ->where('nom', 'administrateur')
-            ->whereNull('deleted_at')
-            ->first();
+        $adminRole = Role::premierRoleAssociation();
 
         return Inertia::render('Landing/CreerAssociationStep2', [
             'association' => $association,
@@ -195,12 +191,7 @@ class AssociationRegistrationController extends Controller
             'email.unique' => 'Cette adresse email est déjà utilisée.',
         ]);
 
-        $adminRole = Role::withoutGlobalScopes()
-            ->whereNull('association_id')
-            ->whereIn('nom', ['gestionnaire', 'administrateur'])
-            ->whereNull('deleted_at')
-            ->orderByRaw("CASE WHEN nom = 'gestionnaire' THEN 0 ELSE 1 END")
-            ->first();
+        $adminRole = Role::premierRoleAssociation();
 
         if (! $adminRole) {
             return back()->withErrors([

@@ -18,7 +18,22 @@
             </div>
 
             <!-- Matrice Utilisateurs & Permissions -->
-            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 overflow-hidden">
+            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 overflow-hidden space-y-4">
+                <div class="flex flex-col sm:flex-row gap-3">
+                    <div class="relative flex-1">
+                        <Search class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            v-model="search"
+                            type="text"
+                            placeholder="Rechercher un utilisateur par nom ou email..."
+                            class="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                    </div>
+                    <select v-model="roleFilter" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Tous les rôles</option>
+                        <option v-for="r in availableRoles" :key="r" :value="r" class="capitalize">{{ r }}</option>
+                    </select>
+                </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-xs">
                         <thead>
@@ -32,7 +47,7 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-50">
-                            <tr v-for="u in users" :key="u.id" class="hover:bg-gray-50/50 transition-colors">
+                            <tr v-for="u in filteredUsers" :key="u.id" class="hover:bg-gray-50/50 transition-colors">
                                 <td class="py-4 pr-4">
                                     <p class="font-bold text-gray-900 text-sm">{{ u.name }}</p>
                                     <p class="text-gray-400 text-[11px]">{{ u.email }}</p>
@@ -96,7 +111,7 @@
                                     </div>
                                 </td>
                             </tr>
-                            <tr v-if="!users || users.length === 0">
+                            <tr v-if="filteredUsers.length === 0">
                                 <td :colspan="2 + permissions.length" class="py-8 text-center text-gray-400">
                                     Aucun gestionnaire ou trésorier trouvé.
                                 </td>
@@ -193,7 +208,8 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
+import { Search } from 'lucide-vue-next'
 import { router } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
@@ -206,6 +222,24 @@ const props = defineProps({
         type: Array,
         default: () => []
     }
+})
+
+const search = ref('')
+const roleFilter = ref('all')
+
+const availableRoles = computed(() =>
+    [...new Set((props.users || []).map((u) => u.role).filter(Boolean))]
+)
+
+const filteredUsers = computed(() => {
+    const q = search.value.trim().toLowerCase()
+    return (props.users || []).filter((u) => {
+        const matchText = !q
+            || (u.name || '').toLowerCase().includes(q)
+            || (u.email || '').toLowerCase().includes(q)
+        const matchRole = roleFilter.value === 'all' || u.role === roleFilter.value
+        return matchText && matchRole
+    })
 })
 
 // Modal de confirmation

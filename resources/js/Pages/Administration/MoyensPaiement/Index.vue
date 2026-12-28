@@ -12,6 +12,27 @@
             </div>
 
             <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+                <div class="p-4 border-b border-gray-100 flex flex-col sm:flex-row gap-3">
+                    <div class="relative flex-1">
+                        <Search class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            v-model="search"
+                            type="text"
+                            placeholder="Rechercher par code, nom, fournisseur ou description..."
+                            class="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                    </div>
+                    <select v-model="typeFilter" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Tous les types</option>
+                        <option value="en_ligne">En ligne</option>
+                        <option value="manuel">Manuel</option>
+                    </select>
+                    <select v-model="statutFilter" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Tous les statuts</option>
+                        <option value="actif">Actif</option>
+                        <option value="inactif">Inactif</option>
+                    </select>
+                </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
@@ -26,7 +47,7 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
-                            <tr v-for="m in moyens" :key="m.id" class="hover:bg-gray-50/50">
+                            <tr v-for="m in filteredMoyens" :key="m.id" class="hover:bg-gray-50/50">
                                 <td class="p-3.5 font-mono font-bold text-gray-900">{{ m.code_paiement }}</td>
                                 <td class="p-3.5 font-bold text-gray-900">{{ m.nom_paiement }}</td>
                                 <td class="p-3.5 text-gray-500 max-w-xs truncate">{{ m.description || '—' }}</td>
@@ -69,7 +90,7 @@
                                     <span v-else class="text-[11px] text-gray-400 italic">Indisponible</span>
                                 </td>
                             </tr>
-                            <tr v-if="!moyens || moyens.length === 0">
+                            <tr v-if="filteredMoyens.length === 0">
                                 <td colspan="7" class="p-8 text-center text-gray-400">
                                     Aucun moyen de paiement disponible sur la plateforme.
                                 </td>
@@ -83,12 +104,31 @@
 </template>
 
 <script setup>
+import { ref, computed } from 'vue'
 import { router } from '@inertiajs/vue3'
-import { Wallet } from 'lucide-vue-next'
+import { Wallet, Search } from 'lucide-vue-next'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
-defineProps({
+const props = defineProps({
     moyens: Array,
+})
+
+const search = ref('')
+const typeFilter = ref('all')
+const statutFilter = ref('all')
+
+const filteredMoyens = computed(() => {
+    const q = search.value.trim().toLowerCase()
+    return (props.moyens || []).filter((m) => {
+        const matchText = !q
+            || (m.code_paiement || '').toLowerCase().includes(q)
+            || (m.nom_paiement || '').toLowerCase().includes(q)
+            || (m.description || '').toLowerCase().includes(q)
+            || (m.fournisseur || '').toLowerCase().includes(q)
+        const matchType = typeFilter.value === 'all' || m.type_paiement === typeFilter.value
+        const matchStatut = statutFilter.value === 'all' || m.statut_effectif === statutFilter.value
+        return matchText && matchType && matchStatut
+    })
 })
 
 function toggle(m) {

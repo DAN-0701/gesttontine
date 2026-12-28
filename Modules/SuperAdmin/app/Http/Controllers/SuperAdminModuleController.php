@@ -3,12 +3,13 @@
 namespace Modules\SuperAdmin\Http\Controllers;
 
 use App\Models\Users;
-use Illuminate\Http\JsonResponse;
-use Modules\Gestionnaire\Http\Controllers\PlatformAdminController;
-use Modules\Gestionnaire\Models\Notification;
+use Inertia\Inertia;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Role;
+use Modules\Gestionnaire\Http\Controllers\PlatformAdminController;
+use Modules\Gestionnaire\Models\Notification;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Façade du module SuperAdmin : réutilise les contrôleurs, permissions,
@@ -17,8 +18,9 @@ use Modules\Association\Models\Role;
  */
 class SuperAdminModuleController extends PlatformAdminController
 {
-    public function index(): JsonResponse
+    public function index(): Response
     {
+        $user = auth('web')->user();
         $superAdmins = Users::withoutGlobalScopes()->where('is_super_admin', true)->count();
         $platformRoleId = Role::withoutGlobalScopes()
             ->whereNull('association_id')
@@ -32,7 +34,7 @@ class SuperAdminModuleController extends PlatformAdminController
 
         AuditLog::create([
             'association_id' => null,
-            'user_id' => auth('web')->id(),
+            'user_id' => $user->id,
             'action' => 'module.superadmin.consultation',
             'model_type' => 'module',
             'model_id' => null,
@@ -40,12 +42,18 @@ class SuperAdminModuleController extends PlatformAdminController
             'ip_address' => request()->ip(),
         ]);
 
+        // Sonde de module JSON : une visite Inertia doit etre redirigee vers
+        // l'espace fonctionnel /super-admin/* sans jamais recevoir de JSON brut.
+        if (request()->header('X-Inertia')) {
+            return Inertia::location($user->homePath());
+        }
+
         return response()->json([
             'module' => 'SuperAdmin',
             'user' => [
-                'id' => auth('web')->id(),
-                'name' => auth('web')->user()->name,
-                'email' => auth('web')->user()->email,
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
                 'is_super_admin' => true,
                 'is_platform_admin' => false,
                 'is_company_account' => true,

@@ -7,7 +7,7 @@
                     Administration Association
                 </h1>
                 <p class="text-xs text-gray-500 mt-1">
-                    Sélectionnez une association pour accéder à son espace d'administration complet tout en conservant votre identité Super Administrateur.
+                    Sélectionnez une association pour accéder à son espace d'administration complet tout en conservant votre identité {{ roleLabel }}.
                 </p>
             </div>
 
@@ -15,7 +15,7 @@
             <div class="bg-white rounded-2xl border border-gray-200 shadow-xs p-6 space-y-4">
                 <div class="rounded-xl bg-[#1B6B4A]/5 border border-[#1B6B4A]/20 p-4 text-xs text-gray-700 leading-relaxed">
                     <strong class="text-[#1B6B4A]">Traçabilité garantie :</strong>
-                    aucune usurpation d'identité n'est effectuée. Toutes les opérations réalisées dans l'espace de l'association sélectionnée sont enregistrées dans le journal d'audit à votre nom (<strong>Super Administrateur</strong>).
+                    aucune usurpation d'identité n'est effectuée. Toutes les opérations réalisées dans l'espace de l'association sélectionnée sont enregistrées dans le journal d'audit à votre nom (<strong>{{ roleLabel }}</strong>).
                 </div>
 
                 <form @submit.prevent="soumettreSelection" class="flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
@@ -46,12 +46,18 @@
 
             <!-- Liste rapide des associations -->
             <div class="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
-                <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
-                    <h2 class="text-sm font-bold text-gray-900">Associations disponibles ({{ associations.length }})</h2>
+                <div class="px-6 py-4 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <h2 class="text-sm font-bold text-gray-900">Associations disponibles ({{ filteredAssociations.length }})</h2>
+                    <input
+                        v-model="search"
+                        type="text"
+                        placeholder="Rechercher une association..."
+                        class="w-full sm:w-72 px-3 py-1.5 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                    />
                 </div>
                 <div class="divide-y divide-gray-100">
                     <div
-                        v-for="a in associations"
+                        v-for="a in filteredAssociations"
                         :key="a.id"
                         class="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50/70 transition-colors"
                     >
@@ -98,7 +104,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useForm, router } from '@inertiajs/vue3'
 import { ArrowRight, ShieldCheck } from 'lucide-vue-next'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
@@ -112,6 +118,21 @@ const props = defineProps({
         type: Number,
         default: null,
     },
+    isSuperAdmin: {
+        type: Boolean,
+        default: true,
+    },
+})
+
+const roleLabel = computed(() => (props.isSuperAdmin ? 'Super Administrateur' : 'Administrateur Plateforme'))
+
+const search = ref('')
+const filteredAssociations = computed(() => {
+    const q = search.value.trim().toLowerCase()
+    if (!q) return props.associations
+    return props.associations.filter((a) =>
+        (a.nom || '').toLowerCase().includes(q) || (a.statut || '').toLowerCase().includes(q)
+    )
 })
 
 const selectedId = ref(props.activeAssociationId || (props.associations[0]?.id ?? null))

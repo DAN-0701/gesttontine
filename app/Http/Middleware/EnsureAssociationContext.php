@@ -32,8 +32,11 @@ class EnsureAssociationContext
             return $next($request);
         }
 
-        if ($isPlatformAdmin && ! $user->hasPermission('gerer_associations_plateforme')) {
-            abort(403, 'La permission gerer_associations_plateforme est requise pour administrer une association.');
+        if ($isPlatformAdmin
+            && ! $user->hasPermission('administrer_associations_plateforme')
+            && ! $user->hasPermission('gerer_associations_plateforme')
+        ) {
+            abort(403, 'La permission administrer_associations_plateforme ou gerer_associations_plateforme est requise pour administrer une association.');
         }
 
         if ($request->hasSession() && $request->session()->get('active_space') === 'membre') {
@@ -44,7 +47,7 @@ class EnsureAssociationContext
 
         if ($assocId === null) {
             if ($request->expectsJson()) {
-                abort(403, "Veuillez sélectionner une association dans Administration Association.");
+                abort(403, 'Veuillez sélectionner une association dans Administration Association.');
             }
 
             return redirect('/super-admin/administration-association')

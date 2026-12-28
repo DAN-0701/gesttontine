@@ -103,6 +103,71 @@
                                 placeholder="ex: CI00293849"
                                 class="w-full px-4 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                             />
+                            <p v-if="form.errors.numero_piece_identite" class="mt-1 text-xs text-red-600">{{ form.errors.numero_piece_identite }}</p>
+                        </div>
+                    </div>
+
+                    <!-- Section Vérification documentaire OCR -->
+                    <div class="rounded-2xl border border-gray-200 bg-[#F8F9FA] p-5 space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 class="text-sm font-bold text-gray-900">Vérification documentaire</h3>
+                                <p class="text-xs text-gray-500 mt-0.5">
+                                    Modifier le nom, prénom, type ou numéro d'une pièce validée nécessite une nouvelle vérification OCR.
+                                </p>
+                            </div>
+                            <span
+                                :class="docBadgeClass(member.verification_documentaire_statut)"
+                                class="px-2.5 py-1 rounded-full text-[11px] font-bold"
+                            >
+                                {{ docStatusLabel(member.verification_documentaire_statut) }}
+                            </span>
+                        </div>
+
+                        <IdentityDocumentUpload
+                            :type-piece="verifyForm.type_piece_identite"
+                            v-model:recto="verifyForm.recto"
+                            v-model:verso="verifyForm.verso"
+                            :recto-error="verifyForm.errors.recto"
+                            :verso-error="verifyForm.errors.verso"
+                            required
+                        />
+
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <p v-if="verifyForm.errors.nom" class="text-xs text-red-600 font-medium">{{ verifyForm.errors.nom }}</p>
+                            <p v-if="verifyForm.errors.prenom" class="text-xs text-red-600 font-medium">{{ verifyForm.errors.prenom }}</p>
+                            <p v-if="verifyForm.errors.numero_piece_identite" class="text-xs text-red-600 font-medium">{{ verifyForm.errors.numero_piece_identite }}</p>
+                            <p v-if="verifyForm.errors.type_piece_identite" class="text-xs text-red-600 font-medium">{{ verifyForm.errors.type_piece_identite }}</p>
+                            <button
+                                type="button"
+                                @click="submitVerification"
+                                :disabled="verifyForm.processing || !verifyForm.recto"
+                                class="ml-auto px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold rounded-lg disabled:opacity-50 cursor-pointer"
+                            >
+                                {{ verifyForm.processing ? 'Vérification OCR...' : 'Vérifier la pièce d’identité' }}
+                            </button>
+                        </div>
+
+                        <!-- Historique des vérifications -->
+                        <div v-if="identityDocuments.length" class="pt-3 border-t border-gray-200 space-y-2">
+                            <p class="text-[11px] font-bold uppercase text-gray-500">Historique des vérifications ({{ identityDocuments.length }})</p>
+                            <div
+                                v-for="doc in identityDocuments"
+                                :key="doc.id"
+                                class="bg-white rounded-xl border border-gray-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                                <div>
+                                    <span class="font-bold text-gray-900">{{ doc.code_piece_declare || '—' }}</span>
+                                    <span class="text-gray-500 ml-1">· {{ doc.numero_piece || '—' }}</span>
+                                    <span :class="docBadgeClass(doc.verification_status)" class="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                                        {{ docStatusLabel(doc.verification_status) }}
+                                    </span>
+                                </div>
+                                <div v-if="canViewDocuments && (doc.has_recto || doc.has_verso)" class="flex items-center gap-2">
+                                    <a v-if="doc.has_recto" :href="doc.recto_url" target="_blank" class="text-[11px] font-bold text-[#1B6B4A] hover:underline">Recto</a>
+                                    <a v-if="doc.has_verso" :href="doc.verso_url" target="_blank" class="text-[11px] font-bold text-[#1B6B4A] hover:underline">Verso</a>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -175,6 +240,7 @@ import { Link, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import CountrySelect from '@/Components/CountrySelect.vue'
 import InternationalPhoneInput from '@/Components/InternationalPhoneInput.vue'
+import IdentityDocumentUpload from '@/Components/IdentityDocumentUpload.vue'
 
 const props = defineProps({
     member: {
@@ -187,6 +253,14 @@ const props = defineProps({
         default: () => [],
     },
     typesPieces: Array,
+    identityDocuments: {
+        type: Array,
+        default: () => [],
+    },
+    canViewDocuments: {
+        type: Boolean,
+        default: false,
+    },
 })
 
 const statutsList = computed(() => {
@@ -231,6 +305,47 @@ const form = useForm({
         ?? null,
     categorie_membre_id: props.member?.categorie_membre_id ?? null,
 })
+
+const verifyForm = useForm({
+    nom: props.member?.nom || '',
+    prenom: props.member?.prenom || '',
+    type_piece_identite: props.member?.type_piece_identite || (typesPiecesList.value[0]?.code_piece || 'CNI'),
+    numero_piece_identite: props.member?.numero_piece_identite || '',
+    recto: null,
+    verso: null,
+})
+
+function docStatusLabel(status) {
+    return {
+        correspondance_confirmee: 'Correspondance documentaire confirmée',
+        verification_echouee: 'Vérification échouée',
+        document_illisible: 'Document illisible',
+        verification_en_cours: 'Vérification en cours',
+        en_attente_document: 'En attente de document',
+    }[status] || 'En attente de document'
+}
+
+function docBadgeClass(status) {
+    if (status === 'correspondance_confirmee') return 'bg-emerald-100 text-emerald-800'
+    if (status === 'verification_echouee') return 'bg-red-100 text-red-700'
+    if (status === 'document_illisible') return 'bg-amber-100 text-amber-800'
+    return 'bg-gray-100 text-gray-600'
+}
+
+function submitVerification() {
+    verifyForm.nom = form.nom
+    verifyForm.prenom = form.prenom
+    verifyForm.type_piece_identite = form.type_piece_identite
+    verifyForm.numero_piece_identite = form.numero_piece_identite
+    verifyForm.post(`/members/${props.member.id}/documents/verifier`, {
+        forceFormData: true,
+        preserveScroll: true,
+        onSuccess: () => {
+            verifyForm.recto = null
+            verifyForm.verso = null
+        },
+    })
+}
 
 function submit() {
     form.put(`/members/${props.member.id}`)

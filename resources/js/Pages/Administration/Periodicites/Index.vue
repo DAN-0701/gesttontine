@@ -18,6 +18,27 @@
             </div>
 
             <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+                <div class="p-4 border-b border-gray-100 flex flex-col sm:flex-row gap-3">
+                    <div class="relative flex-1">
+                        <Search class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            v-model="search"
+                            type="text"
+                            placeholder="Rechercher par code, description ou durée..."
+                            class="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                    </div>
+                    <select v-model="origineFilter" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Toutes les origines</option>
+                        <option value="global">Base plateforme</option>
+                        <option value="local">Personnalisée</option>
+                    </select>
+                    <select v-model="statutFilter" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Tous les statuts</option>
+                        <option value="actif">Active</option>
+                        <option value="inactif">Désactivée</option>
+                    </select>
+                </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
@@ -31,7 +52,7 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 font-medium">
-                            <tr v-for="p in periodicites" :key="p.id" class="hover:bg-gray-50">
+                            <tr v-for="p in filteredPeriodicites" :key="p.id" class="hover:bg-gray-50">
                                 <td class="p-3.5 font-bold text-gray-900 capitalize">{{ p.code_periodicite }}</td>
                                 <td class="p-3.5">{{ p.description }}</td>
                                 <td class="p-3.5 font-mono">{{ p.duree_jours }} jours</td>
@@ -89,7 +110,7 @@
                                     <span v-else class="text-[10px] text-gray-400">Action non autorisée</span>
                                 </td>
                             </tr>
-                            <tr v-if="!periodicites || periodicites.length === 0">
+                            <tr v-if="filteredPeriodicites.length === 0">
                                 <td colspan="6" class="p-8 text-center text-gray-400">Aucune périodicité disponible.</td>
                             </tr>
                         </tbody>
@@ -186,12 +207,34 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useForm, router, usePage } from '@inertiajs/vue3'
+import { Search } from 'lucide-vue-next'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
-defineProps({
+const props = defineProps({
     periodicites: Array,
+})
+
+const search = ref('')
+const origineFilter = ref('all')
+const statutFilter = ref('all')
+
+const filteredPeriodicites = computed(() => {
+    const q = search.value.trim().toLowerCase()
+    return (props.periodicites || []).filter((p) => {
+        const matchText = !q
+            || (p.code_periodicite || '').toLowerCase().includes(q)
+            || (p.description || '').toLowerCase().includes(q)
+            || String(p.duree_jours ?? '').includes(q)
+        const matchOrigine = origineFilter.value === 'all'
+            || (origineFilter.value === 'global' && p.est_global)
+            || (origineFilter.value === 'local' && !p.est_global)
+        const matchStatut = statutFilter.value === 'all'
+            || (statutFilter.value === 'actif' && p.actif)
+            || (statutFilter.value === 'inactif' && !p.actif)
+        return matchText && matchOrigine && matchStatut
+    })
 })
 
 const page = usePage()

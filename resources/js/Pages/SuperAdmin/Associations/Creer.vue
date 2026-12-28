@@ -180,7 +180,7 @@
                         </button>
                         <button type="submit"
                             class="px-6 py-3 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white font-bold text-sm shadow-md transition-all flex items-center gap-2 cursor-pointer">
-                            <span>Continuer vers l'administrateur</span>
+                            <span>Continuer vers le gestionnaire</span>
                             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
                             </svg>
@@ -188,11 +188,11 @@
                     </div>
                 </form>
 
-                <!-- Étape 3 : Administrateur -->
+                <!-- Étape 3 : Gestionnaire -->
                 <form v-else-if="step === 3" @submit.prevent="nextStep" class="space-y-5">
                     <div>
                         <label class="block text-sm font-bold text-gray-900 mb-1">
-                            Nom et prénom de l'administrateur <span class="text-red-500">*</span>
+                            Nom et prénom du gestionnaire <span class="text-red-500">*</span>
                         </label>
                         <input v-model="form.admin_nom" type="text" required placeholder="Ex: Kouamé N'Guessan"
                             class="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent" />
@@ -209,13 +209,13 @@
                     </div>
 
                     <p class="rounded-xl bg-emerald-50 border border-emerald-100 p-4 text-sm text-emerald-800">
-                        Un mot de passe temporaire sécurisé sera envoyé par e-mail à l'administrateur. Il devra le changer à la première connexion.
+                        Un mot de passe temporaire sécurisé sera envoyé par e-mail au gestionnaire. Il devra le changer à la première connexion.
                     </p>
 
                     <div>
                         <label class="block text-sm font-bold text-gray-900 mb-1">Rôle attribué</label>
                         <div class="w-full px-4 py-3 rounded-xl border border-[#1B6B4A]/30 bg-[#1B6B4A]/5">
-                            <span class="text-sm font-bold text-[#1B6B4A] capitalize">{{ adminRole?.nom || 'Administrateur' }}</span>
+                            <span class="text-sm font-bold text-[#1B6B4A] capitalize">{{ adminRole?.nom || 'Gestionnaire' }}</span>
                         </div>
                     </div>
 
@@ -261,12 +261,12 @@
                         <p><strong>Association :</strong> {{ form.association_nom || '-' }}</p>
                         <p><strong>Formule :</strong> {{ selectedAbonnement?.nom || '-' }} — {{ formatMontant(selectedAbonnement?.montant) }} FCFA</p>
                         <p><strong>Paiement :</strong> {{ selectedMoyen?.nom_paiement || '-' }}</p>
-                        <p><strong>Administrateur :</strong> {{ form.admin_nom || '-' }} ({{ form.admin_email || '-' }})</p>
+                        <p><strong>Gestionnaire :</strong> {{ form.admin_nom || '-' }} ({{ form.admin_email || '-' }})</p>
                     </div>
 
                     <div class="flex items-center justify-between pt-4 border-t border-gray-100">
                         <button type="button" @click="step--" class="px-5 py-2.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-sm transition-all cursor-pointer">
-                            ← Retour à l'administrateur
+                            ← Retour au gestionnaire
                         </button>
                         <button type="submit" :disabled="form.processing"
                             class="px-6 py-3 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white font-bold text-sm shadow-md transition-all disabled:opacity-50 flex items-center gap-2 cursor-pointer">
@@ -301,7 +301,7 @@ const props = defineProps({
     },
 })
 
-const stepLabels = ['Abonnement', 'Association', 'Administrateur', 'Documents']
+const stepLabels = ['Abonnement', 'Association', 'Gestionnaire', 'Documents']
 const step = ref(1)
 
 const form = useForm({

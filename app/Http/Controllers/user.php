@@ -21,8 +21,10 @@ use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Modules\Abonnement\Services\AssociationSubscriptionAccessService;
 use Modules\Association\Models\AuditLog;
+use Modules\Association\Models\Permission;
 use Modules\Association\Models\Role;
 use Modules\Association\Models\StatutUser;
+use Modules\Association\Models\UserPermission;
 use Modules\Members\Models\members;
 
 class user extends Controller
@@ -46,6 +48,18 @@ class user extends Controller
         }
 
         $assocId = $authUser?->effectiveAssociationId();
+        if ($assocId === null) {
+            $request->session()->flash('info', "Sélectionnez une association active pour gérer ses utilisateurs.");
+
+            return Inertia::render('Utilisateurs/Index', [
+                'users' => [],
+                'roles' => [],
+                'statutsUsers' => [],
+                'statutsUsersActifs' => [],
+                'membres' => [],
+                'permissions' => [],
+            ]);
+        }
         $allStatuts = StatutUser::withoutGlobalScopes()->where(function ($q) use ($assocId) {
             $q->where('association_id', $assocId)->orWhereNull('association_id');
         })->orderBy('id')->get();
@@ -91,7 +105,7 @@ class user extends Controller
             'roleModel' => fn ($q) => $q->withoutGlobalScopes(),
             'statutModel' => fn ($q) => $q->withoutGlobalScopes(),
         ])
-            ->when($authUser->effectiveAssociationId() !== null, fn ($q) => $q->where('association_id', $authUser->effectiveAssociationId()))
+            ->where('association_id', $assocId)
             ->latest('id')
             ->paginate($perPage)
             ->withQueryString()
@@ -123,11 +137,11 @@ class user extends Controller
                 ];
             });
 
-        $associationId = $authUser->effectiveAssociationId();
+        $associationId = $assocId;
         $roles = Role::withoutGlobalScopes()->where(function ($q) use ($associationId) {
             $q->where('association_id', $associationId)
                 ->orWhereNull('association_id');
-        })->where('nom', '!=', 'platform_admin')->whereNull('deleted_at')->where('statut', true)
+        })->whereNotIn('nom', ['platform_admin', 'super_admin'])->whereNull('deleted_at')->where('statut', true)
             ->orderByRaw('association_id IS NULL')
             ->get()
             ->filter(function ($role) use ($associationId) {
@@ -149,12 +163,30 @@ class user extends Controller
             'nom' => $m->prenom.' '.$m->nom,
         ]);
 
+        $permissions = Permission::withoutGlobalScopes()
+            ->where(function ($q) use ($assocId) {
+                $q->whereNull('association_id')->orWhere('association_id', $assocId);
+            })
+            ->where('nom', 'not like', '%_plateforme')
+            ->orderBy('groupe')
+            ->orderBy('description')
+            ->get()
+            ->unique('nom')
+            ->values()
+            ->map(fn ($p) => [
+                'id' => $p->id,
+                'nom' => $p->nom,
+                'description' => $p->description,
+                'groupe' => $p->groupe,
+            ]);
+
         return Inertia::render('Utilisateurs/Index', [
             'users' => $users,
             'roles' => $roles,
             'statutsUsers' => $statutsUsers,
             'statutsUsersActifs' => $statutsUsers->where('actif', true)->values(),
             'membres' => $membres,
+            'permissions' => $permissions,
         ]);
     }
 
@@ -174,45 +206,82 @@ class user extends Controller
             abort(403, "Action non autorisée : permission 'creer_utilisateur' requise.");
         }
 
+        $associationId = $authUser->effectiveAssociationId();
+        if ($associationId === null) {
+            return back()->with('error', "Aucune association active sélectionnée. Impossible de créer un utilisateur sans contexte d'association.");
+        }
+
         $data = $request->validate([
             'name' => 'required|string',
             'email' => 'required|email|unique:users,email',
             'role_id' => [
                 'nullable',
                 // Le rôle doit être global ou appartenir à l'association de l'admin.
-                Rule::exists('roles', 'id')->where(function ($query) use ($authUser) {
-                    $query->whereNull('deleted_at')->where(function ($roleQuery) use ($authUser) {
+                Rule::exists('roles', 'id')->where(function ($query) use ($associationId) {
+                    $query->whereNull('deleted_at')->where(function ($roleQuery) use ($associationId) {
                         $roleQuery->whereNull('association_id');
-                        if ($authUser->effectiveAssociationId() !== null) {
-                            $roleQuery->orWhere('association_id', $authUser->effectiveAssociationId());
-                        }
+                        $roleQuery->orWhere('association_id', $associationId);
                     });
                 }),
             ],
             'role' => 'nullable|string',
-            'statut_id' => 'nullable|exists:statuts_users,id',
+            'statut_id' => [
+                'nullable',
+                Rule::exists('statuts_users', 'id')->where(function ($query) use ($associationId) {
+                    $query->where(function ($q) use ($associationId) {
+                        $q->whereNull('association_id')->orWhere('association_id', $associationId);
+                    });
+                }),
+            ],
             'member_id' => 'nullable|integer',
+            'permission_ids' => 'nullable|array',
+            'permission_ids.*' => [
+                'integer',
+                Rule::exists('permissions', 'id')->where(function ($query) use ($associationId) {
+                    $query->where(function ($q) use ($associationId) {
+                        $q->whereNull('association_id')->orWhere('association_id', $associationId);
+                    })->where('nom', 'not like', '%_plateforme');
+                }),
+            ],
         ]);
 
-        $roleName = $data['role'] ?? 'gestionnaire';
+        $roleName = null;
+        $role = null;
         if (! empty($data['role_id'])) {
             $role = Role::withoutGlobalScopes()->find($data['role_id']);
-            if ($role && ! $role->statut) {
+        } elseif (! empty($data['role'])) {
+            $requestedRole = strtolower(trim((string) $data['role']));
+            if (in_array($requestedRole, ['platform_admin', 'super_admin'], true)) {
                 return back()->withErrors([
-                    'role_id' => "Le rôle « {$role->nom} » est suspendu et ne peut pas être attribué.",
+                    'role' => 'Ce rôle ne peut pas être attribué depuis cet écran.',
                 ])->withInput();
             }
-            if ($role && ! $this->roleAvailableForAssociation($role, $authUser->effectiveAssociationId())) {
-                return back()->withErrors([
-                    'role_id' => "Le rôle de base « {$role->nom} » est désactivé pour cette association.",
-                ])->withInput();
-            }
-            if ($role) {
-                $roleName = $role->nom;
-            }
+            $role = Role::withoutGlobalScopes()
+                ->where(function ($q) use ($associationId) {
+                    $q->where('association_id', $associationId)->orWhereNull('association_id');
+                })
+                ->whereRaw('LOWER(nom) = ?', [$requestedRole])
+                ->whereNull('deleted_at')
+                ->orderByRaw('association_id IS NULL')
+                ->first();
         }
 
-        $associationId = $authUser->effectiveAssociationId();
+        if (! $role) {
+            $role = Role::premierRoleAssociation();
+        }
+
+        if ($role && ! $role->statut) {
+            return back()->withErrors([
+                'role_id' => "Le rôle « {$role->nom} » est suspendu et ne peut pas être attribué.",
+            ])->withInput();
+        }
+        if ($role && ! $this->roleAvailableForAssociation($role, $associationId)) {
+            return back()->withErrors([
+                'role_id' => "Le rôle de base « {$role->nom} » est désactivé pour cette association.",
+            ])->withInput();
+        }
+        $roleName = $role?->nom ?? 'gestionnaire';
+
         $statutId = $data['statut_id'] ?? AccountStatus::resolveUserStatutId($associationId, AccountStatus::EN_ATTENTE);
 
         // L'association est toujours imposée par le serveur : impossible de créer
@@ -222,13 +291,28 @@ class user extends Controller
             'name' => $data['name'],
             'email' => $data['email'],
             'password' => Str::password(24, letters: true, numbers: true, symbols: true, spaces: false),
-            'role_id' => $data['role_id'] ?? null,
+            'role_id' => $role?->id,
             'statut_id' => $statutId,
             'role' => $roleName,
             'force_password_change' => true,
             'mfa_enabled' => true,
         ]);
         $temporaryPasswords->issue($newUser);
+
+        $permissionIds = collect($data['permission_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
+        foreach ($permissionIds as $permissionId) {
+            UserPermission::updateOrCreate(
+                ['user_id' => $newUser->id, 'permission_id' => $permissionId],
+                [
+                    'association_id' => $associationId,
+                    'autorise' => true,
+                    'locked_by_superadmin' => false,
+                ]
+            );
+        }
 
         // Audit Log
         AuditLog::create([
@@ -237,11 +321,20 @@ class user extends Controller
             'action' => 'creation_utilisateur',
             'model_type' => 'Users',
             'model_id' => $newUser->id,
-            'nouvelles_valeurs' => ['email' => $newUser->email, 'role' => $roleName],
+            'nouvelles_valeurs' => [
+                'email' => $newUser->email,
+                'role' => $roleName,
+                'permission_ids' => $permissionIds->all(),
+            ],
             'ip_address' => $request->ip(),
         ]);
 
-        return redirect()->back()->with('success', 'Utilisateur créé avec succès.');
+        $message = "Utilisateur « {$newUser->name} » créé avec succès.";
+        if ($permissionIds->isNotEmpty()) {
+            $message .= ' '.$permissionIds->count().' permission(s) individuelle(s) ont été accordées.';
+        }
+
+        return redirect()->back()->with('success', $message);
     }
 
     /**
@@ -260,6 +353,10 @@ class user extends Controller
         }
 
         if ($authUser->effectiveAssociationId() !== null && (int) $user->association_id !== (int) $authUser->effectiveAssociationId()) {
+            abort(403);
+        }
+
+        if ($user->isSuperAdmin() || $user->isPlatformAdmin() || $user->association_id === null) {
             abort(403);
         }
 
@@ -315,7 +412,8 @@ class user extends Controller
 
     private function roleAvailableForAssociation(Role $role, ?int $associationId): bool
     {
-        if (strtolower($role->nom) === 'platform_admin') {
+        $nom = strtolower((string) $role->nom);
+        if (in_array($nom, ['platform_admin', 'super_admin'], true)) {
             return false;
         }
 
@@ -340,7 +438,10 @@ class user extends Controller
         abort_unless($authUser, 401);
 
         $canToggle = $authUser->isSuperAdmin()
-            || (method_exists($authUser, 'hasPermission') && $authUser->hasPermission('gerer_roles'));
+            || (method_exists($authUser, 'hasPermission') && (
+                $authUser->hasPermission('gerer_roles')
+                || $authUser->hasPermission('modifier_utilisateur')
+            ));
 
         if (! $canToggle) {
             abort(403, 'Action non autorisée.');
@@ -351,15 +452,11 @@ class user extends Controller
         }
 
         if ((int) $authUser->id === (int) $user->id) {
-            return back()->with('error', 'Vous ne pouvez pas modifier votre propre rôle.');
+            return back()->with('error', 'Vous ne pouvez pas modifier votre propre statut.');
         }
 
-        if (! $authUser->isSuperAdmin() && $user->isSuperAdmin()) {
+        if ($user->isSuperAdmin() || $user->isPlatformAdmin() || $user->association_id === null) {
             abort(403);
-        }
-
-        if ((int) $authUser->id === (int) $user->id) {
-            return back()->with('error', 'Vous ne pouvez pas activer ou désactiver votre propre compte.');
         }
 
         $etaitActif = AccountStatus::isUserAllowed($user);
@@ -426,15 +523,11 @@ class user extends Controller
         }
 
         if ((int) $authUser->id === (int) $user->id) {
-            return back()->with('error', 'Vous ne pouvez pas modifier votre propre rôle.');
+            return back()->with('error', 'Vous ne pouvez pas modifier votre propre statut.');
         }
 
-        if (! $authUser->isSuperAdmin() && $user->isSuperAdmin()) {
+        if ($user->isSuperAdmin() || $user->isPlatformAdmin() || $user->association_id === null) {
             abort(403);
-        }
-
-        if ((int) $authUser->id === (int) $user->id) {
-            return back()->with('error', 'Vous ne pouvez pas modifier le statut de votre propre compte.');
         }
 
         $data = $request->validate([

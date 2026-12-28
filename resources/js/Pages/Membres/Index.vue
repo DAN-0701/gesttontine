@@ -7,7 +7,7 @@
                     <h1 class="text-2xl font-bold text-gray-900">Membres</h1>
                     <p class="text-sm text-gray-500 mt-1">Les personnes inscrites dans la tontine.</p>
                 </div>
-
+.
                 <div v-if="canCreateMember" class="flex items-center gap-3">
                     <!-- Bouton Importer / Télécharger Modèle Excel fusionné (Demande 2) -->
                     <button
@@ -71,6 +71,20 @@
                         </option>
                     </select>
                 </div>
+                <div class="w-full md:w-48">
+                    <label class="block text-xs font-semibold text-gray-800 mb-1.5">Vérification doc.</label>
+                    <select
+                        v-model="verificationDoc"
+                        @change="handleSearch"
+                        class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                    >
+                        <option value="tous">Tous</option>
+                        <option value="en_attente_document">En attente</option>
+                        <option value="correspondance_confirmee">Correspondance confirmée</option>
+                        <option value="verification_echouee">Vérification échouée</option>
+                        <option value="document_illisible">Document illisible</option>
+                    </select>
+                </div>
                 <div>
                     <button
                         @click="handleSearch"
@@ -100,6 +114,7 @@
                                 <th class="pb-3 font-semibold">Catégorie</th>
                                 <th class="pb-3 font-semibold">Adhésion</th>
                                 <th class="pb-3 font-semibold">Statut</th>
+                                <th class="pb-3 font-semibold">Vérification doc.</th>
                                 <th class="pb-3 font-semibold text-right">Actions</th>
                             </tr>
                         </thead>
@@ -133,6 +148,14 @@
                                     >
                                         <span :class="['w-1.5 h-1.5 rounded-full', statutStyle(membre.statut_code).dot]"></span>
                                         {{ membre.statut_nom || statutLabel(membre.statut_code) }}
+                                    </span>
+                                </td>
+                                <td class="py-3.5 whitespace-nowrap">
+                                    <span
+                                        :class="docBadgeClass(membre.verification_documentaire_statut)"
+                                        class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                                    >
+                                        {{ docStatusLabel(membre.verification_documentaire_statut) }}
                                     </span>
                                 </td>
                                 <td class="py-3.5 text-right whitespace-nowrap">
@@ -194,7 +217,7 @@
                                 </td>
                             </tr>
                             <tr v-if="displayedMembres.length === 0">
-                                <td colspan="7" class="py-8 text-center text-gray-400">
+                                <td colspan="8" class="py-8 text-center text-gray-400">
                                     Aucun membre trouvé.
                                 </td>
                             </tr>
@@ -427,7 +450,25 @@ const canEditMember = computed(() => {
 const search = ref(props.filters?.search || '')
 const statut = ref(props.filters?.statut || 'tous')
 const categorie = ref(props.filters?.categorie || 'tous')
+const verificationDoc = ref(props.filters?.verification_documentaire_statut || 'tous')
 const perPage = ref(Number(props.filters?.per_page) || 10)
+
+function docStatusLabel(status) {
+    return {
+        correspondance_confirmee: 'Confirmée',
+        verification_echouee: 'Échouée',
+        document_illisible: 'Illisible',
+        verification_en_cours: 'En cours',
+        en_attente_document: 'En attente',
+    }[status] || 'En attente'
+}
+
+function docBadgeClass(status) {
+    if (status === 'correspondance_confirmee') return 'bg-emerald-100 text-emerald-800'
+    if (status === 'verification_echouee') return 'bg-red-100 text-red-700'
+    if (status === 'document_illisible') return 'bg-amber-100 text-amber-800'
+    return 'bg-gray-100 text-gray-600'
+}
 
 const displayedMembres = computed(() => {
     if (Array.isArray(props.membres)) {
@@ -441,6 +482,7 @@ function handleSearch() {
         search: search.value,
         statut: statut.value,
         categorie: categorie.value,
+        verification_documentaire_statut: verificationDoc.value,
         per_page: perPage.value,
     }, { preserveState: true })
 }

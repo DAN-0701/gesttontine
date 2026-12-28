@@ -10,7 +10,7 @@
                 <ShieldCheck class="w-4 h-4 shrink-0" />
                 <span>Mode Administration Association · Association active : <strong>{{ adminAssoc.association_nom }}</strong></span>
                 <span class="font-medium text-emerald-100">
-                    — Toutes les actions réalisées seront enregistrées au nom du Super Administrateur.
+                    — Toutes les actions réalisées seront enregistrées au nom du {{ adminAssoc.role_label || 'Super Administrateur' }}.
                 </span>
             </span>
             <div class="flex items-center gap-2">
@@ -25,7 +25,7 @@
                     @click="quitterAdminAssoc"
                     class="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/30 font-bold cursor-pointer"
                 >
-                    Quitter
+                    Quitter vers {{ adminAssoc.return_label || 'Super Admin' }}
                 </button>
             </div>
         </div>
@@ -201,21 +201,21 @@
                     <p class="text-[11px] font-bold text-gray-500 uppercase tracking-wider px-3 mb-2">Supervision</p>
 
                     <Link
-                        v-if="canSeeDashboard"
-                        :href="dashboardItem.href"
+                        v-if="dashboardNavItem"
+                        :href="dashboardNavItem.href"
                         :class="[
                             'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all',
-                            isActive(dashboardItem.href)
+                            isActive(dashboardNavItem.href)
                                 ? 'bg-[#1B6B4A] text-white shadow-xs'
                                 : 'text-gray-700 hover:bg-[#DFE1DC] hover:text-[#1B6B4A]'
                         ]"
                     >
-                        <component :is="dashboardItem.icon" class="w-5 h-5 shrink-0" />
-                        <span>{{ dashboardItem.label }}</span>
+                        <LayoutDashboard class="w-5 h-5 shrink-0" />
+                        <span>{{ dashboardNavItem.label }}</span>
                     </Link>
 
                     <SidebarMenuGroup
-                        v-for="group in visibleMenuGroups"
+                        v-for="group in visibleSidebarGroups"
                         :key="group.key"
                         :group="group"
                         :open="!!openGroups[group.key]"
@@ -229,13 +229,6 @@
             </aside>
 
             <main class="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto min-w-0">
-                <div v-if="$page.props.flash?.success" class="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
-                    {{ $page.props.flash.success }}
-                </div>
-                <div v-if="$page.props.flash?.error" class="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
-                    {{ $page.props.flash.error }}
-                </div>
-
                 <slot />
             </main>
         </div>
@@ -243,7 +236,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
 import {
     LayoutDashboard, Building2, Package, CreditCard, KeyRound,
@@ -304,30 +297,31 @@ const menuGroups = [
         icon: Building2,
         items: [
             { href: '/super-admin/associations', label: 'Associations', icon: Building2, permissions: ['gerer_associations_plateforme'] },
-            { href: '/super-admin/administration-association', label: 'Administration Association', icon: ShieldCheck, permissions: ['gerer_associations_plateforme'] },
+            { href: '/super-admin/administration-association', label: 'Administration des associations', icon: ShieldCheck, permissions: ['administrer_associations_plateforme', 'gerer_associations_plateforme'] },
             { href: '/super-admin/abonnements', label: 'Abonnements', icon: Package, permissions: ['gerer_abonnements_plateforme'] },
-            { href: '/super-admin/souscriptions', label: 'Souscriptions', icon: CreditCard, permissions: ['gerer_abonnements_plateforme'] },
+            { href: '/super-admin/souscriptions', label: 'Souscriptions', icon: CreditCard, permissions: ['gerer_souscriptions_plateforme', 'gerer_abonnements_plateforme'] },
         ],
     },
     {
-        key: 'acces',
-        label: 'Accès & utilisateurs',
+        key: 'acces-utilisateurs',
+        label: 'Accès utilisateurs',
         icon: Users,
         items: [
-            { href: '/super-admin/cles-acces', label: "Clés d'accès", icon: KeyRound, permissions: ['gerer_associations_plateforme'] },
-            { href: '/super-admin/utilisateurs', label: 'Tous les Utilisateurs', icon: Users, permissions: ['gerer_comptes_plateforme'] },
-            { href: '/super-admin/membres', label: 'Tous les Membres', icon: UserCheck, permissions: ['gerer_associations_plateforme', 'consulter_statistiques_plateforme'] },
-            { href: '/super-admin/super-admins', label: 'Super Administrateurs', icon: UserCog, superAdminOnly: true },
+            { href: '/super-admin/utilisateurs', label: 'Utilisateurs des associations', icon: Users, permissions: ['gerer_comptes_plateforme'] },
+            { href: '/super-admin/membres', label: 'Membres des associations', icon: UserCheck, permissions: ['consulter_membres_plateforme', 'gerer_associations_plateforme', 'consulter_statistiques_plateforme'] },
+            { href: '/super-admin/cles-acces', label: "Clés d'accès", icon: KeyRound, permissions: ['gerer_cles_acces_plateforme', 'gerer_associations_plateforme'] },
+            { href: '/super-admin/super-admins', label: 'Super administrateurs', icon: UserCog, superAdminOnly: true },
+            { href: '/super-admin/platform-admins', label: 'Administrateurs plateforme', icon: ShieldCheck, superAdminOnly: true },
         ],
     },
     {
-        key: 'activite',
-        label: 'Activité',
+        key: 'activites',
+        label: 'Activités',
         icon: RefreshCw,
         items: [
-            { href: '/super-admin/cycles', label: 'Tous les Cycles', icon: RefreshCw, permissions: ['gerer_associations_plateforme', 'consulter_statistiques_plateforme'] },
-            { href: '/super-admin/paiements', label: 'Tous les Paiements', icon: Receipt, permissions: ['gerer_associations_plateforme', 'consulter_statistiques_plateforme'] },
-            { href: '/super-admin/audit-logs', label: "Modifications du système", icon: ScrollText, permissions: ['consulter_audit_plateforme'] },
+            { href: '/super-admin/cycles', label: 'Cycles et tours', icon: RefreshCw, permissions: ['consulter_cycles_plateforme', 'gerer_associations_plateforme', 'consulter_statistiques_plateforme'] },
+            { href: '/super-admin/paiements', label: 'Cotisations', icon: Receipt, permissions: ['consulter_cotisations_plateforme', 'gerer_associations_plateforme', 'consulter_statistiques_plateforme'] },
+            { href: '/super-admin/cautions-penalites', label: 'Cautions et pénalités', icon: Wallet, permissions: ['consulter_cautions_penalites_plateforme', 'gerer_associations_plateforme', 'consulter_statistiques_plateforme'] },
         ],
     },
     {
@@ -335,32 +329,76 @@ const menuGroups = [
         label: 'Configuration',
         icon: Settings,
         items: [
-            { href: '/super-admin/moyens-paiement', label: 'Moyens de paiement', icon: Wallet, superAdminOnly: true },
-            { href: '/super-admin/devises', label: 'Devises', icon: Coins, superAdminOnly: true },
-            { href: '/super-admin/types-pieces', label: 'Types de Pièces', icon: IdCard, superAdminOnly: true },
-            { href: '/super-admin/roles', label: 'Rôles Utilisateurs', icon: ShieldCheck, permissions: ['gerer_roles_plateforme'] },
-            { href: '/super-admin/parametres', label: 'Paramètres Plateforme', icon: Settings, superAdminOnly: true },
-            { href: '/super-admin/parametres/penalites', label: 'Pénalités', icon: Settings, superAdminOnly: true },
-            { href: '/super-admin/parametres/statuts-membres', label: 'Statuts des membres', icon: Users, superAdminOnly: true },
-            { href: '/super-admin/parametres/statuts-utilisateurs', label: 'Statuts des utilisateurs', icon: UserCheck, superAdminOnly: true },
-            { href: '/super-admin/parametres/periodicites', label: 'Périodicités', icon: RefreshCw, superAdminOnly: true },
-            { href: '/super-admin/configuration-app', label: "Configuration de l'application", icon: Wrench, superAdminOnly: true },
+            { href: '/super-admin/moyens-paiement', label: 'Moyens de paiement', icon: Wallet, permissions: ['gerer_moyens_paiement_plateforme'] },
+            { href: '/super-admin/devises', label: 'Devises', icon: Coins, permissions: ['gerer_devises_plateforme'] },
+            { href: '/super-admin/types-pieces', label: 'Types de pièces', icon: IdCard, permissions: ['gerer_types_pieces_plateforme'] },
+            { href: '/super-admin/roles', label: 'Rôles utilisateurs', icon: ShieldCheck, permissions: ['gerer_roles_plateforme'] },
+            { href: '/super-admin/parametres/penalites', label: 'Pénalités', icon: Settings, permissions: ['gerer_penalites_config_plateforme'] },
+            { href: '/super-admin/parametres/statuts-membres', label: 'Statuts des membres', icon: Users, permissions: ['gerer_statuts_membres_plateforme'] },
+            { href: '/super-admin/parametres/statuts-utilisateurs', label: 'Statuts des utilisateurs', icon: UserCheck, permissions: ['gerer_statuts_utilisateurs_plateforme'] },
+            { href: '/super-admin/parametres/periodicites', label: 'Périodicités', icon: RefreshCw, permissions: ['gerer_periodicites_plateforme'] },
+            { href: '/super-admin/parametres', label: 'Paramètres plateforme', icon: Settings, permissions: ['gerer_parametres_plateforme'] },
+            { href: '/super-admin/configuration-app', label: "Configuration de l'application", icon: Wrench, permissions: ['gerer_configuration_app_plateforme'] },
+            { href: '/super-admin/securite-comptes-emails', label: 'Sécurité des comptes et emails', icon: ShieldCheck, permissions: ['gerer_securite_emails_plateforme'] },
+        ],
+    },
+    {
+        key: 'securite-audit',
+        label: 'Sécurité et audit',
+        icon: ScrollText,
+        items: [
+            { href: '/super-admin/audit-logs', label: "Journal d'audit", icon: ScrollText, permissions: ['consulter_audit_plateforme'] },
+            { href: '/super-admin/historique-interventions', label: 'Historique des interventions', icon: ScrollText, permissions: ['consulter_interventions_plateforme', 'consulter_audit_plateforme'] },
+            { href: '/super-admin/restrictions-securite', label: 'Restrictions de sécurité', icon: ShieldCheck, permissions: ['consulter_restrictions_securite_plateforme', 'consulter_audit_plateforme'] },
         ],
     },
 ]
+const iconesParCle = {
+    'tableau-de-bord': LayoutDashboard,
+    pilotage: Building2,
+    'acces-utilisateurs': Users,
+    activites: RefreshCw,
+    configuration: Settings,
+    'securite-audit': ScrollText,
+}
+const iconesParHref = {
+    '/super-admin/dashboard': LayoutDashboard,
+    ...Object.fromEntries(menuGroups.flatMap((g) => g.items.map((i) => [i.href, i.icon]))),
+}
 
-const visibleMenuGroups = computed(() =>
-    menuGroups
-        .map((group) => ({ ...group, items: group.items.filter(canAccessItem) }))
-        .filter((group) => group.items.length > 0)
+// La navigation est calculee cote serveur selon les permissions effectives ;
+// le layout ne fait que l'afficher avec ses icones (aucun menu non autorise).
+const visibleMenuGroups = computed(() => {
+    const serveur = page.props.platformNavigation
+    if (Array.isArray(serveur) && serveur.length > 0) {
+        return serveur.map((group) => ({
+            ...group,
+            icon: iconesParCle[group.key] || Settings,
+            items: group.items.map((item) => ({ ...item, icon: iconesParHref[item.href] || Settings })),
+        }))
+    }
+    return [
+        ...(canSeeDashboard.value ? [{ key: 'tableau-de-bord', label: 'Tableau de bord', icon: LayoutDashboard, items: [dashboardItem] }] : []),
+        ...menuGroups
+            .map((group) => ({ ...group, items: group.items.filter(canAccessItem) }))
+            .filter((group) => group.items.length > 0),
+    ]
+})
+
+const dashboardNavItem = computed(() => {
+    const dashGroup = visibleMenuGroups.value.find((g) => g.key === 'tableau-de-bord')
+    return dashGroup?.items?.[0] || null
+})
+
+const visibleSidebarGroups = computed(() =>
+    visibleMenuGroups.value.filter((g) => g.key !== 'tableau-de-bord')
 )
 
-const allNavItems = computed(() => [
-    ...(canSeeDashboard.value ? [{ ...dashboardItem, category: 'Navigation' }] : []),
-    ...visibleMenuGroups.value.flatMap((group) =>
+const allNavItems = computed(() =>
+    visibleMenuGroups.value.flatMap((group) =>
         group.items.map((item) => ({ ...item, category: group.label }))
     ),
-])
+)
 
 function isActive(href) {
     if (href === '/super-admin/parametres') {
@@ -529,3 +567,4 @@ onUnmounted(() => {
     transform: translateY(-6px);
 }
 </style>
+

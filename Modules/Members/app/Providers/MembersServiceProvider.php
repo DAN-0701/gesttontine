@@ -4,9 +4,24 @@ namespace Modules\Members\Providers;
 
 use Nwidart\Modules\Support\ModuleServiceProvider;
 use Illuminate\Console\Scheduling\Schedule;
+use Modules\Members\Services\Ocr\FakeOcrEngine;
+use Modules\Members\Services\Ocr\OcrEngineInterface;
+use Modules\Members\Services\Ocr\TesseractOcrEngine;
 
 class MembersServiceProvider extends ModuleServiceProvider
 {
+    public function register(): void
+    {
+        parent::register();
+
+        $this->app->singleton(OcrEngineInterface::class, function () {
+            if (config('ocr.driver') === 'fake') {
+                return new FakeOcrEngine;
+            }
+
+            return new TesseractOcrEngine;
+        });
+    }
     /**
      * The name of the module.
      */

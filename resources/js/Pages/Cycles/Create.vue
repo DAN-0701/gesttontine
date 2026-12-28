@@ -536,6 +536,12 @@
                                 <input v-model="newMemberForm.numero_piece_identite" type="text" placeholder="ex: CI00293849" class="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs text-gray-900 focus:ring-2 focus:ring-[#1B6B4A]" />
                             </div>
                         </div>
+                        <IdentityDocumentUpload
+                            :type-piece="newMemberForm.type_piece_identite"
+                            v-model:recto="newMemberForm.recto"
+                            v-model:verso="newMemberForm.verso"
+                            required
+                        />
                         <div class="grid grid-cols-2 gap-3">
                             <div>
                                 <label class="block text-xs font-semibold text-gray-800 mb-1">Date d'adhésion <span class="text-red-500">*</span></label>
@@ -594,6 +600,7 @@ import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
 import CountrySelect from '@/Components/CountrySelect.vue'
 import InternationalPhoneInput from '@/Components/InternationalPhoneInput.vue'
+import IdentityDocumentUpload from '@/Components/IdentityDocumentUpload.vue'
 
 const props = defineProps({
     cycle: Object,
@@ -957,6 +964,8 @@ const newMemberForm = ref({
     adresse: '',
     type_piece_identite: typesPiecesList.value[0]?.code_piece || 'CNI',
     numero_piece_identite: '',
+    recto: null,
+    verso: null,
     date_adhesion: new Date().toISOString().split('T')[0],
     statut_id: defaultStatutId.value,
     categorie_membre_id: null,
@@ -967,16 +976,31 @@ async function submitCreateMember() {
     newMemberLoading.value = true
     newMemberError.value = ''
     try {
+        const hasFiles = !!(newMemberForm.value.recto || newMemberForm.value.verso)
+        const headers = {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-XSRF-TOKEN': decodeURIComponent((document.cookie.match(/XSRF-TOKEN=([^;]+)/)||[])[1] || ''),
+        }
+
+        let body
+        if (hasFiles) {
+            body = new FormData()
+            Object.entries(newMemberForm.value).forEach(([key, value]) => {
+                if (value !== null && value !== undefined && value !== '') {
+                    body.append(key, value)
+                }
+            })
+        } else {
+            headers['Content-Type'] = 'application/json'
+            body = JSON.stringify(newMemberForm.value)
+        }
+
         const res = await fetch('/members', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-                'X-XSRF-TOKEN': decodeURIComponent((document.cookie.match(/XSRF-TOKEN=([^;]+)/)||[])[1] || ''),
-            },
+            headers,
             credentials: 'same-origin',
-            body: JSON.stringify(newMemberForm.value),
+            body,
         })
 
         const data = await res.json().catch(() => ({}))
@@ -1012,6 +1036,8 @@ async function submitCreateMember() {
                 adresse: '',
                 type_piece_identite: typesPiecesList.value[0]?.code_piece || 'CNI',
                 numero_piece_identite: '',
+                recto: null,
+                verso: null,
                 date_adhesion: new Date().toISOString().split('T')[0],
                 statut_id: defaultStatutId.value,
                 categorie_membre_id: null,

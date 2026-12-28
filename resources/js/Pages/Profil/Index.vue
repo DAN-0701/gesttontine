@@ -348,6 +348,74 @@
                         </div>
                     </form>
                 </div>
+
+                <!-- Mes documents d'identité (portail membre uniquement) -->
+                <div v-if="isMemberProfile" class="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+                    <div class="px-6 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2 bg-gray-50/60">
+                        <div>
+                            <h2 class="text-sm font-bold text-gray-900">Mes documents d'identité</h2>
+                            <p class="text-[11px] text-gray-500">Documents rattachés uniquement à votre association active ({{ profil.association_nom }}).</p>
+                        </div>
+                        <span :class="docBadgeClass(profil.verification_documentaire_statut)" class="px-2.5 py-1 rounded-full text-[11px] font-bold">
+                            {{ docStatusLabel(profil.verification_documentaire_statut) }}
+                        </span>
+                    </div>
+                    <div class="p-6 space-y-4">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                            <div>
+                                <label class="block font-bold text-gray-700 mb-1">Type de pièce</label>
+                                <select v-model="docForm.type_piece_identite" class="w-full px-3 py-2 rounded-lg border border-gray-300 bg-white">
+                                    <option v-for="piece in docTypesList" :key="piece.code_piece" :value="piece.code_piece">{{ piece.nom_piece }}</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block font-bold text-gray-700 mb-1">Numéro de pièce</label>
+                                <input v-model="docForm.numero_piece_identite" type="text" class="w-full px-3 py-2 rounded-lg border border-gray-300" />
+                            </div>
+                        </div>
+
+                        <IdentityDocumentUpload
+                            :type-piece="docForm.type_piece_identite"
+                            v-model:recto="docForm.recto"
+                            v-model:verso="docForm.verso"
+                            :recto-error="docForm.errors.recto"
+                            :verso-error="docForm.errors.verso"
+                            required
+                        />
+
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <p v-if="docForm.errors.numero_piece_identite" class="text-xs text-red-600">{{ docForm.errors.numero_piece_identite }}</p>
+                            <button
+                                type="button"
+                                @click="submitMemberDoc"
+                                :disabled="docForm.processing || !docForm.recto"
+                                class="ml-auto px-4 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                            >
+                                {{ docForm.processing ? 'Vérification...' : 'Envoyer et vérifier' }}
+                            </button>
+                        </div>
+
+                        <div v-if="identityDocuments.length" class="pt-3 border-t border-gray-100 space-y-2">
+                            <div
+                                v-for="doc in identityDocuments"
+                                :key="doc.id"
+                                class="bg-gray-50 rounded-xl border border-gray-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                                <div>
+                                    <span class="font-bold text-gray-900">{{ doc.code_piece_declare || '—' }}</span>
+                                    <span class="text-gray-500 ml-1">· {{ doc.numero_piece || '—' }}</span>
+                                    <span :class="docBadgeClass(doc.verification_status)" class="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                                        {{ docStatusLabel(doc.verification_status) }}
+                                    </span>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <a v-if="doc.has_recto" :href="doc.recto_url" target="_blank" class="text-[11px] font-bold text-[#1B6B4A] hover:underline">Recto</a>
+                                    <a v-if="doc.has_verso" :href="doc.verso_url" target="_blank" class="text-[11px] font-bold text-[#1B6B4A] hover:underline">Verso</a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
     </component>
@@ -371,6 +439,7 @@ import MemberLayout from '@/Layouts/MemberLayout.vue'
 import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 import CountrySelect from '@/Components/CountrySelect.vue'
 import InternationalPhoneInput from '@/Components/InternationalPhoneInput.vue'
+import IdentityDocumentUpload from '@/Components/IdentityDocumentUpload.vue'
 
 const props = defineProps({
     profil: {
@@ -384,6 +453,14 @@ const props = defineProps({
     memberMode: {
         type: Boolean,
         default: false,
+    },
+    identityDocuments: {
+        type: Array,
+        default: () => [],
+    },
+    typesPieces: {
+        type: Array,
+        default: () => [],
     },
     updateUrl: {
         type: String,
@@ -461,6 +538,50 @@ const passwordForm = useForm({
 const mfaEnabled = ref(props.profil.mfa_enabled ?? false)
 const mfaMandatory = computed(() => props.profil.mfa_mandatory ?? false)
 const mfaForm = useForm({ enabled: mfaEnabled.value })
+
+const docTypesList = computed(() => (props.typesPieces && props.typesPieces.length > 0)
+    ? props.typesPieces
+    : [
+        { code_piece: 'CNI', nom_piece: "Carte Nationale d'Identité (CNI)" },
+        { code_piece: 'PASSEPORT', nom_piece: 'Passeport' },
+        { code_piece: 'PERMIS', nom_piece: 'Permis de conduire' },
+    ]
+)
+
+const docForm = useForm({
+    type_piece_identite: props.profil.type_piece_identite || docTypesList.value[0]?.code_piece || 'CNI',
+    numero_piece_identite: props.profil.numero_piece_identite || '',
+    recto: null,
+    verso: null,
+})
+
+function docStatusLabel(status) {
+    return {
+        correspondance_confirmee: 'Correspondance documentaire confirmée',
+        verification_echouee: 'Vérification échouée',
+        document_illisible: 'Document illisible',
+        verification_en_cours: 'Vérification en cours',
+        en_attente_document: 'En attente de document',
+    }[status] || 'En attente de document'
+}
+
+function docBadgeClass(status) {
+    if (status === 'correspondance_confirmee') return 'bg-emerald-100 text-emerald-800'
+    if (status === 'verification_echouee') return 'bg-red-100 text-red-700'
+    if (status === 'document_illisible') return 'bg-amber-100 text-amber-800'
+    return 'bg-gray-100 text-gray-600'
+}
+
+function submitMemberDoc() {
+    docForm.post('/membre/profil/documents-identite', {
+        forceFormData: true,
+        preserveScroll: true,
+        onSuccess: () => {
+            docForm.recto = null
+            docForm.verso = null
+        },
+    })
+}
 
 function startEditInfo() {
     infoForm.name = props.profil.name || ''

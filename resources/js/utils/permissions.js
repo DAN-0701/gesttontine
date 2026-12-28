@@ -143,3 +143,82 @@ export function groupPermissionsList(permissions) {
 
     return groups.filter((group) => group.items.length > 0)
 }
+
+/**
+ * Regroupement des permissions *_plateforme par domaine fonctionnel,
+ * sur le même principe que les groupes de permissions associatives
+ * (création d'utilisateur par le gestionnaire, rôles, droits individuels).
+ */
+export const PLATFORM_PERMISSION_GROUPS = [
+    { key: 'pilotage', label: 'Pilotage & associations' },
+    { key: 'consultation', label: 'Consultation plateforme' },
+    { key: 'acces_comptes', label: 'Comptes, accès & rôles' },
+    { key: 'configuration', label: 'Configuration' },
+    { key: 'securite_audit', label: 'Sécurité & audit' },
+    { key: 'autres', label: 'Autres permissions plateforme' },
+]
+
+const PLATFORM_NAME_GROUPS = {
+    administrer_associations_plateforme: 'pilotage',
+    gerer_associations_plateforme: 'pilotage',
+    gerer_abonnements_plateforme: 'pilotage',
+    gerer_souscriptions_plateforme: 'pilotage',
+    consulter_statistiques_plateforme: 'consultation',
+    consulter_membres_plateforme: 'consultation',
+    consulter_cycles_plateforme: 'consultation',
+    consulter_cotisations_plateforme: 'consultation',
+    consulter_cautions_penalites_plateforme: 'consultation',
+    gerer_comptes_plateforme: 'acces_comptes',
+    creer_administrateur_plateforme: 'acces_comptes',
+    modifier_administrateur_plateforme: 'acces_comptes',
+    activer_desactiver_administrateur_plateforme: 'acces_comptes',
+    gerer_permissions_administrateur_plateforme: 'acces_comptes',
+    gerer_cles_acces_plateforme: 'acces_comptes',
+    gerer_roles_plateforme: 'acces_comptes',
+    gerer_moyens_paiement_plateforme: 'configuration',
+    gerer_devises_plateforme: 'configuration',
+    gerer_types_pieces_plateforme: 'configuration',
+    gerer_penalites_config_plateforme: 'configuration',
+    gerer_statuts_membres_plateforme: 'configuration',
+    gerer_statuts_utilisateurs_plateforme: 'configuration',
+    gerer_periodicites_plateforme: 'configuration',
+    gerer_parametres_plateforme: 'configuration',
+    gerer_configuration_app_plateforme: 'configuration',
+    gerer_securite_emails_plateforme: 'configuration',
+    consulter_audit_plateforme: 'securite_audit',
+    consulter_interventions_plateforme: 'securite_audit',
+    consulter_restrictions_securite_plateforme: 'securite_audit',
+}
+
+const PLATFORM_NAME_RULES = [
+    ['pilotage', /association|abonnement|souscription/],
+    ['consultation', /consulter_/],
+    ['acces_comptes', /compte|cle|role|utilisateur|administrateur_plateforme/],
+    ['securite_audit', /audit|intervention|restriction|securite/],
+    ['configuration', /gerer_/],
+]
+
+export function platformGroupKeyForPermission(permission) {
+    const name = String(permission?.nom || '')
+    if (PLATFORM_NAME_GROUPS[name]) {
+        return PLATFORM_NAME_GROUPS[name]
+    }
+    for (const [key, pattern] of PLATFORM_NAME_RULES) {
+        if (pattern.test(name)) {
+            return key
+        }
+    }
+    return 'autres'
+}
+
+export function groupPlatformPermissionsList(permissions) {
+    const groups = PLATFORM_PERMISSION_GROUPS.map(({ key, label }) => ({ key, label, items: [] }))
+
+    for (const permission of permissions || []) {
+        const key = platformGroupKeyForPermission(permission)
+        const group = groups.find((item) => item.key === key) || groups[groups.length - 1]
+        group.items.push(permission)
+    }
+
+    return groups.filter((group) => group.items.length > 0)
+}

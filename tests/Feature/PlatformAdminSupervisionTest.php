@@ -165,4 +165,42 @@ class PlatformAdminSupervisionTest extends TestCase
         $this->actingAs($gestionnaire, 'web')->get('/super-admin/dashboard')->assertForbidden();
         $this->actingAs($gestionnaire, 'web')->get('/super-admin/associations')->assertForbidden();
     }
+
+    public function test_admin_plateforme_selectionne_une_association_et_conserve_le_contexte(): void
+    {
+        $assocId = (int) DB::table('associations')->insertGetId([
+            'nom' => 'Assoc Administrée',
+            'statut' => 'en_activite',
+        ]);
+        $roleId = (int) DB::table('roles')->whereNull('association_id')->where('nom', 'platform_admin')->value('id');
+        $actifId = (int) DB::table('statuts_users')->whereNull('association_id')->where('code_statut', 'actif')->value('id');
+
+        $platformAdmin = Users::create([
+            'association_id' => null,
+            'is_super_admin' => false,
+            'role_id' => $roleId ?: null,
+            'statut_id' => $actifId ?: null,
+            'name' => 'Admin Assoc Context',
+            'email' => 'admin.context@example.test',
+            'password' => bcrypt('Secret123!'),
+            'role' => 'platform_admin',
+            'force_password_change' => false,
+            'mfa_enabled' => false,
+        ]);
+
+        $this->actingAs($platformAdmin, 'web')
+            ->post('/super-admin/administration-association/selectionner', ['association_id' => $assocId])
+            ->assertRedirect('/dashboard');
+
+        $this->assertSame($assocId, (int) session('active_association_id'));
+
+        $this->actingAs($platformAdmin, 'web')
+            ->withSession(['active_association_id' => $assocId])
+            ->get('/dashboard')
+            ->assertOk();
+
+        $this->actingAs($this->superAdmin(), 'web')
+            ->get('/super-admin/platform-admins')
+            ->assertOk();
+    }
 }

@@ -6,6 +6,7 @@ use App\Models\Users;
 use App\Notifications\IdentityConfirmationNotification;
 use App\Support\LoginIdentity;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -43,7 +44,9 @@ class IdentityLinkService
             'account_type' => $identity->type,
             'account_id' => $identity->id,
             'code_hash' => $this->hashToken($code),
-            'expires_at' => now()->addMinutes(max(1, (int) config('rattachement.code_ttl_minutes', 5))),
+            'expires_at' => now()->addMinutes(
+                app(PlatformSecuritySettingsService::class)->duree('rattachement_code_ttl_minutes')
+            ),
             'attempts' => 0,
             'max_attempts' => max(1, (int) config('rattachement.code_max_attempts', 5)),
             'created_by' => $identity->type === LoginIdentity::TYPE_USER ? $identity->id : null,
@@ -149,7 +152,7 @@ class IdentityLinkService
             throw ValidationException::withMessages(['code' => 'Cette fiche est déjà rattachée à votre compte.']);
         }
 
-        return DB::transaction(function () use ($identity, $codeRow, $member, $linkColumn): Member {
+        return DB::transaction(function () use ($identity, $codeRow, $member): Member {
             $this->members->link($member->id, $identity);
             $member->forceFill(['en_attente_rattachement' => false])->save();
 
@@ -168,9 +171,9 @@ class IdentityLinkService
      * Fiches « en attente de rattachement » correspondant à l'email du compte
      * connecté (jamais celles d'un autre email).
      *
-     * @return \Illuminate\Support\Collection<int, Member>
+     * @return Collection<int, Member>
      */
-    public function pendingMembersFor(LoginIdentity $identity): \Illuminate\Support\Collection
+    public function pendingMembersFor(LoginIdentity $identity): Collection
     {
         return Member::withoutGlobalScopes()
             ->where('en_attente_rattachement', true)
@@ -216,7 +219,9 @@ class IdentityLinkService
             'target_type' => $kept->type,
             'target_id' => $kept->id,
             'token_hash' => $this->hashToken($token),
-            'expires_at' => now()->addMinutes(max(1, (int) config('rattachement.confirmation_ttl_minutes', 15))),
+            'expires_at' => now()->addMinutes(
+                app(PlatformSecuritySettingsService::class)->duree('rattachement_confirmation_ttl_minutes')
+            ),
             'statut' => 'en_attente',
             'created_at' => now(),
             'updated_at' => now(),
@@ -330,6 +335,7 @@ class IdentityLinkService
 
                 if ($already) {
                     $conflicts++;
+
                     continue;
                 }
 
@@ -398,7 +404,9 @@ class IdentityLinkService
             'account_id' => $identity->id,
             'new_email' => $newEmail,
             'token_hash' => $this->hashToken($token),
-            'expires_at' => now()->addMinutes(max(1, (int) config('rattachement.confirmation_ttl_minutes', 15))),
+            'expires_at' => now()->addMinutes(
+                app(PlatformSecuritySettingsService::class)->duree('rattachement_confirmation_ttl_minutes')
+            ),
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -581,4 +589,3 @@ class IdentityLinkService
         ]);
     }
 }
-

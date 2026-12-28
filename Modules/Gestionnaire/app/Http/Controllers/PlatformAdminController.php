@@ -21,8 +21,6 @@ use Modules\Abonnement\Http\Controllers\AbonnementController;
 use Modules\Abonnement\Models\Abonnement;
 use Modules\Abonnement\Models\SouscriptionAbonnement;
 use Modules\Abonnement\Services\StatistiquesAbonnementService;
-use Modules\Gestionnaire\Models\Notification;
-use Modules\Gestionnaire\Services\AssociationCreationService;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CleAcces;
@@ -42,6 +40,8 @@ use Modules\Association\Services\StatistiquesAssociationService;
 use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Services\Gateways\PaymentGatewayManager;
 use Modules\Cycle\Models\cycle as Cycle;
+use Modules\Gestionnaire\Models\Notification;
+use Modules\Gestionnaire\Services\AssociationCreationService;
 use Modules\Members\Models\members as Member;
 
 class PlatformAdminController extends Controller
@@ -51,6 +51,37 @@ class PlatformAdminController extends Controller
         $user = Auth::user();
         if (! $user || ! $user->isSuperAdmin()) {
             abort(403, 'Accès réservé au Super Administrateur de la plateforme.');
+        }
+    }
+
+    /**
+     * L'Administrateur plateforme ne peut jamais modifier ses propres
+     * permissions, celles du Super Admin, ni créer d'autre compte ou rôle
+     * disposant de droits de niveau plateforme.
+     *
+     * @param  list<int|string>  $permissionIds
+     */
+    private function assertNoSelfOrPlatformPrivilegeEscalation(?Role $role = null, ?string $nom = null, array $permissionIds = []): void
+    {
+        $user = Auth::user();
+        if (! $user || $user->isSuperAdmin()) {
+            return;
+        }
+
+        $nomNormalise = $nom !== null ? strtolower(trim($nom)) : null;
+        if (
+            ($role && in_array($role->nom, ['platform_admin', 'super_admin'], true))
+            || ($nomNormalise !== null && in_array($nomNormalise, ['platform_admin', 'super_admin'], true))
+        ) {
+            abort(403, 'La gestion des rôles plateforme et Super Admin est réservée au Super Administrateur.');
+        }
+
+        if ($permissionIds !== [] && Permission::withoutGlobalScopes()
+            ->whereIn('id', $permissionIds)
+            ->where('nom', 'like', '%_plateforme')
+            ->exists()
+        ) {
+            abort(403, 'L\'attribution de permissions de niveau plateforme est réservée au Super Administrateur.');
         }
     }
 
@@ -177,11 +208,7 @@ class PlatformAdminController extends Controller
     {
         $this->checkPlatformAccess('gerer_associations_plateforme');
 
-        $adminRole = Role::withoutGlobalScopes()
-            ->whereNull('association_id')
-            ->where('nom', 'administrateur')
-            ->whereNull('deleted_at')
-            ->first();
+        $adminRole = Role::premierRoleAssociation();
 
         return Inertia::render('SuperAdmin/Associations/Creer', [
             'abonnements' => Abonnement::where('statut', 'actif')->orderBy('montant')->get(),
@@ -303,12 +330,32 @@ class PlatformAdminController extends Controller
      */
     public function clesAcces(Request $request)
     {
-        $this->checkPlatformAccess('gerer_associations_plateforme');
+        $this->checkPlatformAccess('gerer_cles_acces_plateforme', 'gerer_associations_plateforme');
 
-        $cles = CleAcces::with('association')->latest()->paginate(PerPage::resolve($request))->withQueryString();
+        $search = trim((string) $request->input('search', ''));
+        $statut = trim((string) $request->input('statut', ''));
+
+        $query = CleAcces::with('association')->latest();
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('cle', 'like', "%{$search}%")
+                    ->orWhereHas('association', fn ($a) => $a->withoutGlobalScopes()->where('nom', 'like', "%{$search}%"));
+            });
+        }
+
+        if (in_array($statut, ['non_utilise', 'utilise', 'revoque'], true)) {
+            $query->where('statut', $statut);
+        }
+
+        $cles = $query->paginate(PerPage::resolve($request))->withQueryString();
 
         return Inertia::render('SuperAdmin/ClesAcces/Index', [
             'cles' => $cles,
+            'filters' => [
+                'search' => $search,
+                'statut' => $statut,
+            ],
         ]);
     }
 
@@ -317,7 +364,7 @@ class PlatformAdminController extends Controller
      */
     public function storeCleAcces(Request $request)
     {
-        $this->checkPlatformAccess('gerer_associations_plateforme');
+        $this->checkPlatformAccess('gerer_cles_acces_plateforme', 'gerer_associations_plateforme');
 
         $nombre = $request->input('nombre', 1);
 
@@ -345,7 +392,7 @@ class PlatformAdminController extends Controller
      */
     public function revokeCleAcces(CleAcces $cle)
     {
-        $this->checkPlatformAccess('gerer_associations_plateforme');
+        $this->checkPlatformAccess('gerer_cles_acces_plateforme', 'gerer_associations_plateforme');
 
         if ($cle->statut === 'revoque') {
             return back()->with('success', 'Cette clé est déjà révoquée.');
@@ -365,7 +412,7 @@ class PlatformAdminController extends Controller
      */
     public function reactiverCleAcces(CleAcces $cle)
     {
-        $this->checkPlatformAccess('gerer_associations_plateforme');
+        $this->checkPlatformAccess('gerer_cles_acces_plateforme', 'gerer_associations_plateforme');
 
         if ($cle->statut !== 'revoque') {
             return back()->with('success', "Cette clé n'est pas révoquée.");
@@ -386,15 +433,45 @@ class PlatformAdminController extends Controller
     {
         $this->checkPlatformAccess('gerer_comptes_plateforme');
 
-        $users = Users::withoutGlobalScopes()
+        $search = trim((string) $request->input('search', ''));
+        $associationId = $request->input('association_id');
+        $role = trim((string) $request->input('role', ''));
+
+        $query = Users::withoutGlobalScopes()
             ->with(['association', 'roleModel'])
             ->whereNotNull('association_id')
-            ->latest('id')
-            ->paginate(PerPage::resolve($request))
-            ->withQueryString();
+            ->latest('id');
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhereHas('association', fn ($a) => $a->withoutGlobalScopes()->where('nom', 'like', "%{$search}%"));
+            });
+        }
+
+        if ($associationId) {
+            $query->where('association_id', (int) $associationId);
+        }
+
+        if ($role !== '') {
+            $query->where(function ($q) use ($role) {
+                $q->where('role', $role)
+                    ->orWhereHas('roleModel', fn ($r) => $r->withoutGlobalScopes()->where('nom', $role));
+            });
+        }
+
+        $users = $query->paginate(PerPage::resolve($request))->withQueryString();
 
         return Inertia::render('SuperAdmin/Utilisateurs/Index', [
             'users' => $users,
+            'associations' => Association::orderBy('nom')->get(['id', 'nom']),
+            'roles' => Role::withoutGlobalScopes()->whereNull('association_id')->where('nom', '!=', 'platform_admin')->orderBy('nom')->pluck('nom'),
+            'filters' => [
+                'search' => $search,
+                'association_id' => $associationId ? (string) $associationId : '',
+                'role' => $role,
+            ],
         ]);
     }
 
@@ -403,16 +480,44 @@ class PlatformAdminController extends Controller
      */
     public function membres(Request $request)
     {
-        $this->checkPlatformAccess('gerer_associations_plateforme', 'consulter_statistiques_plateforme');
+        $this->checkPlatformAccess('consulter_membres_plateforme', 'gerer_associations_plateforme', 'consulter_statistiques_plateforme');
 
-        $members = Member::withoutGlobalScopes()
+        $search = trim((string) $request->input('search', ''));
+        $associationId = $request->input('association_id');
+        $statut = trim((string) $request->input('statut', ''));
+
+        $query = Member::withoutGlobalScopes()
             ->with('association')
-            ->latest('id')
-            ->paginate(PerPage::resolve($request))
-            ->withQueryString();
+            ->latest('id');
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('nom', 'like', "%{$search}%")
+                    ->orWhere('prenom', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('telephone', 'like', "%{$search}%")
+                    ->orWhereHas('association', fn ($a) => $a->withoutGlobalScopes()->where('nom', 'like', "%{$search}%"));
+            });
+        }
+
+        if ($associationId) {
+            $query->where('association_id', (int) $associationId);
+        }
+
+        if ($statut !== '') {
+            $query->where('statut', $statut);
+        }
+
+        $members = $query->paginate(PerPage::resolve($request))->withQueryString();
 
         return Inertia::render('SuperAdmin/Membres/Index', [
             'members' => $members,
+            'associations' => Association::orderBy('nom')->get(['id', 'nom']),
+            'filters' => [
+                'search' => $search,
+                'association_id' => $associationId ? (string) $associationId : '',
+                'statut' => $statut,
+            ],
         ]);
     }
 
@@ -421,17 +526,43 @@ class PlatformAdminController extends Controller
      */
     public function cycles(Request $request)
     {
-        $this->checkPlatformAccess('gerer_associations_plateforme', 'consulter_statistiques_plateforme');
+        $this->checkPlatformAccess('consulter_cycles_plateforme', 'gerer_associations_plateforme', 'consulter_statistiques_plateforme');
 
-        $cycles = Cycle::withoutGlobalScopes()
+        $search = trim((string) $request->input('search', ''));
+        $associationId = $request->input('association_id');
+        $statut = trim((string) $request->input('statut', ''));
+
+        $query = Cycle::withoutGlobalScopes()
             ->with(['association', 'createur'])
             ->withCount('membres')
-            ->latest('id')
-            ->paginate(PerPage::resolve($request))
-            ->withQueryString();
+            ->latest('id');
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('libelle', 'like', "%{$search}%")
+                    ->orWhere('periodicite', 'like', "%{$search}%")
+                    ->orWhereHas('association', fn ($a) => $a->withoutGlobalScopes()->where('nom', 'like', "%{$search}%"));
+            });
+        }
+
+        if ($associationId) {
+            $query->where('association_id', (int) $associationId);
+        }
+
+        if ($statut !== '') {
+            $query->where('statut', $statut);
+        }
+
+        $cycles = $query->paginate(PerPage::resolve($request))->withQueryString();
 
         return Inertia::render('SuperAdmin/Cycles/Index', [
             'cycles' => $cycles,
+            'associations' => Association::orderBy('nom')->get(['id', 'nom']),
+            'filters' => [
+                'search' => $search,
+                'association_id' => $associationId ? (string) $associationId : '',
+                'statut' => $statut,
+            ],
         ]);
     }
 
@@ -440,16 +571,44 @@ class PlatformAdminController extends Controller
      */
     public function paiements(Request $request)
     {
-        $this->checkPlatformAccess('gerer_associations_plateforme', 'consulter_statistiques_plateforme');
+        $this->checkPlatformAccess('consulter_cotisations_plateforme', 'gerer_associations_plateforme', 'consulter_statistiques_plateforme');
 
-        $paiements = Paiements::withoutGlobalScopes()
+        $search = trim((string) $request->input('search', ''));
+        $associationId = $request->input('association_id');
+        $statut = trim((string) $request->input('statut', ''));
+
+        $query = Paiements::withoutGlobalScopes()
             ->with(['cotisation.tour.cycle', 'association'])
-            ->latest('id')
-            ->paginate(PerPage::resolve($request))
-            ->withQueryString();
+            ->latest('id');
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('type_paiement', 'like', "%{$search}%")
+                    ->orWhereHas('association', fn ($a) => $a->withoutGlobalScopes()->where('nom', 'like', "%{$search}%"))
+                    ->orWhereHas('cotisation.tour.cycle', fn ($c) => $c->withoutGlobalScopes()->where('libelle', 'like', "%{$search}%"));
+            });
+        }
+
+        if ($associationId) {
+            $query->where('association_id', (int) $associationId);
+        }
+
+        if ($statut === 'valide') {
+            $query->where('annule', false);
+        } elseif ($statut === 'annule') {
+            $query->where('annule', true);
+        }
+
+        $paiements = $query->paginate(PerPage::resolve($request))->withQueryString();
 
         return Inertia::render('SuperAdmin/Paiements/Index', [
             'paiements' => $paiements,
+            'associations' => Association::orderBy('nom')->get(['id', 'nom']),
+            'filters' => [
+                'search' => $search,
+                'association_id' => $associationId ? (string) $associationId : '',
+                'statut' => $statut,
+            ],
         ]);
     }
 
@@ -461,7 +620,7 @@ class PlatformAdminController extends Controller
      */
     public function configurationApp()
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_configuration_app_plateforme');
 
         $logo = ParametrePlateforme::valeur('app_logo');
         $moyensGlobaux = MoyenPaiement::withoutGlobalScopes()
@@ -500,7 +659,7 @@ class PlatformAdminController extends Controller
 
     public function updateConfigurationApp(Request $request)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_configuration_app_plateforme');
 
         $validated = $request->validate([
             'app_nom' => 'required|string|max:80',
@@ -569,7 +728,14 @@ class PlatformAdminController extends Controller
 
     public function parametres(string $section = 'overview')
     {
-        $this->checkSuperAdmin();
+        $perm = match ($section) {
+            'penalites' => 'gerer_penalites_config_plateforme',
+            'statuts-membres' => 'gerer_statuts_membres_plateforme',
+            'statuts-utilisateurs' => 'gerer_statuts_utilisateurs_plateforme',
+            'periodicites' => 'gerer_periodicites_plateforme',
+            default => 'gerer_parametres_plateforme',
+        };
+        $this->checkPlatformAccess($perm);
 
         $roles = Role::withoutGlobalScopes()->whereNull('association_id')->with('permissions')->get();
         $permissions = Permission::withoutGlobalScopes()->whereNull('association_id')->get();
@@ -600,7 +766,7 @@ class PlatformAdminController extends Controller
      */
     public function storeStatutMembreGlobal(Request $request)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_statuts_membres_plateforme');
         $request->merge(['code_statut' => strtolower(trim((string) $request->input('code_statut')))]);
 
         $validated = $request->validate([
@@ -630,7 +796,7 @@ class PlatformAdminController extends Controller
 
     public function updateStatutMembreGlobal(Request $request, int $statut)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_statuts_membres_plateforme');
         $modele = StatutMembre::withoutGlobalScopes()->whereNull('association_id')->findOrFail($statut);
         $validated = $request->validate([
             'description_statut' => 'required|string|max:255',
@@ -647,7 +813,7 @@ class PlatformAdminController extends Controller
 
     public function storeStatutUserGlobal(Request $request)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_statuts_utilisateurs_plateforme');
         $request->merge(['code_statut' => strtolower(trim((string) $request->input('code_statut')))]);
 
         $validated = $request->validate([
@@ -677,7 +843,7 @@ class PlatformAdminController extends Controller
 
     public function updateStatutUserGlobal(Request $request, int $statut)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_statuts_utilisateurs_plateforme');
         $modele = StatutUser::withoutGlobalScopes()->whereNull('association_id')->findOrFail($statut);
         $validated = $request->validate([
             'description_statut' => 'required|string|max:255',
@@ -694,7 +860,7 @@ class PlatformAdminController extends Controller
 
     public function toggleStatutMembreGlobal($statut)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_statuts_membres_plateforme');
 
         $modele = StatutMembre::withoutGlobalScopes()->findOrFail($statut);
         if ($modele->association_id !== null) {
@@ -720,7 +886,7 @@ class PlatformAdminController extends Controller
      */
     public function toggleStatutUserGlobal($statut)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_statuts_utilisateurs_plateforme');
 
         $modele = StatutUser::withoutGlobalScopes()->findOrFail($statut);
         if ($modele->association_id !== null) {
@@ -746,7 +912,7 @@ class PlatformAdminController extends Controller
      */
     public function storePeriodiciteGlobal(Request $request)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_periodicites_plateforme');
         $request->merge(['code_periodicite' => strtolower(trim((string) $request->input('code_periodicite')))]);
 
         $validated = $request->validate([
@@ -780,7 +946,7 @@ class PlatformAdminController extends Controller
 
     public function updatePeriodiciteGlobal(Request $request, int $periodicite)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_periodicites_plateforme');
         $modele = Periodicite::withoutGlobalScopes()->whereNull('association_id')->findOrFail($periodicite);
         $validated = $request->validate([
             'description' => 'required|string|max:255',
@@ -802,7 +968,7 @@ class PlatformAdminController extends Controller
 
     public function togglePeriodiciteGlobal($periodicite)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_periodicites_plateforme');
 
         $modele = Periodicite::withoutGlobalScopes()->findOrFail($periodicite);
         if ($modele->association_id !== null) {
@@ -828,7 +994,7 @@ class PlatformAdminController extends Controller
      */
     public function storeParametrePenaliteGlobal(Request $request)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_penalites_config_plateforme');
         $request->merge(['code' => strtoupper(trim((string) $request->input('code')))]);
 
         $validated = $request->validate([
@@ -867,7 +1033,7 @@ class PlatformAdminController extends Controller
 
     public function updateParametrePenaliteGlobal(Request $request, int $parametre)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_penalites_config_plateforme');
         $modele = ParametrePenalite::withoutGlobalScopes()->whereNull('association_id')->findOrFail($parametre);
         $validated = $request->validate([
             'nom' => 'required|string|max:150',
@@ -889,7 +1055,7 @@ class PlatformAdminController extends Controller
 
     public function toggleParametrePenaliteGlobal(int $parametre)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_penalites_config_plateforme');
         $modele = ParametrePenalite::withoutGlobalScopes()->whereNull('association_id')->findOrFail($parametre);
         $modele->update(['actif' => ! $modele->actif]);
 
@@ -909,12 +1075,12 @@ class PlatformAdminController extends Controller
     {
         $this->checkPlatformAccess('gerer_roles_plateforme');
 
-        $roles = Role::withoutGlobalScopes()
-            ->whereNull('association_id')
-            ->whereNull('deleted_at')
-            ->with(['permissions' => fn ($q) => $q->withoutGlobalScopes()])
-            ->orderBy('nom')
-            ->get();
+        $roles = Role::ordonnerParPrioriteAssociation(
+            Role::withoutGlobalScopes()
+                ->whereNull('association_id')
+                ->whereNull('deleted_at')
+                ->with(['permissions' => fn ($q) => $q->withoutGlobalScopes()])
+        )->get();
 
         $permissions = Permission::withoutGlobalScopes()
             ->whereNull('association_id')
@@ -945,6 +1111,8 @@ class PlatformAdminController extends Controller
             'nom.unique' => 'Un rôle global portant ce nom existe déjà.',
         ]);
 
+        $this->assertNoSelfOrPlatformPrivilegeEscalation(null, $validated['nom'], $validated['permission_ids'] ?? []);
+
         $role = Role::withoutEvents(fn () => Role::create([
             'association_id' => null,
             'nom' => strtolower(trim($validated['nom'])),
@@ -972,6 +1140,7 @@ class PlatformAdminController extends Controller
         if ($role->association_id !== null) {
             abort(403, 'Ce rôle appartient à une association.');
         }
+        $this->assertNoSelfOrPlatformPrivilegeEscalation($role);
 
         $validated = $request->validate([
             'nom' => [
@@ -986,6 +1155,8 @@ class PlatformAdminController extends Controller
         ], [
             'nom.unique' => 'Un rôle global portant ce nom existe déjà.',
         ]);
+
+        $this->assertNoSelfOrPlatformPrivilegeEscalation($role, $validated['nom'], $validated['permission_ids']);
 
         $role->update([
             'nom' => strtolower(trim($validated['nom'])),
@@ -1012,6 +1183,7 @@ class PlatformAdminController extends Controller
         if ($role->association_id !== null) {
             abort(403, 'Ce rôle appartient à une association.');
         }
+        $this->assertNoSelfOrPlatformPrivilegeEscalation($role);
 
         $role->update(['statut' => ! $role->statut]);
 
@@ -1034,6 +1206,7 @@ class PlatformAdminController extends Controller
         if ($role->association_id !== null) {
             abort(403, 'Ce rôle appartient à une association.');
         }
+        $this->assertNoSelfOrPlatformPrivilegeEscalation($role);
 
         $nom = $role->nom;
         $role->delete();
@@ -1100,14 +1273,74 @@ class PlatformAdminController extends Controller
             ->orderBy('id')
             ->get();
 
-        $platformPermissions = Permission::withoutGlobalScopes()
-            ->whereNull('association_id')
-            ->orderBy('groupe')
-            ->orderBy('nom')
-            ->get(['id', 'nom', 'description', 'groupe']);
+        $platformPermissions = $this->platformPermissionsCatalogue();
 
         return Inertia::render('SuperAdmin/SuperAdmins/Index', [
             'superAdmins' => $superAdmins,
+            'platformAdmins' => $platformAdmins,
+            'platformPermissions' => $platformPermissions,
+            'statuts' => $statuts,
+        ]);
+    }
+
+    /**
+     * Page dédiée à la gestion des Administrateurs Plateforme (délégation de permissions).
+     */
+    public function platformAdmins()
+    {
+        $this->checkSuperAdmin();
+
+        $platformUsers = Users::withTrashed()
+            ->whereNull('association_id')
+            ->where('is_super_admin', false)
+            ->with([
+                'statutModel' => fn ($q) => $q->withoutGlobalScopes(),
+                'roleModel' => fn ($q) => $q->withoutGlobalScopes(),
+            ])
+            ->orderByDesc('id')
+            ->get();
+
+        $userIds = $platformUsers->pluck('id')->all();
+        $overridesByUser = UserPermission::withoutGlobalScopes()
+            ->whereIn('user_id', $userIds)
+            ->whereNull('association_id')
+            ->get()
+            ->groupBy('user_id');
+
+        $platformAdmins = $platformUsers->map(function (Users $user) use ($overridesByUser) {
+            $overrides = ($overridesByUser->get($user->id) ?? collect())
+                ->keyBy('permission_id')
+                ->map(fn ($ov) => [
+                    'autorise' => (bool) $ov->autorise,
+                    'locked_by_superadmin' => (bool) $ov->locked_by_superadmin,
+                ]);
+
+            return [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'is_super_admin' => false,
+                'role' => $user->roleModel?->nom ?? $user->role,
+                'statut_id' => $user->statut_id,
+                'statut_nom' => $user->statutModel
+                    ? ($user->statutModel->description_statut ?: $user->statutModel->code_statut)
+                    : 'Actif',
+                'actif' => AccountStatus::isUserAllowed($user),
+                'supprime' => $user->trashed(),
+                'created_at' => $user->created_at,
+                'last_login_at' => $user->last_login_at,
+                'user_perms' => $overrides,
+            ];
+        })->values();
+
+        $statuts = StatutUser::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->orderBy('id')
+            ->get();
+
+        $platformPermissions = $this->platformPermissionsCatalogue();
+
+        return Inertia::render('SuperAdmin/PlatformAdmins/Index', [
             'platformAdmins' => $platformAdmins,
             'platformPermissions' => $platformPermissions,
             'statuts' => $statuts,
@@ -1214,6 +1447,118 @@ class PlatformAdminController extends Controller
         ]);
 
         return back()->with('success', 'Permission de l’administrateur plateforme mise à jour.');
+    }
+
+    /**
+     * Page dédiée aux permissions d'un Administrateur plateforme : groupes,
+     * état accordé/refusé et attribution de nouvelles permissions.
+     */
+    public function platformAdminPermissions(Request $request, $user)
+    {
+        $this->checkSuperAdmin();
+
+        $cible = $this->platformAdminCible($user);
+        $overrides = UserPermission::withoutGlobalScopes()
+            ->where('user_id', $cible->id)
+            ->whereNull('association_id')
+            ->get()
+            ->keyBy('permission_id')
+            ->map(fn ($ov) => [
+                'autorise' => (bool) $ov->autorise,
+                'locked_by_superadmin' => (bool) $ov->locked_by_superadmin,
+            ]);
+
+        $rolePermissionIds = [];
+        $roleId = Role::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->where('nom', 'platform_admin')
+            ->whereNull('deleted_at')
+            ->value('id');
+        if ($roleId) {
+            $rolePermissionIds = Permission::withoutGlobalScopes()
+                ->whereNull('association_id')
+                ->whereHas('roles', fn ($q) => $q->withoutGlobalScopes()->whereKey($roleId))
+                ->pluck('permissions.id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+        }
+
+        return Inertia::render('SuperAdmin/PlatformAdmins/Permissions', [
+            'platformAdmin' => [
+                'id' => $cible->id,
+                'name' => $cible->name,
+                'email' => $cible->email,
+                'actif' => AccountStatus::isUserAllowed($cible),
+                'supprime' => $cible->trashed(),
+                'user_perms' => $overrides,
+            ],
+            'platformPermissions' => $this->platformPermissionsCatalogue(),
+            'rolePermissionIds' => $rolePermissionIds,
+        ]);
+    }
+
+    /**
+     * Accorde ou refuse un ensemble de permissions globales en une seule action.
+     *
+     * @param  list<int|string>  $permissionIds
+     */
+    public function updatePlatformAdminPermissionsBulk(Request $request, $user)
+    {
+        $this->checkSuperAdmin();
+
+        $cible = $this->platformAdminCible($user);
+
+        $validated = $request->validate([
+            'permission_ids' => 'required|array|min:1',
+            'permission_ids.*' => 'integer|exists:permissions,id',
+            'autorise' => 'required|boolean',
+        ]);
+
+        $validIds = Permission::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->whereIn('id', $validated['permission_ids'])
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        foreach ($validIds as $permissionId) {
+            UserPermission::updateOrCreate(
+                ['user_id' => $cible->id, 'permission_id' => $permissionId],
+                [
+                    'association_id' => null,
+                    'autorise' => (bool) $validated['autorise'],
+                    'locked_by_superadmin' => true,
+                ]
+            );
+        }
+
+        $this->journaliser('modification_permission_platform_admin_groupe', $cible->id, [
+            'email' => $cible->email,
+            'permission_ids' => $validIds,
+            'autorise' => (bool) $validated['autorise'],
+        ]);
+
+        return back()->with('success', count($validIds).' permission(s) mise(s) à jour.');
+    }
+
+    /** @return \Illuminate\Database\Eloquent\Collection<int, Permission> */
+    private function platformPermissionsCatalogue()
+    {
+        return Permission::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->where('nom', 'like', '%_plateforme')
+            ->orderBy('nom')
+            ->get(['id', 'nom', 'description', 'groupe']);
+    }
+
+    private function platformAdminCible($user): Users
+    {
+        return Users::withTrashed()
+            ->whereNull('association_id')
+            ->where('is_super_admin', false)
+            ->findOrFail($user);
     }
 
     public function storeSuperAdmin(Request $request, TemporaryPasswordService $temporaryPasswords)
@@ -1496,7 +1841,7 @@ class PlatformAdminController extends Controller
      */
     public function typesPieces()
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_types_pieces_plateforme');
 
         $pieces = TypePieceIdentite::withoutGlobalScopes()
             ->whereNull('association_id')
@@ -1510,7 +1855,7 @@ class PlatformAdminController extends Controller
 
     public function storeTypePiece(Request $request)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_types_pieces_plateforme');
 
         $validated = $request->validate([
             'code_piece' => ['required', 'string', 'max:50', 'regex:/^[A-Za-z0-9_-]+$/'],
@@ -1541,7 +1886,7 @@ class PlatformAdminController extends Controller
 
     public function updateTypePiece(Request $request, $id)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_types_pieces_plateforme');
 
         $piece = TypePieceIdentite::withoutGlobalScopes()->findOrFail($id);
 
@@ -1573,7 +1918,7 @@ class PlatformAdminController extends Controller
      */
     public function moyensPaiement()
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_moyens_paiement_plateforme');
 
         $moyens = MoyenPaiement::where(function ($q) {
             $q->where('est_global', true)->orWhereNull('association_id');
@@ -1588,7 +1933,7 @@ class PlatformAdminController extends Controller
 
     public function storeMoyenPaiement(Request $request)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_moyens_paiement_plateforme');
 
         $validated = $request->validate([
             'code_paiement' => 'required|string|max:80|unique:moyens_paiement,code_paiement',
@@ -1624,7 +1969,7 @@ class PlatformAdminController extends Controller
 
     public function updateMoyenPaiement(Request $request, MoyenPaiement $moyen)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_moyens_paiement_plateforme');
 
         $validated = $request->validate([
             'nom_paiement' => 'sometimes|required|string|max:120',
@@ -1646,7 +1991,7 @@ class PlatformAdminController extends Controller
 
     public function toggleMoyenPaiement(MoyenPaiement $moyen)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_moyens_paiement_plateforme');
 
         $nouveauStatut = $moyen->statut === 'actif' ? 'inactif' : 'actif';
         $moyen->update(['statut' => $nouveauStatut]);
@@ -1666,7 +2011,7 @@ class PlatformAdminController extends Controller
      */
     public function devises()
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_devises_plateforme');
 
         $devises = Devise::whereNull('association_id')
             ->orderBy('code_devise')
@@ -1679,7 +2024,7 @@ class PlatformAdminController extends Controller
 
     public function storeDevise(Request $request)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_devises_plateforme');
 
         $validated = $request->validate([
             'code_devise' => 'required|string|max:10',
@@ -1718,7 +2063,7 @@ class PlatformAdminController extends Controller
 
     public function updateDevise(Request $request, Devise $devise)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_devises_plateforme');
 
         $validated = $request->validate([
             'nom_devise' => 'required|string|max:100',
@@ -1745,7 +2090,7 @@ class PlatformAdminController extends Controller
 
     public function toggleDevise(Devise $devise)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_devises_plateforme');
 
         $nouveauStatut = $devise->statut === 'actif' ? 'inactif' : 'actif';
         $devise->update(['statut' => $nouveauStatut]);
@@ -1863,15 +2208,38 @@ class PlatformAdminController extends Controller
      */
     public function souscriptions(Request $request)
     {
-        $this->checkPlatformAccess('gerer_abonnements_plateforme');
+        $this->checkPlatformAccess('gerer_souscriptions_plateforme', 'gerer_abonnements_plateforme');
 
-        $souscriptions = SouscriptionAbonnement::with(['abonnement', 'cleAcces.association', 'association', 'moyenPaiement'])
-            ->latest('id')
-            ->paginate(PerPage::resolve($request))
-            ->withQueryString();
+        $search = trim((string) $request->input('search', ''));
+        $statut = trim((string) $request->input('statut', ''));
+
+        $query = SouscriptionAbonnement::with(['abonnement', 'cleAcces.association', 'association', 'moyenPaiement'])
+            ->latest('id');
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('nom', 'like', "%{$search}%")
+                    ->orWhere('prenom', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('reference_paiement', 'like', "%{$search}%")
+                    ->orWhereHas('abonnement', fn ($a) => $a->where('nom', 'like', "%{$search}%"))
+                    ->orWhereHas('cleAcces', fn ($c) => $c->where('cle', 'like', "%{$search}%"))
+                    ->orWhereHas('association', fn ($a) => $a->withoutGlobalScopes()->where('nom', 'like', "%{$search}%"));
+            });
+        }
+
+        if (in_array($statut, ['paye', 'en_attente', 'annule', 'bloque'], true)) {
+            $query->where('statut', $statut);
+        }
+
+        $souscriptions = $query->paginate(PerPage::resolve($request))->withQueryString();
 
         return Inertia::render('SuperAdmin/Souscriptions/Index', [
             'souscriptions' => $souscriptions,
+            'filters' => [
+                'search' => $search,
+                'statut' => $statut,
+            ],
         ]);
     }
 
@@ -1978,7 +2346,7 @@ class PlatformAdminController extends Controller
      */
     public function administrationAssociation(Request $request)
     {
-        $this->checkPlatformAccess('gerer_associations_plateforme');
+        $this->checkPlatformAccess('administrer_associations_plateforme', 'gerer_associations_plateforme');
 
         $associations = Association::query()
             ->withCount(['members', 'cycles', 'users'])
@@ -2000,6 +2368,7 @@ class PlatformAdminController extends Controller
         return Inertia::render('SuperAdmin/AdministrationAssociation/Index', [
             'associations' => $associations,
             'activeAssociationId' => $activeId,
+            'isSuperAdmin' => (bool) Auth::user()?->isSuperAdmin(),
         ]);
     }
 
@@ -2008,7 +2377,7 @@ class PlatformAdminController extends Controller
      */
     public function selectionnerAssociation(Request $request)
     {
-        $this->checkPlatformAccess('gerer_associations_plateforme');
+        $this->checkPlatformAccess('administrer_associations_plateforme', 'gerer_associations_plateforme');
 
         $validated = $request->validate([
             'association_id' => 'required|integer|exists:associations,id',
@@ -2030,7 +2399,7 @@ class PlatformAdminController extends Controller
             'nouvelles_valeurs' => [
                 'utilisateur_id' => Auth::id(),
                 'utilisateur_nom' => Auth::user()?->name,
-                'role' => 'Super Administrateur',
+                'role' => Auth::user()?->isSuperAdmin() ? 'Super Administrateur' : 'Administrateur Plateforme',
                 'association_id' => $association->id,
                 'association_nom' => $association->nom,
                 'horodatage' => now()->toIso8601String(),
@@ -2045,13 +2414,16 @@ class PlatformAdminController extends Controller
     }
 
     /**
-     * Quitter le contexte d'administration d'association et revenir à l'espace Super Administrateur.
+     * Quitter le contexte d'administration d'association et revenir à l'espace
+     * d'origine (Super Admin ou Administrateur plateforme).
      */
     public function quitterAdministrationAssociation(Request $request)
     {
-        $this->checkPlatformAccess('gerer_associations_plateforme');
+        $this->checkPlatformAccess('administrer_associations_plateforme', 'gerer_associations_plateforme');
 
         $assocId = $request->session()->get('active_association_id');
+        $user = Auth::user();
+        $roleLabel = $user?->isSuperAdmin() ? 'Super Administrateur' : 'Administrateur Plateforme';
 
         if ($assocId) {
             $association = Association::find((int) $assocId);
@@ -2064,8 +2436,8 @@ class PlatformAdminController extends Controller
                 'model_id' => (int) $assocId,
                 'nouvelles_valeurs' => [
                     'utilisateur_id' => Auth::id(),
-                    'utilisateur_nom' => Auth::user()?->name,
-                    'role' => 'Super Administrateur',
+                    'utilisateur_nom' => $user?->name,
+                    'role' => $roleLabel,
                     'association_id' => (int) $assocId,
                     'association_nom' => $association?->nom,
                     'horodatage' => now()->toIso8601String(),
@@ -2076,7 +2448,11 @@ class PlatformAdminController extends Controller
 
         $request->session()->forget('active_association_id');
 
-        return redirect('/super-admin/administration-association')
+        $destination = $user?->isSuperAdmin()
+            ? '/super-admin/administration-association'
+            : ($user?->homePath() ?? '/super-admin/dashboard');
+
+        return redirect($destination)
             ->with('success', "Vous avez quitté le contexte de l'association.");
     }
 

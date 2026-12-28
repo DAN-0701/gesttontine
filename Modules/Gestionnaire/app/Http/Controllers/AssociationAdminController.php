@@ -99,6 +99,33 @@ class AssociationAdminController extends Controller
     }
 
     /**
+     * @param  list<int|string>  $permissionIds
+     */
+    private function assertNoPlatformPermissions(array $permissionIds): void
+    {
+        if ($permissionIds === []) {
+            return;
+        }
+
+        $hasPlatformPermission = Permission::withoutGlobalScopes()
+            ->whereIn('id', $permissionIds)
+            ->where('nom', 'like', '%_plateforme')
+            ->exists();
+
+        if ($hasPlatformPermission) {
+            abort(403, "L'attribution de permissions de niveau plateforme est réservée au Super Administrateur.");
+        }
+    }
+
+    private function assertRoleNotReserved(Role $role): void
+    {
+        $nom = strtolower((string) $role->nom);
+        if ($role->association_id === null && in_array($nom, ['platform_admin', 'super_admin'], true)) {
+            abort(403, 'La gestion des rôles réservés à la plateforme est interdite dans cet écran.');
+        }
+    }
+
+    /**
      * Gérer les Rôles de l'association
      */
     public function roles()
@@ -111,6 +138,7 @@ class AssociationAdminController extends Controller
         $localRoles = Role::withoutGlobalScopes()
             ->where('association_id', $assocId)
             ->whereNull('deleted_at')
+            ->whereNotIn('nom', ['platform_admin', 'super_admin'])
             ->with(['permissions' => fn ($q) => $q->withoutGlobalScopes()])
             ->get()
             ->map(function ($role) {
@@ -133,7 +161,7 @@ class AssociationAdminController extends Controller
 
         $globalRoles = Role::withoutGlobalScopes()
             ->whereNull('association_id')
-            ->where('nom', '!=', 'platform_admin')
+            ->whereNotIn('nom', ['platform_admin', 'super_admin'])
             ->whereNull('deleted_at')
             ->with(['permissions' => fn ($q) => $q->withoutGlobalScopes()])
             ->get()
@@ -185,9 +213,15 @@ class AssociationAdminController extends Controller
             'permission_ids.*' => 'exists:permissions,id',
         ]);
 
+        $nom = strtolower(trim($validated['nom']));
+        if (in_array($nom, ['platform_admin', 'super_admin'], true)) {
+            abort(403, 'La création de rôles réservés à la plateforme est interdite.');
+        }
+        $this->assertNoPlatformPermissions($validated['permission_ids'] ?? []);
+
         $role = Role::create([
             'association_id' => $assocId,
-            'nom' => strtolower(trim($validated['nom'])),
+            'nom' => $nom,
             'description' => $validated['description'] ?? null,
             'statut' => true,
             'est_defaut' => false,
@@ -218,11 +252,13 @@ class AssociationAdminController extends Controller
         if ($role->association_id !== $assocId) {
             abort(403);
         }
+        $this->assertRoleNotReserved($role);
 
         $validated = $request->validate([
             'permission_ids' => 'present|array',
             'permission_ids.*' => 'exists:permissions,id',
         ]);
+        $this->assertNoPlatformPermissions($validated['permission_ids']);
 
         $anciensIds = RolePermission::where('role_id', $role->id)->pluck('permission_id')->all();
 
@@ -252,6 +288,7 @@ class AssociationAdminController extends Controller
         if ($role->association_id !== $assocId) {
             abort(403);
         }
+        $this->assertRoleNotReserved($role);
 
         $validated = $request->validate([
             'nom' => 'required|string|max:100',
@@ -260,13 +297,19 @@ class AssociationAdminController extends Controller
             'permission_ids.*' => 'exists:permissions,id',
         ]);
 
+        $nom = strtolower(trim($validated['nom']));
+        if (in_array($nom, ['platform_admin', 'super_admin'], true)) {
+            abort(403, 'Le nom de rôle réservé à la plateforme est interdit.');
+        }
+        $this->assertNoPlatformPermissions($validated['permission_ids']);
+
         $anciennes = [
             'nom' => $role->nom,
             'description' => $role->description,
         ];
 
         $role->update([
-            'nom' => strtolower(trim($validated['nom'])),
+            'nom' => $nom,
             'description' => $validated['description'] ?? null,
         ]);
 
@@ -295,6 +338,7 @@ class AssociationAdminController extends Controller
         if ($role->association_id !== $assocId) {
             abort(403);
         }
+        $this->assertRoleNotReserved($role);
 
         $role->update(['statut' => ! $role->statut]);
         $etat = $role->statut ? 'activé' : 'suspendu';
@@ -318,6 +362,7 @@ class AssociationAdminController extends Controller
             ->whereNull('deleted_at')
             ->firstOrFail();
 
+        $this->assertRoleNotReserved($role);
         abort_unless($role->statut, 403, 'Ce rôle est désactivé sur la plateforme.');
 
         $currentStatus = DB::table('association_role_settings')
@@ -352,15 +397,18 @@ class AssociationAdminController extends Controller
             ->whereNull('association_id')
             ->whereNull('deleted_at')
             ->firstOrFail();
+        $this->assertRoleNotReserved($role);
 
         $validated = $request->validate([
             'permission_ids' => 'present|array',
             'permission_ids.*' => 'integer|distinct',
         ]);
         $permissionIds = array_map('intval', $validated['permission_ids']);
+        $this->assertNoPlatformPermissions($permissionIds);
 
         $allowedPermissionCount = Permission::withoutGlobalScopes()
             ->whereIn('id', $permissionIds)
+            ->where('nom', 'not like', '%_plateforme')
             ->where(function ($query) use ($assocId) {
                 $query->whereNull('association_id')->orWhere('association_id', $assocId);
             })
@@ -424,6 +472,7 @@ class AssociationAdminController extends Controller
             ->whereNull('association_id')
             ->whereNull('deleted_at')
             ->firstOrFail();
+        $this->assertRoleNotReserved($role);
 
         DB::transaction(function () use ($assocId, $role) {
             DB::table('association_role_permissions')
@@ -1097,9 +1146,21 @@ class AssociationAdminController extends Controller
             'description' => 'nullable|string|max:255',
         ]);
 
+        $codePiece = strtoupper(trim($validated['code_piece']));
+        $existingLocal = TypePieceIdentite::withoutGlobalScopes()
+            ->where('association_id', $assocId)
+            ->where('code_piece', $codePiece)
+            ->exists();
+
+        if ($existingLocal) {
+            throw ValidationException::withMessages([
+                'code_piece' => 'Ce code de pièce existe déjà pour votre association.',
+            ]);
+        }
+
         $piece = TypePieceIdentite::create([
             'association_id' => $assocId,
-            'code_piece' => strtoupper(trim($validated['code_piece'])),
+            'code_piece' => $codePiece,
             'nom_piece' => $validated['nom_piece'],
             'description' => $validated['description'] ?? null,
             'statut' => true,
@@ -1179,27 +1240,67 @@ class AssociationAdminController extends Controller
 
     public function toggleTypePiece($id)
     {
-        $assocId = Auth::user()->effectiveAssociationId();
+        $assocId = $this->requireAssociationId();
         $piece = TypePieceIdentite::withoutGlobalScopes()->findOrFail($id);
 
-        if ((int) $piece->association_id !== (int) $assocId) {
-            abort(403, 'Seuls les types de pièces personnalisés de votre association peuvent être modifiés.');
+        if ((int) $piece->association_id === (int) $assocId) {
+            $this->checkPermissionOrAdmin($piece->statut ? 'desactiver_type_piece' : 'activer_type_piece');
+            $piece->update(['statut' => ! $piece->statut]);
+
+            $this->logAudit(
+                $piece->statut ? 'activation_type_piece' : 'desactivation_type_piece',
+                'TypePieceIdentite',
+                $piece->id,
+                null,
+                ['nom_piece' => $piece->nom_piece, 'statut' => (bool) $piece->statut]
+            );
+
+            return back()->with('success', $piece->statut
+                ? 'Type de pièce activé.'
+                : 'Type de pièce désactivé.');
+        }
+
+        if ($piece->association_id !== null) {
+            abort(403, 'Vous ne pouvez pas modifier ce type de pièce.');
         }
 
         $this->checkPermissionOrAdmin($piece->statut ? 'desactiver_type_piece' : 'activer_type_piece');
-        $piece->update(['statut' => ! $piece->statut]);
+
+        $local = TypePieceIdentite::withoutGlobalScopes()
+            ->where('association_id', $assocId)
+            ->where('code_piece', $piece->code_piece)
+            ->first();
+
+        $nouveauStatut = $local ? ! (bool) $local->statut : ! (bool) $piece->statut;
+
+        $target = $local ?: TypePieceIdentite::withoutEvents(fn () => TypePieceIdentite::create([
+            'association_id' => $assocId,
+            'code_piece' => $piece->code_piece,
+            'nom_piece' => $piece->nom_piece,
+            'description' => $piece->description,
+            'statut' => $nouveauStatut,
+        ]));
+
+        if ($local) {
+            $local->update(['statut' => $nouveauStatut]);
+        }
 
         $this->logAudit(
-            $piece->statut ? 'activation_type_piece' : 'desactivation_type_piece',
+            $nouveauStatut ? 'activation_type_piece' : 'desactivation_type_piece',
             'TypePieceIdentite',
-            $piece->id,
+            $target->id,
             null,
-            ['nom_piece' => $piece->nom_piece, 'statut' => (bool) $piece->statut]
+            [
+                'nom_piece' => $target->nom_piece,
+                'statut' => (bool) $nouveauStatut,
+                'source' => 'global_override',
+                'code_piece' => $target->code_piece,
+            ]
         );
 
-        return back()->with('success', $piece->statut
-            ? 'Type de pièce activé.'
-            : 'Type de pièce désactivé.');
+        return back()->with('success', $nouveauStatut
+            ? "Le type de pièce « {$target->nom_piece} » a été activé pour votre association."
+            : "Le type de pièce « {$target->nom_piece} » a été désactivé pour votre association.");
     }
 
     public function destroyTypePiece($id)

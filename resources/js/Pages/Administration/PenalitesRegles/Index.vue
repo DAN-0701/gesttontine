@@ -20,6 +20,22 @@
             </div>
 
             <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+                <div class="p-4 border-b border-gray-100 flex flex-col sm:flex-row gap-3">
+                    <div class="relative flex-1">
+                        <Search class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            v-model="search"
+                            type="text"
+                            placeholder="Rechercher par nom, description, condition, action ou mode..."
+                            class="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                    </div>
+                    <select v-model="statutFilter" class="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]">
+                        <option value="all">Tous les statuts</option>
+                        <option value="actif">Active</option>
+                        <option value="inactif">Désactivée</option>
+                    </select>
+                </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-xs text-gray-700">
                         <thead class="bg-[#F5F5F0] text-gray-600 font-bold uppercase text-[10px]">
@@ -33,7 +49,7 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100">
-                            <tr v-for="r in regles" :key="r.id" class="hover:bg-gray-50/60">
+                            <tr v-for="r in filteredRegles" :key="r.id" class="hover:bg-gray-50/60">
                                 <td class="p-3.5">
                                     <p class="font-bold text-gray-900">{{ r.nom }}</p>
                                     <p class="text-[10px] text-gray-500">{{ r.description || '—' }}</p>
@@ -223,6 +239,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { router, useForm, usePage } from '@inertiajs/vue3'
+import { Search } from 'lucide-vue-next'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
 const props = defineProps({
@@ -236,6 +253,25 @@ const page = usePage()
 const showModal = ref(false)
 const detailRegle = ref(null)
 const editing = ref(null)
+
+const search = ref('')
+const statutFilter = ref('all')
+
+const filteredRegles = computed(() => {
+    const q = search.value.trim().toLowerCase()
+    return (props.regles || []).filter((r) => {
+        const matchText = !q
+            || (r.nom || '').toLowerCase().includes(q)
+            || (r.description || '').toLowerCase().includes(q)
+            || (r.condition_parametre?.nom || '').toLowerCase().includes(q)
+            || (r.action_parametre?.nom || '').toLowerCase().includes(q)
+            || (r.mode_parametre?.nom || '').toLowerCase().includes(q)
+        const matchStatut = statutFilter.value === 'all'
+            || (statutFilter.value === 'actif' && r.actif)
+            || (statutFilter.value === 'inactif' && !r.actif)
+        return matchText && matchStatut
+    })
+})
 
 function can(permission) {
     const user = page.props.auth?.user

@@ -108,8 +108,18 @@
                                 placeholder="ex: CI00293849"
                                 class="w-full px-4 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
                             />
+                            <p v-if="form.errors.numero_piece_identite" class="mt-1 text-xs text-red-600">{{ form.errors.numero_piece_identite }}</p>
                         </div>
                     </div>
+
+                    <IdentityDocumentUpload
+                        :type-piece="form.type_piece_identite"
+                        v-model:recto="form.recto"
+                        v-model:verso="form.verso"
+                        :recto-error="form.errors.recto"
+                        :verso-error="form.errors.verso"
+                        required
+                    />
 
                     <!-- Row 5: Date d'adhésion & Statut dynamique -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -187,6 +197,7 @@ import { Link, useForm } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import CountrySelect from '@/Components/CountrySelect.vue'
 import InternationalPhoneInput from '@/Components/InternationalPhoneInput.vue'
+import IdentityDocumentUpload from '@/Components/IdentityDocumentUpload.vue'
 
 const props = defineProps({
     statuts: Array,
@@ -225,12 +236,16 @@ const form = useForm({
     adresse: '',
     type_piece_identite: typesPiecesList.value.length > 0 ? typesPiecesList.value[0].code_piece : 'CNI',
     numero_piece_identite: '',
+    recto: null,
+    verso: null,
     date_adhesion: new Date().toISOString().substring(0, 10),
     statut_id: statutsList.value.length > 0 ? statutsList.value[0].id : null,
     categorie_membre_id: null,
 })
 
 function submit() {
-    form.post('/members')
+    form.post('/members', {
+        forceFormData: true,
+    })
 }
 </script>

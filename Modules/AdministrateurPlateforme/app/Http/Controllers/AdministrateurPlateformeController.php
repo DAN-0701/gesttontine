@@ -2,13 +2,14 @@
 
 namespace Modules\AdministrateurPlateforme\Http\Controllers;
 
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Modules\Gestionnaire\Http\Controllers\PlatformAdminController;
+use Inertia\Inertia;
 use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Permission;
+use Modules\Association\Models\Role;
+use Modules\Gestionnaire\Http\Controllers\PlatformAdminController;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Espace de l'Administrateur plateforme : compte entreprise identifié par le
@@ -18,13 +19,9 @@ use Modules\Association\Models\Permission;
  */
 class AdministrateurPlateformeController extends PlatformAdminController
 {
-    public function index(Request $request): JsonResponse|RedirectResponse
+    public function index(Request $request): Response
     {
         $user = auth('web')->user();
-
-        if ($request->header('X-Inertia')) {
-            return redirect($user->homePath());
-        }
 
         AuditLog::create([
             'association_id' => null,
@@ -35,6 +32,13 @@ class AdministrateurPlateformeController extends PlatformAdminController
             'nouvelles_valeurs' => ['module' => 'AdministrateurPlateforme'],
             'ip_address' => $request->ip(),
         ]);
+
+        // Ce point d'entree est une sonde de module (JSON). Une visite Inertia
+        // ne doit jamais recevoir de JSON brut : on redirige vers l'espace
+        // fonctionnel autorise avant de construire la reponse.
+        if ($request->header('X-Inertia')) {
+            return Inertia::location($user->homePath());
+        }
 
         return response()->json([
             'module' => 'AdministrateurPlateforme',
@@ -51,11 +55,15 @@ class AdministrateurPlateformeController extends PlatformAdminController
         ]);
     }
 
-    public function listeAssociations(): JsonResponse
+    public function listeAssociations(): Response
     {
         $user = auth('web')->user();
         abort_unless($user->hasPermission('gerer_associations_plateforme'), 403,
             'La permission gerer_associations_plateforme est requise.');
+
+        if (request()->header('X-Inertia')) {
+            return Inertia::location('/super-admin/associations');
+        }
 
         return response()->json([
             'associations' => Association::withoutGlobalScopes()
@@ -69,7 +77,7 @@ class AdministrateurPlateformeController extends PlatformAdminController
      */
     private function platformPermissions(int $userId): array
     {
-        $roleId = \Modules\Association\Models\Role::withoutGlobalScopes()
+        $roleId = Role::withoutGlobalScopes()
             ->whereNull('association_id')
             ->where('nom', 'platform_admin')
             ->value('id');

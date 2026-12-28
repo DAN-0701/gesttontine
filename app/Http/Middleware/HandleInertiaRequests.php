@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Services\ActiveMemberResolver;
 use App\Services\IdentitySpaceService;
 use App\Support\LoginIdentity;
+use App\Support\PlatformNavigation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Middleware;
@@ -101,15 +102,23 @@ class HandleInertiaRequests extends Middleware
                 'active_association_id' => $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION),
                 'active_space' => $request->session()->get(IdentitySpaceService::SESSION_SPACE),
             ],
+            'platformNavigation' => ($isSuperAdmin || $isPlatformAdmin)
+                ? PlatformNavigation::groups($user)
+                : [],
             'adminAssociation' => [
                 'active' => $adminAssociationActif,
                 'association_id' => $activeAssociation?->id,
                 'association_nom' => $activeAssociation?->nom,
                 'associations' => $superAdminAssociations,
+                'is_super_admin' => (bool) $isSuperAdmin,
+                'role_label' => $isSuperAdmin ? 'Super Administrateur' : 'Administrateur Plateforme',
+                'return_label' => $isSuperAdmin ? 'Super Admin' : 'espace plateforme',
             ],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),
+                'info' => fn () => $request->session()->get('info'),
+                'warning' => fn () => $request->session()->get('warning'),
             ],
             'appName' => fn () => ParametrePlateforme::valeur('app_nom', config('app.name', 'Tontine')),
             'appLogo' => fn () => ($logo = ParametrePlateforme::valeur('app_logo')) ? asset('storage/'.ltrim($logo, '/')) : null,

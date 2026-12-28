@@ -183,13 +183,6 @@
             </aside>
 
             <main class="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto min-w-0">
-                <div v-if="$page.props.flash?.success" class="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
-                    {{ $page.props.flash.success }}
-                </div>
-                <div v-if="$page.props.flash?.error" class="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
-                    {{ $page.props.flash.error }}
-                </div>
-
                 <slot />
             </main>
         </div>

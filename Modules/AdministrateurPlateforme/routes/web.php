@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Inertia\Inertia;
 use Modules\AdministrateurPlateforme\Http\Controllers\AdministrateurPlateformeController;
 
 /*
@@ -9,8 +10,11 @@ use Modules\AdministrateurPlateforme\Http\Controllers\AdministrateurPlateformeCo
  */
 Route::get('/administrateur-plateforme', function () {
     $user = auth('web')->user();
+    $destination = $user ? $user->homePath() : '/login';
 
-    return redirect($user ? $user->homePath() : '/login');
+    return request()->header('X-Inertia')
+        ? Inertia::location($destination)
+        : redirect()->to($destination);
 })->middleware(['auth:web', 'module.platform_admin', 'assistance.audit'])
     ->name('platform_admin.dashboard');
 

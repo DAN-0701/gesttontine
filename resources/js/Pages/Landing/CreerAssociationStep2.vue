@@ -5,7 +5,7 @@
                 <span>GestTontine</span>
             </Link>
             <h2 class="mt-4 text-3xl font-extrabold text-gray-900">
-                Compte Administrateur
+                Compte Gestionnaire
             </h2>
             <p class="mt-2 text-sm text-gray-600">
                 Étape 3 sur 4 · Association : <strong class="text-gray-900">{{ association.nom }}</strong>
@@ -28,7 +28,7 @@
                     <div class="flex-1 min-w-[16px] h-0.5 bg-[#1B6B4A]"></div>
                     <div class="flex items-center gap-2 shrink-0">
                         <span class="w-8 h-8 rounded-full bg-[#1B6B4A] text-white flex items-center justify-center font-bold text-sm">3</span>
-                        <span class="text-xs sm:text-sm font-bold text-gray-900">Administrateur</span>
+                        <span class="text-xs sm:text-sm font-bold text-gray-900">Gestionnaire</span>
                     </div>
                     <div class="flex-1 min-w-[16px] h-0.5 bg-gray-200"></div>
                     <div class="flex items-center gap-2 opacity-40 shrink-0">
@@ -46,7 +46,7 @@
                     <!-- Nom complet -->
                     <div>
                         <label class="block text-sm font-bold text-gray-900 mb-1">
-                            Nom et prénom de l'administrateur <span class="text-red-500">*</span>
+                            Nom et prénom du gestionnaire <span class="text-red-500">*</span>
                         </label>
                         <input
                             v-model="form.name"
@@ -84,7 +84,7 @@
                         </label>
                         <div class="w-full px-4 py-3 rounded-xl border border-[#1B6B4A]/30 bg-[#1B6B4A]/5">
                             <span class="text-sm font-bold text-[#1B6B4A]">
-                                Administrateur
+                                Gestionnaire
                             </span>
                         </div>
                     </div>
@@ -96,7 +96,7 @@
                             :disabled="form.processing"
                             class="px-6 py-3 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white font-bold text-sm shadow-md transition-all disabled:opacity-50 flex items-center gap-2 cursor-pointer"
                         >
-                            <span>{{ form.processing ? 'Création du compte...' : 'Créer l\'administrateur & Continuer' }}</span>
+                            <span>{{ form.processing ? 'Création du compte...' : 'Créer le gestionnaire & Continuer' }}</span>
                             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
                             </svg>

@@ -37,6 +37,7 @@ class members extends Model
         'categorie_membre_id',
         'type_piece_identite',
         'numero_piece_identite',
+        'verification_documentaire_statut',
         'user_id',
         'en_attente_rattachement',
     ];
@@ -117,6 +118,16 @@ class members extends Model
     public function account()
     {
         return $this->hasOne(MemberAccount::class, 'member_id');
+    }
+
+    public function identityDocuments()
+    {
+        return $this->hasMany(MemberIdentityDocument::class, 'member_id')->latest('id');
+    }
+
+    public function latestIdentityDocument()
+    {
+        return $this->hasOne(MemberIdentityDocument::class, 'member_id')->latestOfMany('id');
     }
 
     public function cycle()

@@ -19,6 +19,8 @@ class InternationalMemberContactTest extends TestCase
     {
         parent::setUp();
 
+        config()->set('ocr.required_on_create', false);
+
         $this->associationId = DB::table('associations')->insertGetId([
             'nom' => 'Association Internationale',
             'statut' => 'en_activite',

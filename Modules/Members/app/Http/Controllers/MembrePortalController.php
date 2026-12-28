@@ -3,7 +3,10 @@
 namespace Modules\Members\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Services\ActiveMemberResolver;
+use App\Services\IdentitySpaceService;
 use App\Support\DateFr;
+use App\Support\LoginIdentity;
 use App\Support\MemberPhone;
 use App\Support\PerPage;
 use App\Support\PhoneNumberFormatter;
@@ -35,7 +38,15 @@ class MembrePortalController extends Controller
             return null;
         }
 
-        return Member::withoutGlobalScopes()->find($account->member_id);
+        $identity = LoginIdentity::fromMemberAccount($account);
+        $associationId = request()->hasSession()
+            ? request()->session()->get(IdentitySpaceService::SESSION_ASSOCIATION)
+            : null;
+
+        return app(ActiveMemberResolver::class)->resolve(
+            $identity,
+            $associationId !== null ? (int) $associationId : null
+        );
     }
 
     /**
@@ -751,6 +762,34 @@ class MembrePortalController extends Controller
 
         $member->loadMissing('association');
 
+        $identityDocuments = \Modules\Members\Models\MemberIdentityDocument::withoutGlobalScopes()
+            ->where('member_id', $member->id)
+            ->where('association_id', $member->association_id)
+            ->latest('id')
+            ->get(['id', 'code_piece_declare', 'numero_piece', 'verification_status', 'ocr_result', 'verified_at', 'recto_path', 'verso_path', 'created_at'])
+            ->map(fn ($doc) => [
+                'id' => $doc->id,
+                'code_piece_declare' => $doc->code_piece_declare,
+                'numero_piece' => $doc->numero_piece,
+                'verification_status' => $doc->verification_status,
+                'verified_at' => $doc->verified_at?->toIso8601String(),
+                'has_recto' => ! empty($doc->recto_path),
+                'has_verso' => ! empty($doc->verso_path),
+                'recto_url' => ! empty($doc->recto_path) ? route('membre.profil.documents.download', [$doc->id, 'recto']) : null,
+                'verso_url' => ! empty($doc->verso_path) ? route('membre.profil.documents.download', [$doc->id, 'verso']) : null,
+            ]);
+
+        $typesPieces = \Modules\Association\Models\TypePieceIdentite::withoutGlobalScopes()
+            ->where(function ($q) use ($member) {
+                $q->where('association_id', $member->association_id)->orWhereNull('association_id');
+            })
+            ->where('statut', true)
+            ->orderByRaw('association_id IS NULL')
+            ->orderBy('id')
+            ->get(['id', 'code_piece', 'nom_piece'])
+            ->unique('code_piece')
+            ->values();
+
         return Inertia::render('Profil/Index', [
             'profil' => [
                 'id' => $member->id,
@@ -764,6 +803,9 @@ class MembrePortalController extends Controller
                 'role' => 'Membre',
                 'association_nom' => $member->association?->nom ?: 'Espace Membre',
                 'statut' => $member->statut_nom ?: ucfirst($member->statut ?: 'actif'),
+                'type_piece_identite' => $member->type_piece_identite,
+                'numero_piece_identite' => $member->numero_piece_identite,
+                'verification_documentaire_statut' => $member->verification_documentaire_statut,
                 'created_at' => DateFr::date($account->created_at),
                 'membre_depuis' => DateFr::date($member->date_adhesion),
                 'last_login_at' => null,
@@ -773,6 +815,8 @@ class MembrePortalController extends Controller
             ],
             'initialSection' => $request->query('section', 'infos'),
             'memberMode' => true,
+            'identityDocuments' => $identityDocuments,
+            'typesPieces' => $typesPieces,
             'updateUrl' => route('membre.profil.update', [], false),
             'passwordUrl' => route('membre.profil.password', [], false),
             'mfaUrl' => route('membre.profil.mfa', [], false),
@@ -924,5 +968,127 @@ class MembrePortalController extends Controller
         return response()->file($absolutePath, [
             'Content-Disposition' => 'inline; filename="'.$fileName.'"',
         ]);
+    }
+
+    /**
+     * Dépôt ou remplacement d'une pièce d'identité par le membre pour son
+     * association active uniquement (avec vérification OCR).
+     */
+    public function uploadIdentityDocument(
+        Request $request,
+        \Modules\Members\Services\MemberIdentityVerificationService $verification
+    ) {
+        $member = $this->getAuthMember();
+        if (! $member) {
+            abort(403, 'Fiche membre active introuvable.');
+        }
+
+        $maxKb = (int) config('ocr.max_file_size_kb', 5120);
+        $allowedExt = implode(',', (array) config('ocr.allowed_extensions', ['jpg', 'jpeg', 'png', 'pdf']));
+
+        $data = $request->validate([
+            'type_piece_identite' => 'required|string|max:60',
+            'numero_piece_identite' => 'required|string|max:120',
+            'recto' => ['required', 'file', "mimes:{$allowedExt}", "max:{$maxKb}"],
+            'verso' => ['nullable', 'file', "mimes:{$allowedExt}", "max:{$maxKb}"],
+        ]);
+
+        if ($verification->requiresVerso($data['type_piece_identite']) && ! $request->hasFile('verso')) {
+            return back()->withErrors(['verso' => 'Le verso du document est obligatoire pour ce type de pièce.']);
+        }
+
+        $typePieceModel = \Modules\Association\Models\TypePieceIdentite::withoutGlobalScopes()
+            ->where(function ($q) use ($member) {
+                $q->where('association_id', $member->association_id)->orWhereNull('association_id');
+            })
+            ->where('code_piece', $data['type_piece_identite'])
+            ->first();
+
+        $tmpRecto = $verification->storeTemporary($request->file('recto'), (int) $member->association_id);
+        $tmpVerso = $request->hasFile('verso')
+            ? $verification->storeTemporary($request->file('verso'), (int) $member->association_id)
+            : null;
+
+        try {
+            $ocrResult = $verification->verify($tmpRecto, $tmpVerso, [
+                'nom' => (string) $member->nom,
+                'prenom' => (string) $member->prenom,
+                'numero_piece' => $data['numero_piece_identite'],
+                'code_piece' => $data['type_piece_identite'],
+                'nom_piece' => $typePieceModel?->nom_piece,
+            ]);
+        } catch (\Modules\Members\Services\Ocr\OcrUnavailableException $e) {
+            $verification->cleanup([$tmpRecto, $tmpVerso]);
+
+            return back()->withErrors(['recto' => $e->getMessage()]);
+        }
+
+        if ($ocrResult['status'] !== \Modules\Members\Services\MemberIdentityVerificationService::STATUS_CONFIRMEE) {
+            $verification->cleanup([$tmpRecto, $tmpVerso]);
+
+            $member->update(['verification_documentaire_statut' => $ocrResult['status']]);
+            \Modules\Members\Models\MemberIdentityDocument::create([
+                'member_id' => $member->id,
+                'association_id' => $member->association_id,
+                'type_piece_identite_id' => $typePieceModel?->id,
+                'code_piece_declare' => $data['type_piece_identite'],
+                'numero_piece' => $data['numero_piece_identite'],
+                'verification_status' => $ocrResult['status'],
+                'ocr_result' => $ocrResult['summary'],
+                'verified_at' => now(),
+            ]);
+
+            return back()->withErrors(
+                ! empty($ocrResult['mismatches']) ? $ocrResult['mismatches'] : ['recto' => $ocrResult['message']]
+            );
+        }
+
+        $rectoPath = $verification->promoteToPermanent($tmpRecto, (int) $member->association_id, (int) $member->id, 'recto');
+        $versoPath = $tmpVerso
+            ? $verification->promoteToPermanent($tmpVerso, (int) $member->association_id, (int) $member->id, 'verso')
+            : null;
+
+        $member->update([
+            'type_piece_identite' => $data['type_piece_identite'],
+            'numero_piece_identite' => $data['numero_piece_identite'],
+            'verification_documentaire_statut' => \Modules\Members\Services\MemberIdentityVerificationService::STATUS_CONFIRMEE,
+        ]);
+
+        \Modules\Members\Models\MemberIdentityDocument::create([
+            'member_id' => $member->id,
+            'association_id' => $member->association_id,
+            'type_piece_identite_id' => $typePieceModel?->id,
+            'code_piece_declare' => $data['type_piece_identite'],
+            'numero_piece' => $data['numero_piece_identite'],
+            'recto_path' => $rectoPath,
+            'verso_path' => $versoPath,
+            'verification_status' => \Modules\Members\Services\MemberIdentityVerificationService::STATUS_CONFIRMEE,
+            'ocr_result' => $ocrResult['summary'],
+            'verified_at' => now(),
+        ]);
+
+        return back()->with('success', 'Correspondance documentaire confirmée.');
+    }
+
+    /**
+     * Téléchargement sécurisé par le membre de son propre document (association active uniquement).
+     */
+    public function downloadIdentityDocument(
+        Request $request,
+        \Modules\Members\Models\MemberIdentityDocument $document,
+        string $side
+    ) {
+        $member = $this->getAuthMember();
+        if (! $member || (int) $document->member_id !== (int) $member->id || (int) $document->association_id !== (int) $member->association_id) {
+            abort(403, 'Accès non autorisé à ce document.');
+        }
+
+        $path = $side === 'verso' ? $document->verso_path : $document->recto_path;
+        $disk = Storage::disk((string) config('ocr.disk', 'local'));
+        if (! $path || ! $disk->exists($path)) {
+            abort(404, 'Document introuvable.');
+        }
+
+        return $disk->response($path);
     }
 }
