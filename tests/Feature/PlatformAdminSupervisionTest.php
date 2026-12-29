@@ -29,8 +29,8 @@ class PlatformAdminSupervisionTest extends TestCase
         Notification::fake();
 
         $super = $this->superAdmin();
-        $permVoirMembres = (int) DB::table('permissions')->whereNull('association_id')->where('nom', 'voir_membres')->value('id');
-        $permSupprimerMembre = (int) DB::table('permissions')->whereNull('association_id')->where('nom', 'supprimer_membre')->value('id');
+        $permVoirMembres = (int) DB::table('permissions')->whereNull('association_id')->where('nom', 'consulter_membres_plateforme')->value('id');
+        $permGererAbonnements = (int) DB::table('permissions')->whereNull('association_id')->where('nom', 'gerer_abonnements_plateforme')->value('id');
 
         $this->actingAs($super, 'web')
             ->post('/super-admin/platform-admins', [
@@ -48,8 +48,8 @@ class PlatformAdminSupervisionTest extends TestCase
 
         $this->assertFalse($platformAdmin->isSuperAdmin());
         $this->assertTrue($platformAdmin->isPlatformAdmin());
-        $this->assertTrue($platformAdmin->hasPermission('voir_membres'));
-        $this->assertFalse($platformAdmin->hasPermission('supprimer_membre'));
+        $this->assertTrue($platformAdmin->hasPermission('consulter_membres_plateforme'));
+        $this->assertFalse($platformAdmin->hasPermission('gerer_abonnements_plateforme'));
 
         // L'administrateur plateforme ne peut accéder à la gestion des Super Admins ni se promouvoir
         $this->actingAs($platformAdmin, 'web')->get('/super-admin/super-admins')->assertForbidden();
@@ -58,7 +58,7 @@ class PlatformAdminSupervisionTest extends TestCase
             'email' => 'pirate@example.test',
         ])->assertForbidden();
         $this->actingAs($platformAdmin, 'web')->post("/super-admin/platform-admins/{$platformAdmin->id}/permissions", [
-            'permission_id' => $permSupprimerMembre,
+            'permission_id' => $permGererAbonnements,
             'autorise' => true,
         ])->assertForbidden();
         $this->actingAs($platformAdmin, 'web')->post("/super-admin/super-admins/{$super->id}/toggle")->assertForbidden();
@@ -72,7 +72,7 @@ class PlatformAdminSupervisionTest extends TestCase
             ->assertRedirect();
 
         $platformAdmin->refresh();
-        $this->assertFalse($platformAdmin->hasPermission('voir_membres'));
+        $this->assertFalse($platformAdmin->hasPermission('consulter_membres_plateforme'));
     }
 
     public function test_administrateur_plateforme_utilise_la_meme_interface_super_admin_limitee_a_ses_permissions(): void
@@ -97,9 +97,8 @@ class PlatformAdminSupervisionTest extends TestCase
             'mfa_enabled' => false,
         ])->save();
 
-        // Retirer toutes les autres permissions héritées du rôle pour ce test
-        $roleId = (int) $platformAdmin->role_id;
-        DB::table('roles_permissions')->where('role_id', $roleId)->delete();
+        // Option B : storePlatformAdmin() a déjà enregistré les refus explicites
+        // pour les permissions héritables non sélectionnées.
 
         // Accès au même dashboard & aux associations autorisées
         $this->assertSame('/super-admin/dashboard', $platformAdmin->homePath());
@@ -173,6 +172,9 @@ class PlatformAdminSupervisionTest extends TestCase
             'statut' => 'en_activite',
         ]);
         $roleId = (int) DB::table('roles')->whereNull('association_id')->where('nom', 'platform_admin')->value('id');
+        if ($roleId) {
+            DB::table('roles_permissions')->where('role_id', $roleId)->delete();
+        }
         $actifId = (int) DB::table('statuts_users')->whereNull('association_id')->where('code_statut', 'actif')->value('id');
 
         $platformAdmin = Users::create([
@@ -186,6 +188,30 @@ class PlatformAdminSupervisionTest extends TestCase
             'role' => 'platform_admin',
             'force_password_change' => false,
             'mfa_enabled' => false,
+        ]);
+
+        // Sans permission de délégation : sélection refusée et session forgée inutilisable.
+        $this->actingAs($platformAdmin, 'web')
+            ->post('/super-admin/administration-association/selectionner', ['association_id' => $assocId])
+            ->assertForbidden();
+
+        $this->assertNull(session('active_association_id'));
+
+        $this->actingAs($platformAdmin, 'web')
+            ->withSession(['active_association_id' => $assocId])
+            ->get('/dashboard')
+            ->assertForbidden();
+
+        $permissionId = (int) DB::table('permissions')
+            ->whereNull('association_id')
+            ->where('nom', 'administrer_associations_plateforme')
+            ->value('id');
+        DB::table('user_permissions')->insert([
+            'association_id' => null,
+            'user_id' => $platformAdmin->id,
+            'permission_id' => $permissionId,
+            'autorise' => true,
+            'locked_by_superadmin' => true,
         ]);
 
         $this->actingAs($platformAdmin, 'web')

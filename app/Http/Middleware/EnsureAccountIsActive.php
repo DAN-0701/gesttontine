@@ -36,6 +36,17 @@ class EnsureAccountIsActive
             return $next($request);
         }
 
+        if (! in_array('web', $guards, true)
+            && in_array('member', $guards, true)
+            && $request->hasSession()
+            && $request->session()->get(IdentitySpaceService::SESSION_SPACE) === 'membre'
+        ) {
+            $webUser = Auth::guard('web')->user();
+            if ($webUser instanceof Users) {
+                return $this->checkWebUserMemberSpaceAccess($request, $webUser, $next);
+            }
+        }
+
         $identity = LoginIdentity::fromRequest($request);
         if ($identity !== null) {
             $this->identitySpaces->validateActiveContext($request, $identity);
@@ -118,7 +129,7 @@ class EnsureAccountIsActive
         $subscriptionExpired = $this->subscriptionAccess->isExpired($association);
         if ($subscriptionExpired) {
             if (! $this->subscriptionAccess->canRecover($user)) {
-                return $this->deny($request, AccountStatus::suspendedMessage());
+                return $this->denyOrLeaveContext($request, $user, AccountStatus::suspendedMessage());
             }
 
             if (! in_array($routeName, ['abonnement.index', 'abonnement.souscrire'], true)) {
@@ -132,18 +143,52 @@ class EnsureAccountIsActive
                 return redirect()->route('abonnement.index');
             }
         } elseif (AccountStatus::isAssociationSuspended($association)) {
-            return $this->deny($request, AccountStatus::suspendedMessage());
+            return $this->denyOrLeaveContext($request, $user, AccountStatus::suspendedMessage());
         }
 
+        if (! AccountStatus::isUserAllowed($user)) {
+            return $this->denyOrLeaveContext($request, $user, AccountStatus::denialMessage());
+        }
+
+        if (! AccountStatus::isRoleAllowed($user)) {
+            return $this->denyOrLeaveContext($request, $user, AccountStatus::roleSuspendedMessage());
+        }
+
+        return null;
+    }
+
+    private function checkWebUserMemberSpaceAccess(Request $request, Users $user, Closure $next): Response
+    {
         if (! AccountStatus::isUserAllowed($user)) {
             return $this->deny($request, AccountStatus::denialMessage());
         }
 
-        if (! AccountStatus::isRoleAllowed($user)) {
-            return $this->deny($request, AccountStatus::roleSuspendedMessage());
+        $associationId = $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION)
+            ?? $request->session()->get(ActiveMemberResolver::SESSION_KEY);
+        $member = $this->activeMembers->resolve(
+            LoginIdentity::fromUser($user),
+            $associationId !== null ? (int) $associationId : null
+        );
+        $association = $member?->association_id !== null ? Association::find($member->association_id) : null;
+
+        $valid = $member !== null
+            && AccountStatus::isMemberAllowed($member)
+            && $association !== null
+            && ! AccountStatus::isAssociationSuspended($association)
+            && ! $this->subscriptionAccess->isExpired($association);
+
+        if (! $valid) {
+            $this->identitySpaces->clear($request);
+            $message = "L'espace membre demandé n'est plus disponible pour cette association. Veuillez sélectionner un autre espace.";
+
+            if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+                return response()->json(['message' => $message, 'redirect' => route('identity.spaces')], 403);
+            }
+
+            return redirect()->route('identity.spaces')->with('error', $message);
         }
 
-        return null;
+        return $next($request);
     }
 
     private function checkMemberAccountAccess(Request $request, $account): ?Response
@@ -194,10 +239,42 @@ class EnsureAccountIsActive
 
     private function activeAssociation(Request $request, Users $user): ?Association
     {
-        $effectiveId = method_exists($user, 'effectiveAssociationId') ? $user->effectiveAssociationId() : $user->association_id;
-        $sessionId = $request->hasSession() ? $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION) : null;
+        $effectiveId = $user->effectiveAssociationId();
+        $enEspaceMembre = $request->hasSession()
+            && $request->session()->get(IdentitySpaceService::SESSION_SPACE) === 'membre';
+        $sessionId = $request->hasSession() && ! $enEspaceMembre
+            ? $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION)
+            : null;
 
         return Association::find($sessionId ?? $effectiveId);
+    }
+
+    private function denyOrLeaveContext(Request $request, Users $user, string $message): Response
+    {
+        if (! $this->isSecondaryAssociationContext($request, $user)) {
+            return $this->deny($request, $message);
+        }
+
+        $this->identitySpaces->clear($request);
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['message' => $message, 'redirect' => route('identity.spaces')], 403);
+        }
+
+        return redirect()->route('identity.spaces')->with('error', $message);
+    }
+
+    private function isSecondaryAssociationContext(Request $request, Users $user): bool
+    {
+        if ($user->association_id === null || ! $request->hasSession()) {
+            return false;
+        }
+
+        $sessionAssociationId = $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION);
+
+        return $sessionAssociationId !== null
+            && (int) $sessionAssociationId !== (int) $user->association_id
+            && $user->effectiveAssociationId() === (int) $sessionAssociationId;
     }
 
     private function deny(Request $request, string $message): Response

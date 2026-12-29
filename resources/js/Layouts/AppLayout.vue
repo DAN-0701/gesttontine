@@ -291,7 +291,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { Link, router, usePage, useForm } from '@inertiajs/vue3'
 import {
     LayoutDashboard,
@@ -370,7 +370,11 @@ const showDashboard = computed(() => true)
 
 const menuGroups = computed(() => {
     const userPerms = page.props.auth?.user?.permissions || {}
-    const admin = isAdmin.value
+    // Seul le Super Admin court-circuite les permissions dans le menu.
+    // Pour le Gestionnaire et l'Administrateur Plateforme (mode Administration
+    // Association), l'affichage reflète exactement les droits effectifs calculés
+    // côté serveur (un retrait explicite masque immédiatement l'entrée de menu).
+    const admin = !!currentUser.value.is_super_admin
     const groups = []
 
     // Gestion : opérations quotidiennes de l'association

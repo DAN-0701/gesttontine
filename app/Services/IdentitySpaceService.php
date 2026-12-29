@@ -64,7 +64,9 @@ class IdentitySpaceService
                 }
             }
 
-            if ($this->members->resolve($identity, $associationId) !== null) {
+            if (! $this->subscriptions->isExpired($association)
+                && $this->members->resolve($identity, $associationId) !== null
+            ) {
                 $spaces->push([
                     'association_id' => $associationId,
                     'association_nom' => $association->nom,
@@ -84,7 +86,13 @@ class IdentitySpaceService
      */
     public function allowedAssociationIds(LoginIdentity $identity): Collection
     {
-        if (! $identity->isActive()) {
+        if ($identity->type === LoginIdentity::TYPE_USER) {
+            /** @var Users $user */
+            $user = $identity->model;
+            if (! $this->isGloballyAllowed($user)) {
+                return collect();
+            }
+        } elseif (! $identity->isActive()) {
             return collect();
         }
 
@@ -121,12 +129,16 @@ class IdentitySpaceService
 
     public function canManage(LoginIdentity $identity, int $associationId): bool
     {
-        if ($identity->type !== LoginIdentity::TYPE_USER || ! $identity->isActive()) {
+        if ($identity->type !== LoginIdentity::TYPE_USER) {
             return false;
         }
 
         /** @var Users $user */
         $user = $identity->model;
+        if (! $this->isGloballyAllowed($user)) {
+            return false;
+        }
+
         if ($user->isSuperAdmin()) {
             return true;
         }
@@ -143,25 +155,61 @@ class IdentitySpaceService
             return false;
         }
 
-        if ($membership->statut_id !== null) {
-            $status = DB::table('statuts_users')->where('id', $membership->statut_id)->value('code_statut');
-            if ($status !== null && ! in_array(AccountStatus::normalize((string) $status), [AccountStatus::ACTIF, AccountStatus::EN_ATTENTE], true)) {
+        $statutId = $membership->statut_id !== null
+            ? (int) $membership->statut_id
+            : ($user->statut_id !== null ? (int) $user->statut_id : null);
+
+        if ($statutId !== null) {
+            $status = DB::table('statuts_users')->where('id', $statutId)->value('code_statut');
+            $code = $status !== null ? AccountStatus::normalize((string) $status) : null;
+            $statusAllowed = $code === AccountStatus::ACTIF || (
+                $code === AccountStatus::EN_ATTENTE
+                && ($user->last_login_at === null || (bool) $user->force_password_change)
+            );
+
+            if (! $statusAllowed) {
                 return false;
             }
-        } elseif (! AccountStatus::isUserAllowed($user)) {
-            return false;
         }
 
         if ($membership->role_id !== null) {
             $role = DB::table('roles')->where('id', $membership->role_id)->first();
-            if (! $role || ! (bool) $role->statut || strtolower((string) $role->nom) === 'platform_admin') {
+            if (! $role || ! (bool) $role->statut || ($role->deleted_at ?? null) !== null || strtolower((string) $role->nom) === 'platform_admin') {
                 return false;
             }
 
             return ! $this->isRoleDisabledForAssociation($associationId, (int) $role->id);
         }
 
-        return ! AccountStatus::isRoleAllowed($user);
+        return ! $user->isPlatformAdmin();
+    }
+
+    /**
+     * Statut global du compte utilisateur (colonne users.statut_id), indépendant
+     * du statut local porté par un rattachement d'association secondaire.
+     */
+    private function isGloballyAllowed(Users $user): bool
+    {
+        if ($user->deactivated_at !== null || $user->merged_into_id !== null) {
+            return false;
+        }
+
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
+
+        $statutId = $user->getRawOriginal('statut_id') ?? $user->statut_id;
+        $status = $statutId !== null
+            ? DB::table('statuts_users')->where('id', $statutId)->value('code_statut')
+            : null;
+        $code = $status !== null ? AccountStatus::normalize((string) $status) : AccountStatus::ACTIF;
+
+        if ($code === AccountStatus::ACTIF) {
+            return true;
+        }
+
+        return $code === AccountStatus::EN_ATTENTE
+            && ($user->last_login_at === null || (bool) $user->force_password_change);
     }
 
     private function isRoleDisabledForAssociation(int $associationId, int $roleId): bool
@@ -216,6 +264,8 @@ class IdentitySpaceService
         $spaces = $this->spaces($identity);
 
         if ($spaces->count() > 1) {
+            $request->session()->flash('identity.prompt_select_modal', true);
+
             return '/mes-associations';
         }
 
@@ -322,14 +372,39 @@ class IdentitySpaceService
 
     private function spaceHref(string $space, int $associationId, Users $user): string
     {
-        if ($space === 'gestion') {
-            if ($user->isSuperAdmin()) {
-                return '/super-admin/administration-association';
-            }
+        if ($space !== 'gestion') {
+            return '/membre/dashboard';
+        }
 
+        if ($user->isSuperAdmin()) {
+            return '/super-admin/administration-association';
+        }
+
+        if (! app()->bound('session') || ! request()->hasSession()) {
             return $user->homePath() ?: '/dashboard';
         }
 
-        return '/membre/dashboard';
+        $session = request()->session();
+        $keys = [self::SESSION_ASSOCIATION, self::SESSION_SPACE, ActiveMemberResolver::SESSION_KEY];
+        $saved = [];
+        foreach ($keys as $key) {
+            $saved[$key] = ['exists' => $session->has($key), 'value' => $session->get($key)];
+        }
+
+        try {
+            $session->put(self::SESSION_ASSOCIATION, $associationId);
+            $session->put(self::SESSION_SPACE, 'gestion');
+            $session->forget(ActiveMemberResolver::SESSION_KEY);
+
+            return $user->homePath() ?: '/dashboard';
+        } finally {
+            foreach ($saved as $key => $state) {
+                if ($state['exists']) {
+                    $session->put($key, $state['value']);
+                } else {
+                    $session->forget($key);
+                }
+            }
+        }
     }
 }

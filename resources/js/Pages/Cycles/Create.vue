@@ -335,6 +335,7 @@
                         </p>
                         <!-- Bouton Modal Création Membre en direct (Demande 9: sans quitter ni reset le cycle) -->
                         <button
+                            v-if="canCreateMember"
                             type="button"
                             @click="showCreateMemberModal = true"
                             class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B6B4A] hover:underline cursor-pointer"
@@ -472,7 +473,7 @@
 
             <!-- Modal Création Membre en direct (Demande 9) -->
             <div
-                v-if="showCreateMemberModal"
+                v-if="canCreateMember && showCreateMemberModal"
                 class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in duration-150"
                 @click.self="showCreateMemberModal = false"
             >
@@ -595,7 +596,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { Link, useForm } from '@inertiajs/vue3'
+import { Link, useForm, usePage } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import ConfirmModal from '@/Components/ConfirmModal.vue'
 import CountrySelect from '@/Components/CountrySelect.vue'
@@ -673,6 +674,9 @@ const props = defineProps({
         default: false,
     },
 })
+
+const page = usePage()
+const canCreateMember = computed(() => !!page.props.auth?.user?.permissions?.creer_membre)
 
 const effectiveFraisGestion = computed(() => {
     if (props.fraisGestionAbonnement !== null && props.fraisGestionAbonnement !== undefined) {
@@ -973,6 +977,10 @@ const newMemberForm = ref({
 
 const newMemberError = ref('')
 async function submitCreateMember() {
+    if (!canCreateMember.value) {
+        newMemberError.value = 'Action non autorisée : permission de création de membre requise.'
+        return
+    }
     newMemberLoading.value = true
     newMemberError.value = ''
     try {

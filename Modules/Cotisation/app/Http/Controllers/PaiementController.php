@@ -3,12 +3,13 @@
 namespace Modules\Cotisation\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Services\ActiveMemberResolver;
+use App\Support\LoginIdentity;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
-use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
 use Modules\Association\Models\MoyenPaiement;
@@ -16,6 +17,7 @@ use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Services\CautionService;
 use Modules\Cycle\Models\cycle as Cycle;
+use Modules\Gestionnaire\Models\Notification;
 
 class PaiementController extends Controller
 {
@@ -446,8 +448,25 @@ class PaiementController extends Controller
         // ou membre propriétaire du paiement.
         $webUser = Auth::guard('web')->user();
         $memberAccount = Auth::guard('member')->user();
+        $enContexteMembre = $request->routeIs('membre.*')
+            || ($request->hasSession() && $request->session()->get('active_space') === 'membre');
 
-        if ($webUser) {
+        if ($enContexteMembre) {
+            $identity = LoginIdentity::fromRequest($request);
+            $sessionAssociationId = $request->hasSession()
+                ? $request->session()->get('active_association_id')
+                : null;
+            $resolvedMember = $identity
+                ? app(ActiveMemberResolver::class)->resolve(
+                    $identity,
+                    $sessionAssociationId !== null ? (int) $sessionAssociationId : null
+                )
+                : null;
+
+            if (! $membre || ! $resolvedMember || (int) $membre->id !== (int) $resolvedMember->id) {
+                abort(403, 'Ce reçu ne vous appartient pas.');
+            }
+        } elseif ($webUser) {
             $estSuperAdmin = method_exists($webUser, 'isSuperAdmin') && $webUser->isSuperAdmin();
             if (! $estSuperAdmin && (int) $webUser->effectiveAssociationId() !== (int) $assocId) {
                 abort(403, 'Ce reçu ne concerne pas votre association.');

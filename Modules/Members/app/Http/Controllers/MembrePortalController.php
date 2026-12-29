@@ -3,6 +3,7 @@
 namespace Modules\Members\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\Users;
 use App\Services\ActiveMemberResolver;
 use App\Services\IdentitySpaceService;
 use App\Support\DateFr;
@@ -20,27 +21,37 @@ use Inertia\Inertia;
 use Modules\Association\Models\Caution;
 use Modules\Association\Models\Charte;
 use Modules\Association\Models\Devise;
+use Modules\Association\Models\MemberAccount;
 use Modules\Association\Models\MoyenPaiement;
+use Modules\Association\Models\TypePieceIdentite;
 use Modules\Cotisation\Models\Cotisation;
 use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Models\Penalites;
 use Modules\Cotisation\Services\CautionService;
 use Modules\Cycle\Models\cycle as Cycle;
 use Modules\Cycle\Models\tours as Tour;
+use Modules\Members\Models\MemberIdentityDocument;
 use Modules\Members\Models\members as Member;
+use Modules\Members\Services\MemberIdentityVerificationService;
+use Modules\Members\Services\Ocr\OcrUnavailableException;
 
 class MembrePortalController extends Controller
 {
+    private function getAuthAccount(): MemberAccount|Users|null
+    {
+        return LoginIdentity::fromRequest(request())?->model;
+    }
+
     private function getAuthMember(): ?Member
     {
-        $account = Auth::guard('member')->user();
-        if (! $account) {
+        $identity = LoginIdentity::fromRequest(request());
+        if (! $identity) {
             return null;
         }
 
-        $identity = LoginIdentity::fromMemberAccount($account);
         $associationId = request()->hasSession()
-            ? request()->session()->get(IdentitySpaceService::SESSION_ASSOCIATION)
+            ? (request()->session()->get(IdentitySpaceService::SESSION_ASSOCIATION)
+                ?? request()->session()->get(ActiveMemberResolver::SESSION_KEY))
             : null;
 
         return app(ActiveMemberResolver::class)->resolve(
@@ -753,7 +764,7 @@ class MembrePortalController extends Controller
      */
     public function profil(Request $request)
     {
-        $account = Auth::guard('member')->user();
+        $account = $this->getAuthAccount();
         $member = $this->getAuthMember();
 
         if (! $account || ! $member) {
@@ -762,7 +773,7 @@ class MembrePortalController extends Controller
 
         $member->loadMissing('association');
 
-        $identityDocuments = \Modules\Members\Models\MemberIdentityDocument::withoutGlobalScopes()
+        $identityDocuments = MemberIdentityDocument::withoutGlobalScopes()
             ->where('member_id', $member->id)
             ->where('association_id', $member->association_id)
             ->latest('id')
@@ -779,7 +790,7 @@ class MembrePortalController extends Controller
                 'verso_url' => ! empty($doc->verso_path) ? route('membre.profil.documents.download', [$doc->id, 'verso']) : null,
             ]);
 
-        $typesPieces = \Modules\Association\Models\TypePieceIdentite::withoutGlobalScopes()
+        $typesPieces = TypePieceIdentite::withoutGlobalScopes()
             ->where(function ($q) use ($member) {
                 $q->where('association_id', $member->association_id)->orWhereNull('association_id');
             })
@@ -796,7 +807,7 @@ class MembrePortalController extends Controller
                 'name' => trim($member->prenom.' '.$member->nom),
                 'nom' => $member->nom,
                 'prenom' => $member->prenom,
-                'email' => $member->email ?: $account->login,
+                'email' => $member->email ?: ($account instanceof Users ? $account->email : $account->login),
                 'telephone' => $member->telephone,
                 'pays_residence' => $member->pays_residence,
                 'adresse' => $member->adresse,
@@ -828,7 +839,7 @@ class MembrePortalController extends Controller
      */
     public function updateProfil(Request $request)
     {
-        $account = Auth::guard('member')->user();
+        $account = $this->getAuthAccount();
         $member = $this->getAuthMember();
 
         if (! $account || ! $member) {
@@ -897,7 +908,7 @@ class MembrePortalController extends Controller
      */
     public function updatePassword(Request $request)
     {
-        $account = Auth::guard('member')->user();
+        $account = $this->getAuthAccount();
 
         if (! $account) {
             return back()->withErrors(['error' => 'Non authentifié.']);
@@ -976,7 +987,7 @@ class MembrePortalController extends Controller
      */
     public function uploadIdentityDocument(
         Request $request,
-        \Modules\Members\Services\MemberIdentityVerificationService $verification
+        MemberIdentityVerificationService $verification
     ) {
         $member = $this->getAuthMember();
         if (! $member) {
@@ -997,7 +1008,7 @@ class MembrePortalController extends Controller
             return back()->withErrors(['verso' => 'Le verso du document est obligatoire pour ce type de pièce.']);
         }
 
-        $typePieceModel = \Modules\Association\Models\TypePieceIdentite::withoutGlobalScopes()
+        $typePieceModel = TypePieceIdentite::withoutGlobalScopes()
             ->where(function ($q) use ($member) {
                 $q->where('association_id', $member->association_id)->orWhereNull('association_id');
             })
@@ -1017,17 +1028,17 @@ class MembrePortalController extends Controller
                 'code_piece' => $data['type_piece_identite'],
                 'nom_piece' => $typePieceModel?->nom_piece,
             ]);
-        } catch (\Modules\Members\Services\Ocr\OcrUnavailableException $e) {
+        } catch (OcrUnavailableException $e) {
             $verification->cleanup([$tmpRecto, $tmpVerso]);
 
             return back()->withErrors(['recto' => $e->getMessage()]);
         }
 
-        if ($ocrResult['status'] !== \Modules\Members\Services\MemberIdentityVerificationService::STATUS_CONFIRMEE) {
+        if ($ocrResult['status'] !== MemberIdentityVerificationService::STATUS_CONFIRMEE) {
             $verification->cleanup([$tmpRecto, $tmpVerso]);
 
             $member->update(['verification_documentaire_statut' => $ocrResult['status']]);
-            \Modules\Members\Models\MemberIdentityDocument::create([
+            MemberIdentityDocument::create([
                 'member_id' => $member->id,
                 'association_id' => $member->association_id,
                 'type_piece_identite_id' => $typePieceModel?->id,
@@ -1051,10 +1062,10 @@ class MembrePortalController extends Controller
         $member->update([
             'type_piece_identite' => $data['type_piece_identite'],
             'numero_piece_identite' => $data['numero_piece_identite'],
-            'verification_documentaire_statut' => \Modules\Members\Services\MemberIdentityVerificationService::STATUS_CONFIRMEE,
+            'verification_documentaire_statut' => MemberIdentityVerificationService::STATUS_CONFIRMEE,
         ]);
 
-        \Modules\Members\Models\MemberIdentityDocument::create([
+        MemberIdentityDocument::create([
             'member_id' => $member->id,
             'association_id' => $member->association_id,
             'type_piece_identite_id' => $typePieceModel?->id,
@@ -1062,7 +1073,7 @@ class MembrePortalController extends Controller
             'numero_piece' => $data['numero_piece_identite'],
             'recto_path' => $rectoPath,
             'verso_path' => $versoPath,
-            'verification_status' => \Modules\Members\Services\MemberIdentityVerificationService::STATUS_CONFIRMEE,
+            'verification_status' => MemberIdentityVerificationService::STATUS_CONFIRMEE,
             'ocr_result' => $ocrResult['summary'],
             'verified_at' => now(),
         ]);
@@ -1075,7 +1086,7 @@ class MembrePortalController extends Controller
      */
     public function downloadIdentityDocument(
         Request $request,
-        \Modules\Members\Models\MemberIdentityDocument $document,
+        MemberIdentityDocument $document,
         string $side
     ) {
         $member = $this->getAuthMember();

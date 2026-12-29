@@ -10,6 +10,54 @@
                 </div>
             </div>
 
+            <!-- 0. Modal de choix d'association après connexion (plusieurs associations) -->
+            <div
+                v-if="showSelectModal"
+                class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+                @click.self="showSelectModal = false"
+            >
+                <div class="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-gray-100 space-y-4">
+                    <div class="flex items-start justify-between gap-3">
+                        <div>
+                            <h2 class="text-lg font-black text-gray-900">Choisissez votre association</h2>
+                            <p class="text-xs text-gray-500 mt-1">
+                                Votre compte (<strong class="text-gray-800">{{ loginEmail }}</strong>) est rattaché à plusieurs associations.
+                                Sélectionnez celle à laquelle vous souhaitez accéder.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            @click="showSelectModal = false"
+                            class="text-gray-400 hover:text-gray-600 text-lg font-bold leading-none cursor-pointer p-1"
+                            aria-label="Fermer"
+                        >
+                            &times;
+                        </button>
+                    </div>
+
+                    <div class="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                        <button
+                            v-for="s in spaces"
+                            :key="`modal:${s.association_id}:${s.space}`"
+                            type="button"
+                            @click="selectSpace(s)"
+                            class="w-full text-left p-4 rounded-xl border border-gray-200 hover:border-[#1B6B4A] hover:bg-emerald-50/40 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                        >
+                            <div class="min-w-0">
+                                <p class="text-sm font-bold text-gray-900 truncate">{{ s.association_nom }}</p>
+                                <p class="text-xs text-gray-500 mt-0.5">
+                                    {{ s.space === 'gestion' ? 'Espace de gestion' : 'Espace membre' }}
+                                    · {{ s.role_label || (s.space === 'membre' ? 'Membre participant' : 'Gestion') }}
+                                </p>
+                            </div>
+                            <span class="px-3 py-1.5 rounded-lg bg-[#1B6B4A] text-white text-xs font-bold shrink-0">
+                                Accéder
+                            </span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
             <!-- 1. Espaces & Associations accessibles -->
             <div class="bg-white rounded-2xl border border-gray-200 shadow-2xs p-6 space-y-4">
                 <div class="flex items-center justify-between">
@@ -235,10 +283,12 @@ const props = defineProps({
     pendingMembers: { type: Array, default: () => [] },
     codeInfo: { type: Object, default: null },
     generatedCode: { type: String, default: null },
+    promptSelectModal: { type: Boolean, default: false },
 })
 
 const page = usePage()
 const layoutComponent = computed(() => (page.props.auth?.user ? AppLayout : MemberLayout))
+const showSelectModal = ref(Boolean(props.promptSelectModal && props.spaces.length > 1))
 
 const copied = ref(false)
 const nowTick = ref(Date.now())

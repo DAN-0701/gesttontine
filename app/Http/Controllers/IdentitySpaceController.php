@@ -39,6 +39,8 @@ class IdentitySpaceController extends Controller
             ])->values(),
             'codeInfo' => $this->links->activeCodeInfo($identity),
             'generatedCode' => $request->session()->pull('identity.link_code'),
+            'promptSelectModal' => (bool) $request->session()->pull('identity.prompt_select_modal', false)
+                || $request->boolean('choisir'),
         ]);
     }
 

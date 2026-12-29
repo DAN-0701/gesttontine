@@ -29,10 +29,14 @@ class HandleInertiaRequests extends Middleware
         // exposé à tort comme utilisateur de la plateforme.
         $user = Auth::guard('web')->user();
         $memberAccount = Auth::guard('member')->user();
+        $enEspaceMembreUsers = $user !== null
+            && ! $memberAccount
+            && $request->hasSession()
+            && $request->session()->get(IdentitySpaceService::SESSION_SPACE) === 'membre';
 
         // Contexte « Administration Association » du Super Administrateur / Admin Plateforme.
-        $isSuperAdmin = $user && method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin();
-        $isPlatformAdmin = $user && method_exists($user, 'isPlatformAdmin') && $user->isPlatformAdmin();
+        $isSuperAdmin = ! $enEspaceMembreUsers && $user && method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin();
+        $isPlatformAdmin = ! $enEspaceMembreUsers && $user && method_exists($user, 'isPlatformAdmin') && $user->isPlatformAdmin();
         $activeAssociationId = ($isSuperAdmin || $isPlatformAdmin)
             ? $request->session()->get('active_association_id')
             : null;
@@ -46,7 +50,15 @@ class HandleInertiaRequests extends Middleware
 
         $identity = LoginIdentity::fromRequest($request);
         $activeMember = null;
-        if ($memberAccount) {
+        if ($enEspaceMembreUsers) {
+            $activeMember = app(ActiveMemberResolver::class)->resolve(
+                LoginIdentity::fromUser($user),
+                $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION)
+                    ? (int) $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION)
+                    : null
+            );
+            $activeMember?->loadMissing('association');
+        } elseif ($memberAccount) {
             $activeMember = app(ActiveMemberResolver::class)->resolve(
                 LoginIdentity::fromMemberAccount($memberAccount),
                 $request->session()->get(IdentitySpaceService::SESSION_ASSOCIATION)
@@ -60,42 +72,68 @@ class HandleInertiaRequests extends Middleware
             ? app(IdentitySpaceService::class)->spaces($identity)->values()
             : collect();
 
+        $authUserPayload = null;
+        $authMemberPayload = null;
+
+        if ($enEspaceMembreUsers) {
+            $authMemberPayload = $activeMember ? [
+                'id' => $activeMember->id,
+                'member_id' => $activeMember->id,
+                'login' => $user->email,
+                'name' => trim($activeMember->prenom.' '.$activeMember->nom),
+                'nom' => $activeMember->nom,
+                'prenom' => $activeMember->prenom,
+                'email' => $activeMember->email ?: $user->email,
+                'telephone' => $activeMember->telephone,
+                'adresse' => $activeMember->adresse,
+                'association_id' => $activeMember->association_id,
+                'association_nom' => $activeMember->association?->nom,
+                'role' => 'membre',
+            ] : null;
+        } elseif ($user) {
+            $authUserPayload = [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'role' => $user->roleModel ? $user->roleModel->nom : $user->role,
+                'association_id' => $user->association_id,
+                'effective_association_id' => method_exists($user, 'effectiveAssociationId')
+                    ? $user->effectiveAssociationId()
+                    : $user->association_id,
+                'association_nom' => $user->association ? $user->association->nom : $activeAssociation?->nom,
+                'is_super_admin' => $isSuperAdmin,
+                'is_platform_admin' => $isPlatformAdmin,
+                'is_administering_association' => $adminAssociationActif,
+                'is_association_admin' => method_exists($user, 'isAssociationAdmin') ? $user->isAssociationAdmin() : ($user->role === 'administrateur'),
+                'home_path' => method_exists($user, 'homePath') ? $user->homePath() : '/dashboard',
+                'permissions' => method_exists($user, 'getPermissionsArray')
+                    ? $user->getPermissionsArray()
+                    : [],
+            ];
+        }
+
+        if (! $enEspaceMembreUsers && $memberAccount) {
+            $authMemberPayload = [
+                'id' => $memberAccount->id,
+                'member_id' => $activeMember?->id ?? $memberAccount->member_id,
+                'login' => $memberAccount->login,
+                'name' => $activeMember ? "{$activeMember->prenom} {$activeMember->nom}" : $memberAccount->login,
+                'nom' => $activeMember ? $activeMember->nom : '',
+                'prenom' => $activeMember ? $activeMember->prenom : '',
+                'email' => $activeMember ? $activeMember->email : $memberAccount->login,
+                'telephone' => $activeMember ? $activeMember->telephone : '',
+                'adresse' => $activeMember ? $activeMember->adresse : '',
+                'association_id' => $activeMember?->association_id,
+                'association_nom' => $activeMember?->association?->nom,
+                'role' => 'membre',
+            ];
+        }
+
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $user ? [
-                    'id' => $user->id,
-                    'name' => $user->name,
-                    'email' => $user->email,
-                    'role' => $user->roleModel ? $user->roleModel->nom : $user->role,
-                    'association_id' => $user->association_id,
-                    'effective_association_id' => method_exists($user, 'effectiveAssociationId')
-                        ? $user->effectiveAssociationId()
-                        : $user->association_id,
-                    'association_nom' => $user->association ? $user->association->nom : $activeAssociation?->nom,
-                    'is_super_admin' => $isSuperAdmin,
-                    'is_platform_admin' => $isPlatformAdmin,
-                    'is_administering_association' => $adminAssociationActif,
-                    'is_association_admin' => method_exists($user, 'isAssociationAdmin') ? $user->isAssociationAdmin() : ($user->role === 'administrateur'),
-                    'home_path' => method_exists($user, 'homePath') ? $user->homePath() : '/dashboard',
-                    'permissions' => method_exists($user, 'getPermissionsArray')
-                        ? $user->getPermissionsArray()
-                        : [],
-                ] : null,
-                'member' => $memberAccount ? [
-                    'id' => $memberAccount->id,
-                    'member_id' => $activeMember?->id ?? $memberAccount->member_id,
-                    'login' => $memberAccount->login,
-                    'name' => $activeMember ? "{$activeMember->prenom} {$activeMember->nom}" : $memberAccount->login,
-                    'nom' => $activeMember ? $activeMember->nom : '',
-                    'prenom' => $activeMember ? $activeMember->prenom : '',
-                    'email' => $activeMember ? $activeMember->email : $memberAccount->login,
-                    'telephone' => $activeMember ? $activeMember->telephone : '',
-                    'adresse' => $activeMember ? $activeMember->adresse : '',
-                    'association_id' => $activeMember?->association_id,
-                    'association_nom' => $activeMember?->association?->nom,
-                    'role' => 'membre',
-                ] : null,
+                'user' => $authUserPayload,
+                'member' => $authMemberPayload,
             ],
             'identitySpaces' => [
                 'spaces' => $identitySpaces,
@@ -111,8 +149,8 @@ class HandleInertiaRequests extends Middleware
                 'association_nom' => $activeAssociation?->nom,
                 'associations' => $superAdminAssociations,
                 'is_super_admin' => (bool) $isSuperAdmin,
-                'role_label' => $isSuperAdmin ? 'Super Administrateur' : 'Administrateur Plateforme',
-                'return_label' => $isSuperAdmin ? 'Super Admin' : 'espace plateforme',
+                'role_label' => $enEspaceMembreUsers ? null : ($isSuperAdmin ? 'Super Administrateur' : 'Administrateur Plateforme'),
+                'return_label' => $enEspaceMembreUsers ? null : ($isSuperAdmin ? 'Super Admin' : 'espace plateforme'),
             ],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),

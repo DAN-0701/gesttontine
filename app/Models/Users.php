@@ -22,6 +22,22 @@ class Users extends Authenticatable
 {
     use BelongsToAssociation, HasFactory, Notifiable, SoftDeletes;
 
+    /**
+     * Permissions plateforme sensibles qui ne doivent JAMAIS être héritées
+     * automatiquement depuis le rôle platform_admin (même si présentes par
+     * erreur dans roles_permissions). Elles exigent une attribution explicite
+     * via user_permissions par le Super Administrateur.
+     *
+     * @var list<string>
+     */
+    public const NON_INHERITABLE_PLATFORM_PERMISSIONS = [
+        'voir_administrateurs_plateforme',
+        'creer_administrateur_plateforme',
+        'modifier_administrateur_plateforme',
+        'activer_desactiver_administrateur_plateforme',
+        'gerer_permissions_administrateur_plateforme',
+    ];
+
     protected $table = 'users';
 
     public $timestamps = true;
@@ -153,7 +169,7 @@ class Users extends Authenticatable
      */
     public function isGestionnaire(): bool
     {
-        if ($this->association_id === null || $this->isSuperAdmin() || $this->isPlatformAdmin()) {
+        if ($this->association_id === null || $this->isSuperAdmin() || $this->isPlatformAdmin() || $this->estEnEspaceMembre()) {
             return false;
         }
 
@@ -162,11 +178,41 @@ class Users extends Authenticatable
             return in_array(strtolower($role->nom), ['gestionnaire', 'administrateur'], true);
         }
 
-        if ($this->role_id) {
+        if ($this->role_id || $this->estDansAssociationSecondaire()) {
             return false;
         }
 
         return in_array(strtolower((string) $this->role), ['gestionnaire', 'administrateur'], true);
+    }
+
+    /**
+     * Indique si l'utilisateur positionné dans le contexte courant est en
+     * train de consulter l'espace « Membre participant » plutôt que la gestion.
+     */
+    public function estEnEspaceMembre(): bool
+    {
+        $request = request();
+
+        return app()->bound('session')
+            && $request
+            && $request->hasSession()
+            && $request->session()->get('active_space') === 'membre';
+    }
+
+    /**
+     * Indique si l'association active est une association secondaire de
+     * rattachement (différente de l'association_id de base du compte).
+     */
+    public function estDansAssociationSecondaire(): bool
+    {
+        if ($this->association_id === null) {
+            return false;
+        }
+
+        $activeAssociationId = $this->effectiveAssociationId();
+
+        return $activeAssociationId !== null
+            && $activeAssociationId !== (int) $this->association_id;
     }
 
     /**
@@ -183,7 +229,7 @@ class Users extends Authenticatable
             $request = request();
             $canUseSession = app()->bound('session') && $request && $request->hasSession()
                 && Auth::guard('web')->id() === $this->id
-                && $request->session()->get('active_space') !== 'membre';
+                && ! $this->estEnEspaceMembre();
             $sessionId = $canUseSession
                 ? $request->session()->get('active_association_id')
                 : null;
@@ -257,18 +303,14 @@ class Users extends Authenticatable
         $activeAssociationId = $this->effectiveAssociationId();
         $roleId = $this->role_id;
 
-        if ($activeAssociationId !== null && $this->association_id !== null
-            && $activeAssociationId !== (int) $this->association_id
-        ) {
-            $membership = DB::table('user_association_memberships')
+        if ($this->estDansAssociationSecondaire()) {
+            $membershipRoleId = DB::table('user_association_memberships')
                 ->where('user_id', $this->id)
                 ->where('association_id', $activeAssociationId)
                 ->where('actif', true)
-                ->first();
+                ->value('role_id');
 
-            if ($membership && $membership->role_id) {
-                $roleId = (int) $membership->role_id;
-            }
+            $roleId = $membershipRoleId !== null ? (int) $membershipRoleId : null;
         }
 
         if (! $roleId) {
@@ -322,17 +364,16 @@ class Users extends Authenticatable
      */
     public function effectiveStatutId(): ?int
     {
-        $activeAssociationId = $this->effectiveAssociationId();
-        if ($activeAssociationId !== null && $this->association_id !== null
-            && $activeAssociationId !== (int) $this->association_id
-        ) {
+        if ($this->estDansAssociationSecondaire()) {
             $statutId = DB::table('user_association_memberships')
                 ->where('user_id', $this->id)
-                ->where('association_id', $activeAssociationId)
+                ->where('association_id', $this->effectiveAssociationId())
                 ->where('actif', true)
                 ->value('statut_id');
 
-            return $statutId ? (int) $statutId : null;
+            return $statutId !== null
+                ? (int) $statutId
+                : ($this->statut_id !== null ? (int) $this->statut_id : null);
         }
 
         return $this->statut_id ? (int) $this->statut_id : null;
@@ -372,13 +413,19 @@ class Users extends Authenticatable
     /**
      * Vérifier si l'utilisateur possède une permission
      *
-     * Règle de priorité :
+     * Règle de priorité (Option B) :
      * 1. Super Admin de la plateforme => toujours true
-     * 2. Droit verrouillé par le superadministrateur => sa valeur l'emporte toujours
-     * 3. Admin de l'association => true, sauf droit verrouillé
-     * 4. Si une entrée existe dans 'user_permissions' => la valeur 'autorise' l'emporte
-     * 5. Si le rôle possède la permission via 'roles_permissions' => true
-     * 6. Droits par défaut basés sur l'ancien string 'role' pour rétrocompatibilité
+     * 2. Espace membre actif => toujours false
+     * 3. Protection fondamentale : *_plateforme interdit hors compte entreprise
+     * 4. Droit verrouillé par le superadministrateur (locked_by_superadmin) => sa valeur l'emporte toujours
+     * 5. Gestionnaire d'association / Admin plateforme en contexte d'association active => true pour droits locaux
+     * 6. Si une entrée existe dans 'user_permissions' => la valeur 'autorise' l'emporte (y compris un refus false)
+     * 7. Héritage du rôle dynamique ('roles_permissions') :
+     *    - Pour les *_plateforme d'un Administrateur plateforme : rôle global platform_admin uniquement
+     *      (hors permissions NON_INHERITABLE_PLATFORM_PERMISSIONS, et indépendamment de active_association_id)
+     *    - Pour les droits associatifs d'un compte entreprise : pas d'héritage automatique hors contexte actif
+     *    - Pour les utilisateurs associatifs : rôle effectif + personnalisations d'association
+     * 8. Droits par défaut basés sur l'ancien string 'role' pour rétrocompatibilité
      */
     public function hasPermission(string $permissionNom): bool
     {
@@ -386,25 +433,36 @@ class Users extends Authenticatable
             return true;
         }
 
+        if ($this->estEnEspaceMembre()) {
+            return false;
+        }
+
+        $isPlatformPermission = str_ends_with($permissionNom, '_plateforme');
+
         // Les permissions de niveau plateforme (*_plateforme) sont strictement
         // réservées aux comptes entreprise (Super Admin / Administrateur plateforme).
         // Aucun Gestionnaire ni autre rôle associatif ne peut jamais en disposer.
-        if (str_ends_with($permissionNom, '_plateforme') && ! $this->isPlatformAdmin()) {
+        if ($isPlatformPermission && ! $this->isPlatformAdmin()) {
             return false;
         }
 
         // On utilise withoutGlobalScopes() pour éviter l'interférence du scope
         // BelongsToAssociation qui peut empêcher de trouver les enregistrements.
-        // On récupère TOUS les IDs de permission correspondant au nom (global + association)
-        $activeAssociationId = str_ends_with($permissionNom, '_plateforme')
+        // Pour les permissions globales *_plateforme, le changement de
+        // active_association_id ne doit jamais modifier le résultat.
+        $activeAssociationId = $isPlatformPermission
             ? null
             : $this->effectiveAssociationId();
 
         $permissionIds = Permission::withoutGlobalScopes()
             ->where('nom', $permissionNom)
-            ->where(function ($q) use ($activeAssociationId) {
-                $q->where('association_id', $activeAssociationId)
-                    ->orWhereNull('association_id');
+            ->where(function ($q) use ($activeAssociationId, $isPlatformPermission) {
+                if ($isPlatformPermission) {
+                    $q->whereNull('association_id');
+                } else {
+                    $q->where('association_id', $activeAssociationId)
+                        ->orWhereNull('association_id');
+                }
             })
             ->pluck('id')
             ->toArray();
@@ -416,6 +474,11 @@ class Users extends Authenticatable
                 ->where('user_id', $this->id)
                 ->whereIn('permission_id', $permissionIds)
                 ->where('locked_by_superadmin', true)
+                ->when($isPlatformPermission, fn ($query) => $query->whereNull('user_permissions.association_id'))
+                ->when(! $isPlatformPermission && $activeAssociationId !== null, fn ($query) => $query->where(function ($q) use ($activeAssociationId) {
+                    $q->whereNull('user_permissions.association_id')
+                        ->orWhere('user_permissions.association_id', $activeAssociationId);
+                }))
                 ->first();
 
             if ($lockedOverride !== null) {
@@ -423,20 +486,45 @@ class Users extends Authenticatable
             }
         }
 
-        // 3. Gestionnaire d'association (ancien administrateur), sauf droit verrouillé.
+        // 3. Recherche d'une permission personnalisée explicite (table user_permissions)
+        // Pour un Administrateur plateforme, un refus explicite (autorise = false)
+        // même non verrouillé doit toujours primer sur l'accès local implicite
+        // du mode Administration Association.
+        if (! empty($permissionIds) && ($this->isPlatformAdmin() || $isPlatformPermission)) {
+            $explicitPlatformOverride = UserPermission::withoutGlobalScopes()
+                ->where('user_id', $this->id)
+                ->whereIn('permission_id', $permissionIds)
+                ->when($isPlatformPermission, fn ($query) => $query->whereNull('user_permissions.association_id'))
+                ->when(! $isPlatformPermission && $activeAssociationId !== null, fn ($query) => $query->where(function ($q) use ($activeAssociationId) {
+                    $q->whereNull('user_permissions.association_id')
+                        ->orWhere('user_permissions.association_id', $activeAssociationId);
+                }))
+                ->first();
+
+            if ($explicitPlatformOverride !== null) {
+                return (bool) $explicitPlatformOverride->autorise;
+            }
+        }
+
+        // 4. Gestionnaire d'association (ancien administrateur), sauf droit verrouillé.
         // Un Administrateur plateforme administrant une association dispose des
-        // mêmes droits locaux, mais jamais des permissions *_plateforme qui
-        // restent définies exclusivement par le Super Admin.
-        if (! str_ends_with($permissionNom, '_plateforme')
+        // mêmes droits locaux, sauf refus explicite vérifié juste au-dessus.
+        if (! $isPlatformPermission
             && ($this->isGestionnaire() || $this->peutAdministrerAssociationActive())) {
             return true;
         }
 
-        // 4. Recherche d'une permission personnalisée explicite (table user_permissions)
+        // 5. Recherche d'une permission personnalisée explicite (table user_permissions)
+        // Un refus individuel (autorise = false) l'emporte toujours sur l'héritage du rôle.
         if (! empty($permissionIds)) {
             $customPermission = UserPermission::withoutGlobalScopes()
                 ->where('user_id', $this->id)
                 ->whereIn('permission_id', $permissionIds)
+                ->when($isPlatformPermission, fn ($query) => $query->whereNull('user_permissions.association_id'))
+                ->when(! $isPlatformPermission && $activeAssociationId !== null, fn ($query) => $query->where(function ($q) use ($activeAssociationId) {
+                    $q->whereNull('user_permissions.association_id')
+                        ->orWhere('user_permissions.association_id', $activeAssociationId);
+                }))
                 ->first();
 
             if ($customPermission !== null) {
@@ -445,14 +533,32 @@ class Users extends Authenticatable
         }
 
         // 5. Vérification via le rôle dynamique (table roles_permissions)
-        // Les permissions *_plateforme ne sont jamais héritées du rôle :
-        // elles doivent être accordées explicitement par le Super Admin
-        // via user_permissions (ou verrouillées). Le rôle platform_admin
-        // peut les avoir pour l'affichage UI, mais cela ne doit pas
-        // conférer le droit à l'exécution.
-        $effectiveRole = str_ends_with($permissionNom, '_plateforme')
-            ? null
-            : $this->effectiveRole();
+        // OPTION B pour l'Administrateur plateforme :
+        // - Il hérite des permissions *_plateforme attachées au rôle global platform_admin,
+        //   à l'exception stricte des permissions sensibles réservées à la délégation explicite.
+        // - Il n'hérite jamais automatiquement des permissions associatives ordinaires
+        //   hors contexte d'administration d'une association.
+        if ($isPlatformPermission) {
+            if (in_array($permissionNom, self::NON_INHERITABLE_PLATFORM_PERMISSIONS, true)) {
+                return false;
+            }
+
+            $globalPlatformRole = $this->globalPlatformRole();
+            if (! $globalPlatformRole || empty($permissionIds)) {
+                return false;
+            }
+
+            return DB::table('roles_permissions')
+                ->where('role_id', $globalPlatformRole->id)
+                ->whereIn('permission_id', $permissionIds)
+                ->exists();
+        }
+
+        if ($this->isPlatformAdmin()) {
+            return false;
+        }
+
+        $effectiveRole = $this->effectiveRole();
         if ($effectiveRole) {
             if ($effectiveRole->association_id === null && $activeAssociationId !== null) {
                 $roleSettings = DB::table('association_role_settings')
@@ -478,7 +584,11 @@ class Users extends Authenticatable
             }
         }
 
-        // 6. Rétro-compatibilité avec les rôles codés en dur
+        // 6. Rétro-compatibilité avec les rôles codés en dur (association de base uniquement)
+        if ($this->estDansAssociationSecondaire()) {
+            return false;
+        }
+
         return match ($this->role) {
             'responsable_operations', 'gestionnaire' => match ($permissionNom) {
                 'creer_membre', 'modifier_membre', 'supprimer_membre',
@@ -505,6 +615,39 @@ class Users extends Authenticatable
     }
 
     /**
+     * Rôle global platform_admin actif (association_id IS NULL), indépendant
+     * de l'association active sélectionnée en session.
+     */
+    public function globalPlatformRole(): ?Role
+    {
+        if (! $this->isPlatformAdmin()) {
+            return null;
+        }
+
+        if ($this->role_id) {
+            $role = Role::withoutGlobalScopes()
+                ->whereKey($this->role_id)
+                ->whereNull('association_id')
+                ->where('statut', true)
+                ->whereNull('deleted_at')
+                ->first();
+
+            if ($role && strtolower($role->nom) === 'platform_admin') {
+                return $role;
+            }
+
+            return null;
+        }
+
+        return Role::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->where('nom', 'platform_admin')
+            ->where('statut', true)
+            ->whereNull('deleted_at')
+            ->first();
+    }
+
+    /**
      * Première page accessible à l'utilisateur après connexion.
      *
      * L'administrateur de l'association voit le tableau de bord ; un rôle
@@ -525,6 +668,12 @@ class Users extends Authenticatable
                 'gerer_comptes_plateforme' => '/super-admin/utilisateurs',
                 'gerer_roles_plateforme' => '/super-admin/roles',
                 'consulter_audit_plateforme' => '/super-admin/audit-logs',
+                'administrer_associations_plateforme' => '/super-admin/administration-association',
+                'voir_administrateurs_plateforme' => '/super-admin/platform-admins',
+                'creer_administrateur_plateforme' => '/super-admin/platform-admins',
+                'modifier_administrateur_plateforme' => '/super-admin/platform-admins',
+                'activer_desactiver_administrateur_plateforme' => '/super-admin/platform-admins',
+                'gerer_permissions_administrateur_plateforme' => '/super-admin/platform-admins',
             ];
 
             foreach ($platformCandidates as $permission => $path) {
@@ -534,6 +683,10 @@ class Users extends Authenticatable
             }
 
             return '/profil';
+        }
+
+        if ($this->estEnEspaceMembre()) {
+            return '/membre/dashboard';
         }
 
         if ($this->force_password_change) {

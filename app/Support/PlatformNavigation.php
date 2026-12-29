@@ -42,7 +42,7 @@ class PlatformNavigation
                     ['href' => '/super-admin/membres', 'label' => 'Membres des associations', 'permissions' => ['consulter_membres_plateforme', 'gerer_associations_plateforme', 'consulter_statistiques_plateforme']],
                     ['href' => '/super-admin/cles-acces', 'label' => "Clés d'accès", 'permissions' => ['gerer_cles_acces_plateforme', 'gerer_associations_plateforme']],
                     ['href' => '/super-admin/super-admins', 'label' => 'Super administrateurs', 'superAdminOnly' => true],
-                    ['href' => '/super-admin/platform-admins', 'label' => 'Administrateurs plateforme', 'permissions' => ['creer_administrateur_plateforme', 'modifier_administrateur_plateforme', 'activer_desactiver_administrateur_plateforme', 'gerer_permissions_administrateur_plateforme']],
+                    ['href' => '/super-admin/platform-admins', 'label' => 'Administrateurs plateforme', 'permissions' => ['voir_administrateurs_plateforme', 'creer_administrateur_plateforme', 'modifier_administrateur_plateforme', 'activer_desactiver_administrateur_plateforme', 'gerer_permissions_administrateur_plateforme']],
                 ],
             ],
             [
@@ -77,7 +77,6 @@ class PlatformNavigation
                 'items' => [
                     ['href' => '/super-admin/audit-logs', 'label' => "Journal d'audit", 'permissions' => ['consulter_audit_plateforme']],
                     ['href' => '/super-admin/historique-interventions', 'label' => 'Historique des interventions', 'permissions' => ['consulter_interventions_plateforme', 'consulter_audit_plateforme']],
-                    ['href' => '/super-admin/restrictions-securite', 'label' => 'Restrictions de sécurité', 'permissions' => ['consulter_restrictions_securite_plateforme', 'consulter_audit_plateforme']],
                 ],
             ],
         ];

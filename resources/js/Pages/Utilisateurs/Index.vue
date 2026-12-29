@@ -836,19 +836,12 @@ function submitRoleAssignment() {
 }
 
 function submit() {
-    askConfirm({
-        title: 'Créer cet utilisateur ?',
-        message: `Un mot de passe temporaire sera envoyé à ${form.email} pour le compte de ${form.name}.`,
-        confirmText: 'Créer',
-        action: () => {
-            form.post('/utilisateurs', {
-                onSuccess: (page) => {
-                    if (hasSuccessfulResponse(page)) {
-                        form.reset()
-                        showCreateModal.value = false
-                    }
-                },
-            })
+    form.post('/utilisateurs', {
+        onSuccess: (page) => {
+            if (hasSuccessfulResponse(page)) {
+                form.reset()
+                showCreateModal.value = false
+            }
         },
     })
 }
@@ -879,20 +872,28 @@ function submitStatut() {
     const url = statutEnEdition.value
         ? `/administration/statuts-utilisateurs/${statutEnEdition.value.id}`
         : '/administration/statuts-utilisateurs'
+    const runSubmit = () => {
+        statutForm.post(url, {
+            preserveScroll: true,
+            onSuccess: (page) => {
+                if (hasSuccessfulResponse(page)) {
+                    fermerStatutModal()
+                }
+            },
+        })
+    }
+
+    if (!statutEnEdition.value) {
+        runSubmit()
+        return
+    }
+
     askConfirm({
-        title: statutEnEdition.value ? 'Enregistrer ce statut ?' : 'Ajouter ce statut ?',
-        message: `Le statut « ${statutForm.code_statut} » sera ${statutEnEdition.value ? 'mis à jour' : 'créé'} pour votre association.`,
+        title: 'Enregistrer ce statut ?',
+        message: `Le statut « ${statutForm.code_statut} » sera mis à jour pour votre association.`,
         confirmText: 'Enregistrer',
-        action: () => {
-            statutForm.post(url, {
-                preserveScroll: true,
-                onSuccess: (page) => {
-                    if (hasSuccessfulResponse(page)) {
-                        fermerStatutModal()
-                    }
-                },
-            })
-        },
+        cancelText: 'Annuler',
+        action: runSubmit,
     })
 }
 

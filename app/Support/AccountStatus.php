@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Users;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\StatutUser;
@@ -127,7 +128,16 @@ class AccountStatus
             return true;
         }
 
-        if (! $user->role_id) {
+        $roleId = $user->role_id;
+        if ($user->association_id !== null && $user->estDansAssociationSecondaire()) {
+            $roleId = DB::table('user_association_memberships')
+                ->where('user_id', $user->id)
+                ->where('association_id', $user->effectiveAssociationId())
+                ->where('actif', true)
+                ->value('role_id');
+        }
+
+        if (! $roleId) {
             return true;
         }
 

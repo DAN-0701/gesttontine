@@ -6,11 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Services\ActiveMemberResolver;
 use App\Support\LoginIdentity;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
-use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\Caution;
 use Modules\Association\Models\Devise;
@@ -20,6 +18,7 @@ use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Models\TransactionEnLigne;
 use Modules\Cotisation\Services\Gateways\PaymentGatewayManager;
 use Modules\Cycle\Models\cycle as Cycle;
+use Modules\Gestionnaire\Models\Notification;
 use Modules\Members\Models\members as Member;
 
 class OnlinePaymentController extends Controller
@@ -329,9 +328,10 @@ class OnlinePaymentController extends Controller
      */
     private function ensureTransactionBelongsToAuthenticatedMember(TransactionEnLigne $transaction): void
     {
-        $account = Auth::guard('member')->user();
+        $identity = LoginIdentity::fromRequest(request());
+        $member = $identity ? app(ActiveMemberResolver::class)->resolve($identity) : null;
 
-        if (! $account || (int) $transaction->member_id !== (int) $account->member_id) {
+        if (! $member || (int) $transaction->member_id !== (int) $member->id) {
             abort(403, 'Cette transaction ne vous appartient pas.');
         }
     }

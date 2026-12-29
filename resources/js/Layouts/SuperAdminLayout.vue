@@ -236,7 +236,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { Link, router, usePage } from '@inertiajs/vue3'
 import {
     LayoutDashboard, Building2, Package, CreditCard, KeyRound,
@@ -311,7 +311,7 @@ const menuGroups = [
             { href: '/super-admin/membres', label: 'Membres des associations', icon: UserCheck, permissions: ['consulter_membres_plateforme', 'gerer_associations_plateforme', 'consulter_statistiques_plateforme'] },
             { href: '/super-admin/cles-acces', label: "Clés d'accès", icon: KeyRound, permissions: ['gerer_cles_acces_plateforme', 'gerer_associations_plateforme'] },
             { href: '/super-admin/super-admins', label: 'Super administrateurs', icon: UserCog, superAdminOnly: true },
-            { href: '/super-admin/platform-admins', label: 'Administrateurs plateforme', icon: ShieldCheck, superAdminOnly: true },
+            { href: '/super-admin/platform-admins', label: 'Administrateurs plateforme', icon: ShieldCheck, permissions: ['creer_administrateur_plateforme', 'modifier_administrateur_plateforme', 'activer_desactiver_administrateur_plateforme', 'gerer_permissions_administrateur_plateforme'] },
         ],
     },
     {
@@ -349,7 +349,6 @@ const menuGroups = [
         items: [
             { href: '/super-admin/audit-logs', label: "Journal d'audit", icon: ScrollText, permissions: ['consulter_audit_plateforme'] },
             { href: '/super-admin/historique-interventions', label: 'Historique des interventions', icon: ScrollText, permissions: ['consulter_interventions_plateforme', 'consulter_audit_plateforme'] },
-            { href: '/super-admin/restrictions-securite', label: 'Restrictions de sécurité', icon: ShieldCheck, permissions: ['consulter_restrictions_securite_plateforme', 'consulter_audit_plateforme'] },
         ],
     },
 ]

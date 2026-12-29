@@ -7,7 +7,6 @@
                     <h1 class="text-2xl font-bold text-gray-900">Membres</h1>
                     <p class="text-sm text-gray-500 mt-1">Les personnes inscrites dans la tontine.</p>
                 </div>
-.
                 <div v-if="canCreateMember" class="flex items-center gap-3">
                     <!-- Bouton Importer / Télécharger Modèle Excel fusionné (Demande 2) -->
                     <button

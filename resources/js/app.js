@@ -41,18 +41,29 @@ function bindGlobalFeedback() {
             showAlert({ variant: 'warning', message: flash.warning })
             return
         }
-        if (flash.success) {
-            showAlert({ variant: 'success', message: flash.success })
-            return
-        }
-        if (flash.info) {
-            showAlert({ variant: 'info', message: flash.info })
+        // Ne pas ouvrir un second modal « OK » après une action réussie ou informative
+        // (les bandeaux de feedback inline affichent déjà le message si besoin).
+        if (flash.success || flash.info) {
             return
         }
         const errors = props.errors || {}
         const messages = Object.values(errors).flat().filter(Boolean).map(String)
         if (messages.length > 0) {
-            showAlert({ variant: 'error', message: messages.slice(0, 5).join('\n') })
+            showAlert({ variant: 'error', title: statusTitle(422), message: messages.slice(0, 5).join('\n') })
+        }
+    })
+
+    // Inertia déclenche « error » (et non « success ») pour les erreurs de
+    // validation Laravel (302 avec sac d'erreurs, ex. refus OCR).
+    router.on('error', (event) => {
+        const errors = event.detail?.errors || {}
+        const messages = Object.values(errors).flat().filter(Boolean).map(String)
+        if (messages.length > 0) {
+            showAlert({
+                variant: 'error',
+                title: statusTitle(422),
+                message: messages.slice(0, 6).join('\n'),
+            })
         }
     })
 

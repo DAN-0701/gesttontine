@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\AuditAssistanceActions;
+use App\Http\Middleware\Authenticate;
 use App\Http\Middleware\EnsureAccountIsActive;
 use App\Http\Middleware\EnsureAssociationContext;
 use App\Http\Middleware\EnsureIdentityAuthenticated;
@@ -30,6 +31,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->alias([
+            'auth' => Authenticate::class,
             'payment.simulation' => EnsurePaymentSimulationAllowed::class,
             'permission' => EnsurePermission::class,
             'association.context' => EnsureAssociationContext::class,

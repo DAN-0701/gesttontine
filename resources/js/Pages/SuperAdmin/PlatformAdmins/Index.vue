@@ -265,6 +265,7 @@ import { askConfirm, hasSuccessfulResponse } from '@/utils/confirm'
 const props = defineProps({
     platformAdmins: { type: Array, default: () => [] },
     platformPermissions: { type: Array, default: () => [] },
+    rolePermissionIds: { type: Array, default: () => [] },
     statuts: { type: Array, default: () => [] },
     managementPermissions: {
         type: Object,
@@ -353,6 +354,7 @@ function openCreate() {
     permSearch.value = ''
     expandedGroups.value = {}
     platformForm.reset()
+    platformForm.permission_ids = (props.rolePermissionIds || []).map(Number)
     platformForm.clearErrors()
     showCreateModal.value = true
 }
@@ -368,23 +370,29 @@ function openEdit(u) {
 
 function submitPlatformAdmin() {
     const url = editing.value ? `/super-admin/platform-admins/${editing.value.id}` : '/super-admin/platform-admins'
+    const runSubmit = () => {
+        platformForm.post(url, {
+            preserveScroll: true,
+            onSuccess: (page) => {
+                if (hasSuccessfulResponse(page)) {
+                    showCreateModal.value = false
+                    platformForm.reset()
+                }
+            },
+        })
+    }
+
+    if (!editing.value) {
+        runSubmit()
+        return
+    }
+
     askConfirm({
-        title: editing.value ? "Enregistrer les modifications ?" : 'Créer cet Administrateur Plateforme ?',
-        message: editing.value
-            ? `Les informations de ${platformForm.name} seront mises à jour.`
-            : `Un compte sera créé pour ${platformForm.name} (${platformForm.email}) et un mot de passe temporaire lui sera envoyé par e-mail.`,
-        confirmText: editing.value ? 'Enregistrer' : 'Créer',
-        action: () => {
-            platformForm.post(url, {
-                preserveScroll: true,
-                onSuccess: (page) => {
-                    if (hasSuccessfulResponse(page)) {
-                        showCreateModal.value = false
-                        platformForm.reset()
-                    }
-                },
-            })
-        },
+        title: 'Enregistrer les modifications ?',
+        message: `Les informations de ${platformForm.name} seront mises à jour.`,
+        confirmText: 'Enregistrer',
+        cancelText: 'Annuler',
+        action: runSubmit,
     })
 }
 

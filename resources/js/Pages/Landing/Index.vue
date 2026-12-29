@@ -127,7 +127,7 @@
                             Gérez vos tontines et associations <span class="text-[#1B6B4A]">en toute sérénité</span>.
                         </h1>
                         <p class="text-lg text-gray-600 mb-8 leading-relaxed">
-                            Fini les cahiers et les calculs manuels. GestTontine offre à chaque association son espace privatif sécurisé pour administrer ses membres, ses cycles de cotisation, ses paiements anticipés et ses garanties de caution.
+                            Fini les cahiers et les calculs manuels. GestTontine offre à chaque association son espace privatif sécurisé avec vérification documentaire OCR, gestion multi-associations par compte unique, MFA, paiements en ligne et suivi des cautions.
                         </p>
                         <div class="flex flex-wrap gap-4 mb-10">
                             <Link
@@ -215,7 +215,7 @@
                         Une suite complète taillée pour les tontines modernes
                     </h2>
                     <p class="text-gray-600">
-                        Explorez nos modules interactifs conçus pour simplifier la vie des administrateurs, trésoriers et membres.
+                        Explorez nos modules interactifs conçus pour simplifier la vie des gestionnaires, trésoriers et membres.
                     </p>
                 </div>
 
@@ -621,30 +621,30 @@ const featureTabs = [
     },
     {
         id: 'portal',
-        title: 'Portail Membre',
+        title: 'Portail & Multi-Associations',
         icon: Users,
         image: '/images/landing/feature-portal.jpg',
-        badge: 'Transparence Totale',
-        heading: 'Chaque membre suit ses cotisations en direct',
-        description: 'Offrez à vos membres un espace personnel clair pour consulter les tours, payer leurs cotisations et télécharger leurs reçus et la charte de l\'association.',
+        badge: 'Compte Unique & Transparence',
+        heading: 'Un seul compte pour toutes vos associations',
+        description: 'Chaque membre rattache volontairement ses différentes associations grâce à un code dynamique temporaire, choisit son espace à la connexion et suit ses cotisations et reçus en direct.',
         points: [
-            'Tableau de bord dédié avec recherche et filtres sur les cycles',
-            'Notifications en temps réel : démarrage de cycle, paiements, cautions',
-            'Consultation des reçus et de l\'état des cotisations sans aucune action d\'admin exposée',
+            'Rattachement sécurisé par code à usage unique et bascule sans déconnexion',
+            'Fiches membres indépendantes par association avec téléphones internationaux et pays',
+            'Consultation des reçus, pénalités, cautions et de la charte en toute transparence',
         ],
     },
     {
         id: 'isolation',
-        title: 'Multi-Associations',
-        icon: Building2,
+        title: 'Sécurité & Vérification OCR',
+        icon: ShieldCheck,
         image: '/images/landing/hero-tontine.jpg',
-        badge: 'Étanchéité',
-        heading: 'Un espace privé, autonome et audité',
-        description: 'Votre association dispose de ses propres rôles, permissions granulaires, devises autorisées et d\'un journal d\'audit complet de chaque opération.',
+        badge: 'Sécurité Renforcée',
+        heading: 'Identités vérifiées, accès MFA et rôles granulaires',
+        description: 'Contrôlez les pièces d\'identité (recto/verso) par OCR avant l\'inscription d\'un membre, protégez les comptes par double validation e-mail et déléguez précisément les droits.',
         points: [
-            'Isolation stricte des membres, utilisateurs, cycles et paiements par association',
-            'Gestion fine des rôles et permissions par le gestionnaire local',
-            'Support multi-devises par cycle et suivi complet dans le journal d\'audit',
+            'Vérification documentaire OCR multilingue (CNI, passeport, permis, carte de résident)',
+            'Authentification sécurisée avec mot de passe temporaire et confirmation MFA par e-mail',
+            'Gouvernance hiérarchique claire : Gestionnaire local, Administrateur Plateforme et Super Admin',
         ],
     },
 ]
@@ -654,18 +654,18 @@ const activeFeature = computed(() => featureTabs[activeFeatureIndex.value])
 const featureCards = [
     {
         icon: Building2,
-        title: 'Isolation Multi-Associations',
-        description: 'Vos rôles, devises, périodicités et membres sont strictement isolés. Vous gérez votre groupe sans aucune interférence.',
+        title: 'Multi-Associations & Isolation',
+        description: 'Un même membre peut appartenir à plusieurs associations avec un seul compte, tout en gardant chaque fiche et donnée financière strictement isolée.',
     },
     {
         icon: ShieldCheck,
-        title: 'Paiements & Cautions Sécurisés',
-        description: 'Permettez aux membres de régler 1 tour, plusieurs tours ou tout le cycle d\'un coup, en espèces ou en ligne, avec suivi des cautions.',
+        title: 'OCR & Sécurité MFA',
+        description: 'Vérification des pièces d\'identité par OCR à l\'inscription, mots de passe temporaires obligatoires et double validation par e-mail.',
     },
     {
         icon: Users,
-        title: 'Portail Membre Transparent',
-        description: 'Chaque participant dispose de son espace personnel pour suivre sa position, régler ses cotisations et consulter la charte.',
+        title: 'Rôles & Portail Membre',
+        description: 'Gestion granulaire des droits par le gestionnaire et portail personnel clair pour suivre cycles, cotisations, pénalités et cautions.',
     },
 ]
 
@@ -710,6 +710,10 @@ const faqs = [
     {
         question: 'Mes membres peuvent-ils payer aussi bien en espèces qu\'en ligne ?',
         answer: 'Oui. Les paiements en ligne (via CinetPay) sont disponibles depuis le portail membre, et les paiements manuels/en espèces peuvent être enregistrés par les gestionnaires et trésoriers.',
+    },
+    {
+        question: 'Un membre peut-il appartenir à plusieurs associations avec un seul compte ?',
+        answer: 'Oui. Chaque association conserve sa propre fiche membre indépendante, et le membre rattache volontairement ses associations via un code temporaire dans « Mes associations ».',
     },
 ]
 

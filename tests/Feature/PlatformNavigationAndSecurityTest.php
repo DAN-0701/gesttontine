@@ -42,6 +42,10 @@ class PlatformNavigationAndSecurityTest extends TestCase
             ->where('nom', 'platform_admin')
             ->value('id');
 
+        if ($roleId) {
+            DB::table('roles_permissions')->where('role_id', $roleId)->delete();
+        }
+
         $user = Users::create([
             'association_id' => null,
             'is_super_admin' => false,
@@ -150,19 +154,21 @@ class PlatformNavigationAndSecurityTest extends TestCase
         $manifest = public_path('build/manifest.json');
         $version = file_exists($manifest) ? hash_file('xxh128', $manifest) : '';
 
+        // Sans consulter_statistiques_plateforme, homePath() pointe vers la
+        // premiere page accessible (/super-admin/associations), pas le dashboard.
         $this->actingAs($platform, 'web')
             ->withHeader('X-Inertia', 'true')
             ->withHeader('X-Inertia-Version', $version)
             ->get('/modules/administrateur-plateforme')
             ->assertStatus(409)
-            ->assertHeader('X-Inertia-Location', '/super-admin/dashboard');
+            ->assertHeader('X-Inertia-Location', '/super-admin/associations');
 
         $this->actingAs($platform, 'web')
             ->withHeader('X-Inertia', 'true')
             ->withHeader('X-Inertia-Version', $version)
             ->get('/administrateur-plateforme')
             ->assertStatus(409)
-            ->assertHeader('X-Inertia-Location', '/super-admin/dashboard');
+            ->assertHeader('X-Inertia-Location', '/super-admin/associations');
 
         $this->actingAs($platform, 'web')
             ->withHeader('X-Inertia', 'true')

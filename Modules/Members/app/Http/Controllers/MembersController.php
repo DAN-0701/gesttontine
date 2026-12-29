@@ -4,7 +4,9 @@ namespace Modules\Members\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\Users;
+use App\Services\ActiveMemberResolver;
 use App\Services\TemporaryPasswordService;
+use App\Support\LoginIdentity;
 use App\Support\MemberPhone;
 use App\Support\PhoneNumberFormatter;
 use Carbon\Carbon;
@@ -277,8 +279,15 @@ class MembersController extends Controller
         $rules = [
             'nom' => 'required|string|max:100',
             'prenom' => 'required|string|max:100',
-            'email' => 'required|email|unique:members,email',
-            'telephone' => array_merge($this->phoneValidationRule('pays_residence', true), ['unique:members,telephone']),
+            'email' => [
+                'required',
+                'email',
+                Rule::unique('members', 'email')->where(fn ($q) => $q->where('association_id', $assocId)),
+            ],
+            'telephone' => array_merge(
+                $this->phoneValidationRule('pays_residence', true),
+                [Rule::unique('members', 'telephone')->where(fn ($q) => $q->where('association_id', $assocId))]
+            ),
             'pays_residence' => 'nullable|string|size:2',
             'adresse' => 'required|string',
             'date_adhesion' => 'required|date',
@@ -293,6 +302,8 @@ class MembersController extends Controller
 
         $data = $request->validate($rules, [
             'email.required' => 'L\'adresse email est obligatoire pour créer le compte membre.',
+            'email.unique' => 'Cette adresse email est déjà utilisée par un autre membre dans cette association.',
+            'telephone.unique' => 'Ce numéro de téléphone est déjà utilisé par un autre membre dans cette association.',
             'pays_residence.size' => 'Le code pays de résidence est invalide.',
             'type_piece_identite.required' => 'Le type de pièce d’identité est obligatoire.',
             'numero_piece_identite.required' => 'Le numéro de pièce d’identité est obligatoire.',
@@ -310,9 +321,13 @@ class MembersController extends Controller
         }
 
         $telephone = $this->normalizePhoneOrFail($data['telephone'], $data['pays_residence'] ?? null);
-        if (members::withoutGlobalScopes()->where('telephone', $telephone)->exists()) {
+        if (members::withoutGlobalScopes()
+            ->where('association_id', $assocId)
+            ->where('telephone', $telephone)
+            ->exists()
+        ) {
             throw ValidationException::withMessages([
-                'telephone' => 'Ce numéro de téléphone est déjà utilisé par un autre membre.',
+                'telephone' => 'Ce numéro de téléphone est déjà utilisé par un autre membre dans cette association.',
             ]);
         }
 
@@ -439,6 +454,11 @@ class MembersController extends Controller
                     'force_password_change' => true,
                     'mfa_enabled' => true,
                 ]);
+
+                app(ActiveMemberResolver::class)->link(
+                    (int) $member->id,
+                    LoginIdentity::fromMemberAccount($createdAccount)
+                );
             }
 
             return $member;
@@ -573,9 +593,16 @@ class MembersController extends Controller
             'prenom' => 'required|string',
             'telephone' => $telephoneInchange
                 ? ['required', 'string', 'max:30']
-                : array_merge($this->phoneValidationRule('pays_residence', true), ['unique:members,telephone,'.$member->id]),
+                : array_merge(
+                    $this->phoneValidationRule('pays_residence', true),
+                    [Rule::unique('members', 'telephone')->where(fn ($q) => $q->where('association_id', $assocId))->ignore($member->id)]
+                ),
             'pays_residence' => 'nullable|string|size:2',
-            'email' => 'nullable|email|unique:members,email,'.$member->id,
+            'email' => [
+                'nullable',
+                'email',
+                Rule::unique('members', 'email')->where(fn ($q) => $q->where('association_id', $assocId))->ignore($member->id),
+            ],
             'adresse' => 'required|string',
             'date_adhesion' => 'required|date',
             'statut_id' => 'nullable|exists:statuts_membres,id',
@@ -584,6 +611,8 @@ class MembersController extends Controller
             'type_piece_identite' => 'nullable|string',
             'numero_piece_identite' => 'nullable|string',
         ], [
+            'email.unique' => 'Cette adresse email est déjà utilisée par un autre membre dans cette association.',
+            'telephone.unique' => 'Ce numéro de téléphone est déjà utilisé par un autre membre dans cette association.',
             'pays_residence.size' => 'Le code pays de résidence est invalide.',
         ]);
 
@@ -600,12 +629,13 @@ class MembersController extends Controller
             : $this->normalizePhoneOrFail($data['telephone'], $data['pays_residence'] ?? null);
 
         if (! $telephoneInchange && members::withoutGlobalScopes()
+            ->where('association_id', $assocId)
             ->where('telephone', $telephone)
             ->where('id', '!=', $member->id)
             ->exists()
         ) {
             throw ValidationException::withMessages([
-                'telephone' => 'Ce numéro de téléphone est déjà utilisé par un autre membre.',
+                'telephone' => 'Ce numéro de téléphone est déjà utilisé par un autre membre dans cette association.',
             ]);
         }
 

@@ -288,20 +288,28 @@ function soumettre() {
     const url = pieceEnEdition.value
         ? `/administration/types-pieces/${pieceEnEdition.value.id}`
         : '/administration/types-pieces'
+    const runSubmit = () => {
+        form.post(url, {
+            preserveScroll: true,
+            onSuccess: (response) => {
+                if (hasSuccessfulResponse(response)) {
+                    fermerModal()
+                }
+            },
+        })
+    }
+
+    if (!pieceEnEdition.value) {
+        runSubmit()
+        return
+    }
+
     askConfirm({
-        title: pieceEnEdition.value ? 'Enregistrer les modifications ?' : 'Ajouter ce type de pièce ?',
-        message: `Le type de pièce « ${form.nom_piece} » sera ${pieceEnEdition.value ? 'mis à jour' : 'ajouté'} pour votre association.`,
+        title: 'Enregistrer les modifications ?',
+        message: `Le type de pièce « ${form.nom_piece} » sera mis à jour pour votre association.`,
         confirmText: 'Enregistrer',
-        action: () => {
-            form.post(url, {
-                preserveScroll: true,
-                onSuccess: (response) => {
-                    if (hasSuccessfulResponse(response)) {
-                        fermerModal()
-                    }
-                },
-            })
-        },
+        cancelText: 'Annuler',
+        action: runSubmit,
     })
 }
 

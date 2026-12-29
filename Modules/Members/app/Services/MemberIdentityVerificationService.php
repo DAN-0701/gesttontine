@@ -31,37 +31,81 @@ class MemberIdentityVerificationService
     private const TYPE_PATTERNS = [
         'CNI' => [
             'carte nationale d identite',
-            'national identity card',
+            'carte d identite nationale',
             'carte d identite',
+            'carte d identification',
+            'carte nationale',
+            'national identity card',
+            'national id card',
             'identity card',
+            'indentity card',
+            'identification card',
+            'id card',
+            'national id',
+            'documento nacional de identidad',
+            'carta de identidad',
+            'documento de identidade',
+            'carteira de identidade',
             'cni',
+            'dni',
         ],
         'PASSEPORT' => [
             'passeport',
             'passport',
+            'pasaporte',
+            'passaporte',
         ],
         'PASSPORT' => [
             'passeport',
             'passport',
+            'pasaporte',
+            'passaporte',
         ],
         'PERMIS' => [
             'permis de conduire',
             'driving licence',
             'driver license',
+            'drivers license',
             'driving license',
+            'driving permit',
+            'driver s license',
+            'driver licence',
+            'permiso de conducir',
+            'licencia de conducir',
+            'carteira de habilitacao',
         ],
         'CARTE_SEJOUR' => [
             'carte de sejour',
             'titre de sejour',
-            'residence permit',
             'carte de resident',
+            'residence permit',
+            'residence card',
+            'resident card',
+            'permanent resident card',
+            'tarjeta de residencia',
+            'cartao de residencia',
+        ],
+        'CARTE_RESIDENT' => [
+            'carte de resident',
+            'carte de sejour',
+            'titre de sejour',
+            'residence permit',
+            'residence card',
+            'resident card',
+            'permanent resident card',
+            'tarjeta de residencia',
+            'cartao de residencia',
         ],
         'CARTE_CONSULAIRE' => [
             'carte consulaire',
             'consular card',
+            'consular id',
+            'tarjeta consular',
         ],
         'ATTESTATION' => [
             'attestation d identite',
+            'identity certificate',
+            'identity attestation',
             'attestation',
         ],
     ];
@@ -243,14 +287,15 @@ class MemberIdentityVerificationService
     }
 
     /**
-     * Normalisation stricte du numéro de pièce : supprime uniquement les
-     * séparateurs de présentation autorisés (espaces, tirets, slashes, points).
+     * Normalisation du numéro de pièce : conserve la casse (sensible aux
+     * majuscules/minuscules) et supprime uniquement les séparateurs de
+     * présentation autorisés (espaces, tirets, slashes, points).
      */
     public function normalizeIdNumber(string $value): string
     {
-        $upper = strtoupper(trim(Str::ascii($value)));
+        $trimmed = trim(Str::ascii($value));
 
-        return preg_replace('/[\s\-\/\.]+/', '', $upper) ?? '';
+        return preg_replace('/[\s\-\/\.]+/', '', $trimmed) ?? '';
     }
 
     private function containsWholePhrase(string $haystack, string $needle): bool
@@ -266,13 +311,13 @@ class MemberIdentityVerificationService
 
     /**
      * Extrait les candidats alphanumériques du texte OCR et compare de façon
-     * stricte après normalisation (jamais une simple sous-chaîne).
+     * stricte en respectant la casse (jamais une simple sous-chaîne).
      */
     private function matchesIdNumber(string $rawText, string $normalizedDeclared): bool
     {
-        $upperRaw = strtoupper(Str::ascii($rawText));
+        $asciiRaw = Str::ascii($rawText);
         // Extrait les jetons pouvant représenter un numéro de pièce (y compris avec espaces/tirets)
-        preg_match_all('/[A-Z0-9][A-Z0-9\-\/\.]{4,}/', $upperRaw, $matches);
+        preg_match_all('/[A-Za-z0-9][A-Za-z0-9\-\/\.]{4,}/', $asciiRaw, $matches);
 
         foreach ($matches[0] ?? [] as $candidate) {
             if ($this->normalizeIdNumber($candidate) === $normalizedDeclared) {
@@ -281,17 +326,14 @@ class MemberIdentityVerificationService
         }
 
         // Fallback sur des jetons séparés par un seul espace (ex: "CI 0029 3849")
-        $compact = preg_replace('/\s+/', '', $upperRaw) ?? '';
-        if (str_contains($upperRaw, ' ')) {
-            preg_match_all('/\b[A-Z0-9]{2,6}[\s\-\/\.][A-Z0-9]{2,6}(?:[\s\-\/\.][A-Z0-9]{2,6})?\b/', $upperRaw, $spacedMatches);
+        if (str_contains($asciiRaw, ' ')) {
+            preg_match_all('/\b[A-Za-z0-9]{2,6}[\s\-\/\.][A-Za-z0-9]{2,6}(?:[\s\-\/\.][A-Za-z0-9]{2,6})?\b/', $asciiRaw, $spacedMatches);
             foreach ($spacedMatches[0] ?? [] as $candidate) {
                 if ($this->normalizeIdNumber($candidate) === $normalizedDeclared) {
                     return true;
                 }
             }
         }
-
-        unset($compact);
 
         return false;
     }
@@ -300,6 +342,13 @@ class MemberIdentityVerificationService
     {
         if ($codePiece === '') {
             return false;
+        }
+
+        // « AUTRE » est une catégorie générique : le mot « AUTRE » n'apparaît pas
+        // sur les documents. On accepte le type dès lors que le document est lisible
+        // (nom, prénom et numéro de pièce restent strictement contrôlés).
+        if ($codePiece === 'AUTRE') {
+            return true;
         }
 
         $patterns = self::TYPE_PATTERNS[$codePiece] ?? [];

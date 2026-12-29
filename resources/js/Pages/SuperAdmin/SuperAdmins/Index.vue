@@ -208,21 +208,27 @@ function openEdit(u) {
 
 function submit() {
     const url = editing.value ? `/super-admin/super-admins/${editing.value.id}` : '/super-admin/super-admins'
+    const runSubmit = () => {
+        form.post(url, {
+            preserveScroll: true,
+            onSuccess: () => {
+                showModal.value = false
+                form.reset()
+            },
+        })
+    }
+
+    if (!editing.value) {
+        runSubmit()
+        return
+    }
+
     askConfirm({
-        title: editing.value ? 'Enregistrer les modifications ?' : 'Créer ce Super Administrateur ?',
-        message: editing.value
-            ? `Mettre à jour les informations de ${form.name} ?`
-            : `Créer le compte de ${form.name} (${form.email}) ? Un mot de passe temporaire lui sera envoyé.`,
-        confirmText: editing.value ? 'Enregistrer' : 'Créer',
-        action: () => {
-            form.post(url, {
-                preserveScroll: true,
-                onSuccess: () => {
-                    showModal.value = false
-                    form.reset()
-                },
-            })
-        },
+        title: 'Enregistrer les modifications ?',
+        message: `Mettre à jour les informations de ${form.name} ?`,
+        confirmText: 'Enregistrer',
+        cancelText: 'Annuler',
+        action: runSubmit,
     })
 }
 

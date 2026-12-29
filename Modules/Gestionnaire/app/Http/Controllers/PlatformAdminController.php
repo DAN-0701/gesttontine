@@ -9,6 +9,7 @@ use App\Services\TemporaryPasswordService;
 use App\Support\AccountStatus;
 use App\Support\PeriodeStatistique;
 use App\Support\PerPage;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -46,6 +47,14 @@ use Modules\Members\Models\members as Member;
 
 class PlatformAdminController extends Controller
 {
+    private const PLATFORM_ADMIN_MANAGEMENT_PERMISSIONS = [
+        'voir_administrateurs_plateforme',
+        'creer_administrateur_plateforme',
+        'modifier_administrateur_plateforme',
+        'activer_desactiver_administrateur_plateforme',
+        'gerer_permissions_administrateur_plateforme',
+    ];
+
     private function checkSuperAdmin()
     {
         $user = Auth::user();
@@ -1288,7 +1297,7 @@ class PlatformAdminController extends Controller
      */
     public function platformAdmins()
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess(...self::PLATFORM_ADMIN_MANAGEMENT_PERMISSIONS);
 
         $platformUsers = Users::withTrashed()
             ->whereNull('association_id')
@@ -1343,13 +1352,15 @@ class PlatformAdminController extends Controller
         return Inertia::render('SuperAdmin/PlatformAdmins/Index', [
             'platformAdmins' => $platformAdmins,
             'platformPermissions' => $platformPermissions,
+            'rolePermissionIds' => $this->inheritablePlatformRolePermissionIds(),
             'statuts' => $statuts,
+            'managementPermissions' => $this->platformAdminManagementFlags(),
         ]);
     }
 
     public function storePlatformAdmin(Request $request, TemporaryPasswordService $temporaryPasswords)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('creer_administrateur_plateforme');
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -1362,6 +1373,24 @@ class PlatformAdminController extends Controller
         ], [
             'email.unique' => 'Cette adresse email est déjà utilisée.',
         ]);
+
+        $isSuperAdmin = (bool) Auth::user()?->isSuperAdmin();
+        $selectedIds = collect($validated['permission_ids'] ?? [])->map(fn ($id) => (int) $id)->unique()->values();
+        if (! $isSuperAdmin && $selectedIds->isNotEmpty()) {
+            if (! Auth::user()->hasPermission('gerer_permissions_administrateur_plateforme')) {
+                abort(403, 'La permission de gestion des permissions est requise pour attribuer des permissions initiales.');
+            }
+
+            $catalogueIds = Permission::withoutGlobalScopes()
+                ->whereNull('association_id')
+                ->where('nom', 'like', '%_plateforme')
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            if ($selectedIds->diff($catalogueIds)->isNotEmpty()) {
+                abort(403, 'Seules les permissions de niveau plateforme peuvent être attribuées à la création par un administrateur délégué.');
+            }
+        }
 
         $platformRole = Role::withoutGlobalScopes()
             ->whereNull('association_id')
@@ -1384,23 +1413,39 @@ class PlatformAdminController extends Controller
             'mfa_enabled' => true,
         ]);
 
-        $selectedIds = collect($validated['permission_ids'] ?? [])->map(fn ($id) => (int) $id)->unique()->values();
-        if ($selectedIds->isNotEmpty()) {
-            $validGlobalIds = Permission::withoutGlobalScopes()
-                ->whereNull('association_id')
-                ->whereIn('id', $selectedIds->all())
-                ->pluck('id');
+        $roleInheritedIds = collect($this->inheritablePlatformRolePermissionIds());
+        $validGlobalIds = Permission::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id);
 
-            foreach ($validGlobalIds as $permId) {
-                UserPermission::updateOrCreate(
-                    ['user_id' => $user->id, 'permission_id' => $permId],
-                    [
-                        'association_id' => null,
-                        'autorise' => true,
-                        'locked_by_superadmin' => true,
-                    ]
-                );
-            }
+        // Option B à la création :
+        // - Les permissions héritables sélectionnées restent héritées du rôle (pas de ligne inutile).
+        // - Les permissions héritables NON sélectionnées sont enregistrées en refus individuel (autorise = false).
+        // - Les permissions non héritables sélectionnées (si autorisé) sont enregistrées en accord individuel (autorise = true).
+        $toGrant = $selectedIds->intersect($validGlobalIds)->diff($roleInheritedIds);
+        $toDeny = $roleInheritedIds->intersect($validGlobalIds)->diff($selectedIds);
+
+        foreach ($toGrant as $permId) {
+            UserPermission::updateOrCreate(
+                ['user_id' => $user->id, 'permission_id' => $permId],
+                [
+                    'association_id' => null,
+                    'autorise' => true,
+                    'locked_by_superadmin' => $isSuperAdmin,
+                ]
+            );
+        }
+
+        foreach ($toDeny as $permId) {
+            UserPermission::updateOrCreate(
+                ['user_id' => $user->id, 'permission_id' => $permId],
+                [
+                    'association_id' => null,
+                    'autorise' => false,
+                    'locked_by_superadmin' => $isSuperAdmin,
+                ]
+            );
         }
 
         $temporaryPasswords->issue($user);
@@ -1413,14 +1458,122 @@ class PlatformAdminController extends Controller
         return back()->with('success', 'Administrateur plateforme créé avec succès.');
     }
 
+    public function updatePlatformAdmin(Request $request, $user)
+    {
+        $this->checkPlatformAccess('modifier_administrateur_plateforme');
+
+        $cible = $this->platformAdminCible($user);
+        if ($cible->trashed()) {
+            return back()->with('error', 'Ce compte est supprimé. Restaurez-le avant de le modifier.');
+        }
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => [
+                'required', 'email', 'max:255',
+                Rule::unique('users', 'email')->whereNull('deleted_at')->ignore($cible->id),
+            ],
+        ], [
+            'email.unique' => 'Cette adresse email est déjà utilisée.',
+        ]);
+
+        $cible->update([
+            'name' => $validated['name'],
+            'email' => $validated['email'],
+        ]);
+
+        $this->journaliser('modification_platform_admin', $cible->id, [
+            'name' => $cible->name,
+            'email' => $cible->email,
+        ]);
+
+        return back()->with('success', 'Administrateur plateforme mis à jour.');
+    }
+
+    public function togglePlatformAdmin($user)
+    {
+        $this->checkPlatformAccess('activer_desactiver_administrateur_plateforme');
+
+        $cible = $this->platformAdminCible($user);
+
+        if ($cible->id === Auth::id()) {
+            return back()->with('error', 'Vous ne pouvez pas désactiver votre propre compte.');
+        }
+
+        if ($cible->trashed()) {
+            return back()->with('error', 'Ce compte est supprimé. Restaurez-le avant de changer son statut.');
+        }
+
+        $actif = AccountStatus::isUserAllowed($cible);
+        $code = $actif ? 'desactive' : 'actif';
+        $statut = $this->statutGlobalParCode($code);
+
+        if (! $statut) {
+            return back()->with('error', "Le statut « {$code} » est introuvable. Vérifiez les statuts utilisateurs globaux.");
+        }
+
+        $cible->update(['statut_id' => $statut->id]);
+
+        $this->journaliser(
+            $actif ? 'desactivation_platform_admin' : 'activation_platform_admin',
+            $cible->id,
+            ['email' => $cible->email, 'statut' => $code]
+        );
+
+        return back()->with('success', $actif
+            ? 'Administrateur plateforme désactivé.'
+            : 'Administrateur plateforme activé.');
+    }
+
+    public function destroyPlatformAdmin($user)
+    {
+        $this->checkPlatformAccess('activer_desactiver_administrateur_plateforme');
+
+        $cible = $this->platformAdminCible($user);
+
+        if ($cible->id === Auth::id()) {
+            return back()->with('error', 'Vous ne pouvez pas supprimer votre propre compte.');
+        }
+
+        if ($cible->trashed()) {
+            return back()->with('error', 'Ce compte est déjà supprimé.');
+        }
+
+        $cible->delete();
+
+        $this->journaliser('suppression_platform_admin', $cible->id, ['email' => $cible->email]);
+
+        return back()->with('success', 'Administrateur plateforme supprimé (suppression logique).');
+    }
+
+    public function restorePlatformAdmin($user)
+    {
+        $this->checkPlatformAccess('activer_desactiver_administrateur_plateforme');
+
+        $cible = $this->platformAdminCible($user);
+
+        if (! $cible->trashed()) {
+            return back()->with('info', 'Ce compte est déjà actif.');
+        }
+
+        $cible->restore();
+
+        $statutActif = $this->statutGlobalParCode('actif');
+        if ($statutActif) {
+            $cible->update(['statut_id' => $statutActif->id]);
+        }
+
+        $this->journaliser('restauration_platform_admin', $cible->id, ['email' => $cible->email]);
+
+        return back()->with('success', 'Administrateur plateforme restauré.');
+    }
+
     public function updatePlatformAdminPermission(Request $request, $user)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_permissions_administrateur_plateforme');
 
-        $cible = Users::withoutGlobalScopes()
-            ->whereNull('association_id')
-            ->where('is_super_admin', false)
-            ->findOrFail($user);
+        $cible = $this->platformAdminCible($user);
+        $this->assertPlatformAdminPermissionsEditable($cible);
 
         $validated = $request->validate([
             'permission_id' => 'required|integer|exists:permissions,id',
@@ -1431,12 +1584,14 @@ class PlatformAdminController extends Controller
             ->whereNull('association_id')
             ->findOrFail((int) $validated['permission_id']);
 
+        $this->assertPlatformPermissionNotLocked($cible, [$permission->id]);
+
         UserPermission::updateOrCreate(
             ['user_id' => $cible->id, 'permission_id' => $permission->id],
             [
                 'association_id' => null,
                 'autorise' => (bool) $validated['autorise'],
-                'locked_by_superadmin' => true,
+                'locked_by_superadmin' => (bool) Auth::user()?->isSuperAdmin(),
             ]
         );
 
@@ -1455,9 +1610,10 @@ class PlatformAdminController extends Controller
      */
     public function platformAdminPermissions(Request $request, $user)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess(...self::PLATFORM_ADMIN_MANAGEMENT_PERMISSIONS);
 
         $cible = $this->platformAdminCible($user);
+        $flags = $this->platformAdminManagementFlags();
         $overrides = UserPermission::withoutGlobalScopes()
             ->where('user_id', $cible->id)
             ->whereNull('association_id')
@@ -1468,21 +1624,7 @@ class PlatformAdminController extends Controller
                 'locked_by_superadmin' => (bool) $ov->locked_by_superadmin,
             ]);
 
-        $rolePermissionIds = [];
-        $roleId = Role::withoutGlobalScopes()
-            ->whereNull('association_id')
-            ->where('nom', 'platform_admin')
-            ->whereNull('deleted_at')
-            ->value('id');
-        if ($roleId) {
-            $rolePermissionIds = Permission::withoutGlobalScopes()
-                ->whereNull('association_id')
-                ->whereHas('roles', fn ($q) => $q->withoutGlobalScopes()->whereKey($roleId))
-                ->pluck('permissions.id')
-                ->map(fn ($id) => (int) $id)
-                ->values()
-                ->all();
-        }
+        $rolePermissionIds = $this->inheritablePlatformRolePermissionIds();
 
         return Inertia::render('SuperAdmin/PlatformAdmins/Permissions', [
             'platformAdmin' => [
@@ -1495,6 +1637,12 @@ class PlatformAdminController extends Controller
             ],
             'platformPermissions' => $this->platformPermissionsCatalogue(),
             'rolePermissionIds' => $rolePermissionIds,
+            'nonInheritablePermissions' => Users::NON_INHERITABLE_PLATFORM_PERMISSIONS,
+            'canEdit' => $flags['can_manage_permissions']
+                && ! $cible->trashed()
+                && ! $this->isSelfTargetForNonSuperAdmin($cible),
+            'canManagePermissions' => $flags['can_manage_permissions'],
+            'isSuperAdmin' => (bool) Auth::user()?->isSuperAdmin(),
         ]);
     }
 
@@ -1505,9 +1653,10 @@ class PlatformAdminController extends Controller
      */
     public function updatePlatformAdminPermissionsBulk(Request $request, $user)
     {
-        $this->checkSuperAdmin();
+        $this->checkPlatformAccess('gerer_permissions_administrateur_plateforme');
 
         $cible = $this->platformAdminCible($user);
+        $this->assertPlatformAdminPermissionsEditable($cible);
 
         $validated = $request->validate([
             'permission_ids' => 'required|array|min:1',
@@ -1523,13 +1672,16 @@ class PlatformAdminController extends Controller
             ->values()
             ->all();
 
+        $this->assertPlatformPermissionNotLocked($cible, $validIds);
+
+        $isSuperAdmin = (bool) Auth::user()?->isSuperAdmin();
         foreach ($validIds as $permissionId) {
             UserPermission::updateOrCreate(
                 ['user_id' => $cible->id, 'permission_id' => $permissionId],
                 [
                     'association_id' => null,
                     'autorise' => (bool) $validated['autorise'],
-                    'locked_by_superadmin' => true,
+                    'locked_by_superadmin' => $isSuperAdmin,
                 ]
             );
         }
@@ -1543,12 +1695,155 @@ class PlatformAdminController extends Controller
         return back()->with('success', count($validIds).' permission(s) mise(s) à jour.');
     }
 
-    /** @return \Illuminate\Database\Eloquent\Collection<int, Permission> */
+    /**
+     * Réinitialise une ou plusieurs permissions individuelles d'un Administrateur
+     * plateforme afin qu'elles reviennent à la valeur héritée du rôle platform_admin.
+     */
+    public function resetPlatformAdminPermission(Request $request, $user)
+    {
+        $this->checkPlatformAccess('gerer_permissions_administrateur_plateforme');
+
+        $cible = $this->platformAdminCible($user);
+        $this->assertPlatformAdminPermissionsEditable($cible);
+
+        $validated = $request->validate([
+            'permission_id' => 'nullable|integer|exists:permissions,id',
+            'permission_ids' => 'nullable|array',
+            'permission_ids.*' => 'integer|exists:permissions,id',
+        ]);
+
+        $requestedIds = collect($validated['permission_ids'] ?? []);
+        if (! empty($validated['permission_id'])) {
+            $requestedIds->push((int) $validated['permission_id']);
+        }
+        $requestedIds = $requestedIds->map(fn ($id) => (int) $id)->unique()->values();
+
+        if ($requestedIds->isEmpty()) {
+            return back()->with('error', 'Aucune permission sélectionnée.');
+        }
+
+        $validIds = Permission::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->whereIn('id', $requestedIds->all())
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        $this->assertPlatformPermissionNotLocked($cible, $validIds);
+
+        UserPermission::withoutGlobalScopes()
+            ->where('user_id', $cible->id)
+            ->whereNull('association_id')
+            ->whereIn('permission_id', $validIds)
+            ->delete();
+
+        $this->journaliser('reinitialisation_permission_platform_admin', $cible->id, [
+            'email' => $cible->email,
+            'permission_ids' => $validIds,
+        ]);
+
+        return back()->with('success', count($validIds).' permission(s) réinitialisée(s) à la valeur du rôle.');
+    }
+
+    /**
+     * IDs des permissions *_plateforme effectivement héritables depuis le rôle
+     * global platform_admin (hors permissions sensibles réservées à la délégation
+     * explicite via user_permissions).
+     *
+     * @return list<int>
+     */
+    private function inheritablePlatformRolePermissionIds(): array
+    {
+        $roleId = Role::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->where('nom', 'platform_admin')
+            ->where('statut', true)
+            ->whereNull('deleted_at')
+            ->value('id');
+
+        if (! $roleId) {
+            return [];
+        }
+
+        return Permission::withoutGlobalScopes()
+            ->whereNull('association_id')
+            ->whereNotIn('nom', Users::NON_INHERITABLE_PLATFORM_PERMISSIONS)
+            ->whereHas('roles', fn ($q) => $q->withoutGlobalScopes()->whereKey($roleId))
+            ->pluck('permissions.id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+    }
+
+    /** @return array{can_create: bool, can_edit: bool, can_toggle: bool, can_manage_permissions: bool} */
+    private function platformAdminManagementFlags(): array
+    {
+        $user = Auth::user();
+        $isSuperAdmin = (bool) $user?->isSuperAdmin();
+
+        return [
+            'can_create' => $isSuperAdmin || (bool) $user?->hasPermission('creer_administrateur_plateforme'),
+            'can_edit' => $isSuperAdmin || (bool) $user?->hasPermission('modifier_administrateur_plateforme'),
+            'can_toggle' => $isSuperAdmin || (bool) $user?->hasPermission('activer_desactiver_administrateur_plateforme'),
+            'can_manage_permissions' => $isSuperAdmin || (bool) $user?->hasPermission('gerer_permissions_administrateur_plateforme'),
+        ];
+    }
+
+    /**
+     * Un Administrateur plateforme délégué (non Super Admin) ne peut pas modifier
+     * ses propres permissions, afin d'empêcher toute auto-élévation de privilèges.
+     */
+    private function isSelfTargetForNonSuperAdmin(Users $cible): bool
+    {
+        $actor = Auth::user();
+
+        return (bool) ($actor && ! $actor->isSuperAdmin() && (int) $cible->id === (int) $actor->id);
+    }
+
+    private function assertPlatformAdminPermissionsEditable(Users $cible): void
+    {
+        if ($cible->trashed() || $this->isSelfTargetForNonSuperAdmin($cible)) {
+            abort(403, 'Vous ne pouvez pas modifier les permissions de ce compte.');
+        }
+    }
+
+    /**
+     * Les permissions individuellement verrouillées par le Super Administrateur
+     * restent intouchables pour un administrateur délégué.
+     *
+     * @param  list<int>  $permissionIds
+     */
+    private function assertPlatformPermissionNotLocked(Users $cible, array $permissionIds): void
+    {
+        $actor = Auth::user();
+        if (! $actor || $actor->isSuperAdmin() || empty($permissionIds)) {
+            return;
+        }
+
+        $hasLockedOverride = UserPermission::withoutGlobalScopes()
+            ->where('user_id', $cible->id)
+            ->whereNull('association_id')
+            ->whereIn('permission_id', $permissionIds)
+            ->where('locked_by_superadmin', true)
+            ->exists();
+
+        if ($hasLockedOverride) {
+            abort(403, 'Ce droit est verrouillé par le Super Administrateur ; seule sa modification par le Super Administrateur est autorisée.');
+        }
+    }
+
+    /**
+     * Catalogue complet des permissions globales attribuables/retirables
+     * à un Administrateur Plateforme (identique aux permissions affichées
+     * sur la fiche du rôle platform_admin dans « Rôles utilisateurs »).
+     *
+     * @return Collection<int, Permission>
+     */
     private function platformPermissionsCatalogue()
     {
         return Permission::withoutGlobalScopes()
             ->whereNull('association_id')
-            ->where('nom', 'like', '%_plateforme')
             ->orderBy('nom')
             ->get(['id', 'nom', 'description', 'groupe']);
     }

@@ -89,6 +89,22 @@ class ArchitectureModulesTest extends TestCase
             ->value('id');
         $platform = $this->platformAdmin($permissionId);
 
+        // Le tableau de bord plateforme exige désormais aussi la permission dédiée
+        // « consulter_statistiques_plateforme » (contrôle granulaire ajouté après ce test).
+        $statsPermissionId = (int) DB::table('permissions')
+            ->whereNull('association_id')
+            ->where('nom', 'consulter_statistiques_plateforme')
+            ->value('id');
+        DB::table('user_permissions')->insert([
+            'user_id' => $platform->id,
+            'permission_id' => $statsPermissionId,
+            'association_id' => null,
+            'autorise' => true,
+            'locked_by_superadmin' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         foreach (['gestionnaire', 'responsable_operations', 'tresorier'] as $roleName) {
             DB::table('roles')->insertGetId([
                 'association_id' => $associationId,

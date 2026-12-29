@@ -3,6 +3,8 @@
 namespace Modules\Gestionnaire\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Services\ActiveMemberResolver;
+use App\Support\LoginIdentity;
 use App\Support\PerPage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -14,6 +16,25 @@ class NotificationController extends Controller
 {
     private function applyScope($query)
     {
+        if (request()->hasSession() && request()->session()->get('active_space') === 'membre') {
+            $identity = LoginIdentity::fromRequest(request());
+            $associationId = request()->session()->get('active_association_id');
+            $member = $identity
+                ? app(ActiveMemberResolver::class)->resolve(
+                    $identity,
+                    $associationId !== null ? (int) $associationId : null
+                )
+                : null;
+
+            if ($member) {
+                $query->where('association_id', $member->association_id)->whereNull('user_id');
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+
+            return;
+        }
+
         if (Auth::guard('member')->check()) {
             $memberAccount = Auth::guard('member')->user();
             $assocId = $memberAccount && $memberAccount->member_id

@@ -250,6 +250,133 @@ class MemberIdentityVerificationTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    public function test_casse_strictement_respectee_uniquement_sur_le_numero_de_piece(): void
+    {
+        Notification::fake();
+
+        $assocId = $this->createAssociation();
+        $gestionnaire = $this->createGestionnaire($assocId);
+        $statutId = $this->ensureStatutMembreActif();
+
+        $this->ocr->setText("CARTE NATIONALE D'IDENTITE\nNom: GNAHORE\nPrenom: ESTELLE\nN° CI00293849");
+
+        // Numéro en minuscules => refusé (casse sensible sur numero_piece_identite)
+        $this->actingAs($gestionnaire, 'web')
+            ->post('/members', [
+                'nom' => 'gnahoré',
+                'prenom' => 'eStElLe',
+                'email' => 'casse.fail@example.test',
+                'telephone' => '+2250700123461',
+                'pays_residence' => 'CI',
+                'adresse' => 'Abidjan',
+                'date_adhesion' => now()->toDateString(),
+                'statut_id' => $statutId,
+                'type_piece_identite' => 'CNI',
+                'numero_piece_identite' => 'ci00293849',
+                'recto' => $this->fakeImage('recto.png'),
+                'verso' => $this->fakeImage('verso.png'),
+            ])
+            ->assertSessionHasErrors('numero_piece_identite');
+
+        // Même casse sur le numéro, casse différente sur nom/prénom => accepté
+        $this->actingAs($gestionnaire, 'web')
+            ->post('/members', [
+                'nom' => 'gnahoré',
+                'prenom' => 'eStElLe',
+                'email' => 'casse.ok@example.test',
+                'telephone' => '+2250700123462',
+                'pays_residence' => 'CI',
+                'adresse' => 'Abidjan',
+                'date_adhesion' => now()->toDateString(),
+                'statut_id' => $statutId,
+                'type_piece_identite' => 'CNI',
+                'numero_piece_identite' => 'CI00293849',
+                'recto' => $this->fakeImage('recto.png'),
+                'verso' => $this->fakeImage('verso.png'),
+            ])
+            ->assertRedirect(route('members.index'));
+    }
+
+    public function test_type_piece_autre_accepte_un_document_lisible_si_les_trois_champs_correspondent(): void
+    {
+        Notification::fake();
+
+        $assocId = $this->createAssociation();
+        $gestionnaire = $this->createGestionnaire($assocId);
+        $statutId = $this->ensureStatutMembreActif();
+
+        $this->ocr->setText("DOCUMENT FICTIF\nNom: KOUAME\nPrenom: AWA\nN° DOC998877");
+
+        $this->actingAs($gestionnaire, 'web')
+            ->post('/members', [
+                'nom' => 'Kouame',
+                'prenom' => 'Awa',
+                'email' => 'awa.autre@example.test',
+                'telephone' => '+2250700123463',
+                'pays_residence' => 'CI',
+                'adresse' => 'Abidjan',
+                'date_adhesion' => now()->toDateString(),
+                'statut_id' => $statutId,
+                'type_piece_identite' => 'AUTRE',
+                'numero_piece_identite' => 'DOC998877',
+                'recto' => $this->fakeImage('recto.png'),
+                'verso' => $this->fakeImage('verso.png'),
+            ])
+            ->assertRedirect(route('members.index'));
+
+        $this->assertDatabaseHas('members', ['email' => 'awa.autre@example.test']);
+    }
+
+    public function test_meme_email_et_telephone_autorises_dans_une_autre_association_mais_refuses_dans_la_meme(): void
+    {
+        Notification::fake();
+
+        $assocA = $this->createAssociation('Assoc A');
+        $assocB = $this->createAssociation('Assoc B');
+        $gestionnaireA = $this->createGestionnaire($assocA);
+        $gestionnaireB = $this->createGestionnaire($assocB);
+        $statutId = $this->ensureStatutMembreActif();
+
+        $this->ocr->setText("CARTE D'IDENTIFICATION\nNom: TRAORE\nPrenom: KOUADIO\nN° TEST-CI-550531");
+
+        $payload = [
+            'nom' => 'Traoré',
+            'prenom' => 'Kouadio',
+            'email' => 'kouadio.multi@example.test',
+            'telephone' => '+2250700123490',
+            'pays_residence' => 'CI',
+            'adresse' => 'Abidjan',
+            'date_adhesion' => now()->toDateString(),
+            'statut_id' => $statutId,
+            'type_piece_identite' => 'CNI',
+            'numero_piece_identite' => 'TEST-CI-550531',
+        ];
+
+        // Création dans Association A => OK
+        $this->actingAs($gestionnaireA, 'web')
+            ->post('/members', [...$payload, 'recto' => $this->fakeImage('r1.png'), 'verso' => $this->fakeImage('v1.png')])
+            ->assertRedirect(route('members.index'));
+
+        // Doublon dans Association A => refusé
+        $this->actingAs($gestionnaireA, 'web')
+            ->post('/members', [...$payload, 'recto' => $this->fakeImage('r2.png'), 'verso' => $this->fakeImage('v2.png')])
+            ->assertSessionHasErrors(['email', 'telephone']);
+
+        // Même personne dans Association B => OK (fiche indépendante, en attente de rattachement)
+        $this->actingAs($gestionnaireB, 'web')
+            ->post('/members', [...$payload, 'nom' => 'TRAORE', 'adresse' => 'Bouaké', 'recto' => $this->fakeImage('r3.png'), 'verso' => $this->fakeImage('v3.png')])
+            ->assertRedirect(route('members.index'));
+
+        $this->assertSame(2, Member::withoutGlobalScopes()->where('email', 'kouadio.multi@example.test')->count());
+        $this->assertDatabaseHas('members', [
+            'association_id' => $assocB,
+            'email' => 'kouadio.multi@example.test',
+            'adresse' => 'Bouaké',
+            'en_attente_rattachement' => true,
+        ]);
+        $this->assertSame(1, MemberAccount::where('login', 'kouadio.multi@example.test')->count());
+    }
+
     public function test_document_illisible_et_ocr_indisponible_bloquent_la_creation(): void
     {
         Notification::fake();

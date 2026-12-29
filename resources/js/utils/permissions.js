@@ -169,6 +169,7 @@ const PLATFORM_NAME_GROUPS = {
     consulter_cotisations_plateforme: 'consultation',
     consulter_cautions_penalites_plateforme: 'consultation',
     gerer_comptes_plateforme: 'acces_comptes',
+    voir_administrateurs_plateforme: 'acces_comptes',
     creer_administrateur_plateforme: 'acces_comptes',
     modifier_administrateur_plateforme: 'acces_comptes',
     activer_desactiver_administrateur_plateforme: 'acces_comptes',
@@ -212,13 +213,28 @@ export function platformGroupKeyForPermission(permission) {
 }
 
 export function groupPlatformPermissionsList(permissions) {
-    const groups = PLATFORM_PERMISSION_GROUPS.map(({ key, label }) => ({ key, label, items: [] }))
+    const platformGroups = PLATFORM_PERMISSION_GROUPS
+        .filter((g) => g.key !== 'autres')
+        .map(({ key, label }) => ({ key: `plateforme_${key}`, label, items: [] }))
+    const assocGroups = PERMISSION_GROUPS.map(({ key, label }) => ({ key, label, items: [] }))
+    const allGroups = [...platformGroups, ...assocGroups]
 
     for (const permission of permissions || []) {
-        const key = platformGroupKeyForPermission(permission)
-        const group = groups.find((item) => item.key === key) || groups[groups.length - 1]
-        group.items.push(permission)
+        const name = String(permission?.nom || '')
+        const isPlatform = name.endsWith('_plateforme') || name.startsWith('plateforme.')
+
+        if (isPlatform) {
+            const pKey = platformGroupKeyForPermission(permission)
+            const target = platformGroups.find((item) => item.key === `plateforme_${pKey}`)
+                || assocGroups[assocGroups.length - 1]
+            target.items.push(permission)
+        } else {
+            const aKey = groupKeyForPermission(permission)
+            const target = assocGroups.find((item) => item.key === aKey)
+                || assocGroups[assocGroups.length - 1]
+            target.items.push(permission)
+        }
     }
 
-    return groups.filter((group) => group.items.length > 0)
+    return allGroups.filter((group) => group.items.length > 0)
 }

@@ -234,26 +234,30 @@ function submit() {
     const url = editingPiece.value
         ? `/super-admin/types-pieces/${editingPiece.value.id}`
         : '/super-admin/types-pieces'
-    const label = editingPiece.value ? 'Enregistrer les modifications ?' : 'Ajouter ce type de pièce de base ?'
+    const runSubmit = () => {
+        form.post(url, {
+            preserveScroll: true,
+            onSuccess: (page) => {
+                if (hasSuccessfulResponse(page)) {
+                    form.reset()
+                    editingPiece.value = null
+                    showModal.value = false
+                }
+            },
+        })
+    }
+
+    if (!editingPiece.value) {
+        runSubmit()
+        return
+    }
 
     askConfirm({
-        title: label,
-        message: editingPiece.value
-            ? `Le type de pièce « ${form.nom_piece} » sera mis à jour pour toutes les associations.`
-            : `Le type de pièce « ${form.nom_piece} » sera ajouté au référentiel de base de la plateforme.`,
+        title: 'Enregistrer les modifications ?',
+        message: `Le type de pièce « ${form.nom_piece} » sera mis à jour pour toutes les associations.`,
         confirmText: 'Enregistrer',
-        action: () => {
-            form.post(url, {
-                preserveScroll: true,
-                onSuccess: (page) => {
-                    if (hasSuccessfulResponse(page)) {
-                        form.reset()
-                        editingPiece.value = null
-                        showModal.value = false
-                    }
-                },
-            })
-        },
+        cancelText: 'Annuler',
+        action: runSubmit,
     })
 }
 

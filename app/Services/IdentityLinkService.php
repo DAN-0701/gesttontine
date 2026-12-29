@@ -153,6 +153,19 @@ class IdentityLinkService
         }
 
         return DB::transaction(function () use ($identity, $codeRow, $member): Member {
+            // Préserver la fiche membre d'origine (1re association) dans
+            // member_account_members si le compte avait été créé avant
+            // l'insertion systématique du pivot : sinon le fallback historique
+            // de ActiveMemberResolver ne s'applique plus dès qu'une 2e liaison existe.
+            if ($identity->type === LoginIdentity::TYPE_MEMBER_ACCOUNT) {
+                $originalMemberId = DB::table('member_accounts')
+                    ->where('id', $identity->id)
+                    ->value('member_id');
+                if ($originalMemberId) {
+                    $this->members->link((int) $originalMemberId, $identity);
+                }
+            }
+
             $this->members->link($member->id, $identity);
             $member->forceFill(['en_attente_rattachement' => false])->save();
 

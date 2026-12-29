@@ -17,6 +17,17 @@
             <!-- Form Card -->
             <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-8">
                 <form @submit.prevent="submit" class="space-y-6">
+                    <!-- Résumé global des erreurs de validation / OCR -->
+                    <div
+                        v-if="errorMessages.length > 0"
+                        class="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-800 space-y-1"
+                    >
+                        <p class="font-bold">Impossible de créer le membre :</p>
+                        <ul class="list-disc list-inside space-y-0.5 text-xs">
+                            <li v-for="(msg, idx) in errorMessages" :key="idx">{{ msg }}</li>
+                        </ul>
+                    </div>
+
                     <!-- Row 1: Nom & Prénom -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div>
@@ -99,6 +110,7 @@
                                     {{ piece.nom_piece }}
                                 </option>
                             </select>
+                            <p v-if="form.errors.type_piece_identite" class="mt-1 text-xs text-red-600">{{ form.errors.type_piece_identite }}</p>
                         </div>
                         <div>
                             <label class="block text-xs font-semibold text-gray-900 mb-1.5">Numéro de pièce d'identité</label>
@@ -243,9 +255,14 @@ const form = useForm({
     categorie_membre_id: null,
 })
 
+const errorMessages = computed(() =>
+    Object.values(form.errors || {}).flat().filter(Boolean).map(String)
+)
+
 function submit() {
     form.post('/members', {
         forceFormData: true,
+        preserveScroll: false,
     })
 }
 </script>

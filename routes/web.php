@@ -197,6 +197,7 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
     Route::get('/platform-admins/{user}/permissions', [PlatformAdminController::class, 'platformAdminPermissions'])->name('superadmin.platform-admins.permissions');
     Route::post('/platform-admins/{user}/permissions', [PlatformAdminController::class, 'updatePlatformAdminPermission'])->name('superadmin.platform-admins.permissions.update');
     Route::post('/platform-admins/{user}/permissions/groupe', [PlatformAdminController::class, 'updatePlatformAdminPermissionsBulk'])->name('superadmin.platform-admins.permissions.groupe');
+    Route::post('/platform-admins/{user}/permissions/reset', [PlatformAdminController::class, 'resetPlatformAdminPermission'])->name('superadmin.platform-admins.permissions.reset');
     Route::post('/platform-admins/{user}', [PlatformAdminController::class, 'updatePlatformAdmin'])->name('superadmin.platform-admins.update');
     Route::post('/platform-admins/{user}/toggle', [PlatformAdminController::class, 'togglePlatformAdmin'])->name('superadmin.platform-admins.toggle');
     Route::post('/platform-admins/{user}/supprimer', [PlatformAdminController::class, 'destroyPlatformAdmin'])->name('superadmin.platform-admins.destroy');

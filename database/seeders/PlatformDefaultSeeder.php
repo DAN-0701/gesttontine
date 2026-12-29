@@ -87,7 +87,7 @@ class PlatformDefaultSeeder extends Seeder
             ['nom' => 'consulter', 'description' => 'Consulter les données générales', 'groupe' => 'general'],
             ['nom' => 'gerer_associations_plateforme', 'description' => 'Gérer les associations de la plateforme', 'groupe' => 'plateforme'],
             ['nom' => 'gerer_abonnements_plateforme', 'description' => 'Gérer les abonnements et souscriptions de la plateforme', 'groupe' => 'plateforme'],
-            ['nom' => 'gerer_comptes_plateforme', 'description' => 'Gérer les comptes administrateurs plateforme', 'groupe' => 'plateforme'],
+            ['nom' => 'gerer_comptes_plateforme', 'description' => 'Consulter les utilisateurs des associations', 'groupe' => 'plateforme'],
             ['nom' => 'gerer_roles_plateforme', 'description' => 'Gérer les rôles et permissions globales de la plateforme', 'groupe' => 'plateforme'],
             ['nom' => 'consulter_audit_plateforme', 'description' => 'Consulter le journal d’audit de la plateforme', 'groupe' => 'plateforme'],
             ['nom' => 'consulter_statistiques_plateforme', 'description' => 'Consulter les statistiques globales de la plateforme', 'groupe' => 'plateforme'],
