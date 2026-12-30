@@ -427,6 +427,12 @@ class Users extends Authenticatable
      *    - Pour les utilisateurs associatifs : rôle effectif + personnalisations d'association
      * 8. Droits par défaut basés sur l'ancien string 'role' pour rétrocompatibilité
      */
+    public static function isPlatformPermissionName(string $permissionNom): bool
+    {
+        return str_ends_with($permissionNom, '_plateforme')
+            || str_starts_with($permissionNom, 'plateforme.');
+    }
+
     public function hasPermission(string $permissionNom): bool
     {
         if ($this->isSuperAdmin()) {
@@ -437,7 +443,7 @@ class Users extends Authenticatable
             return false;
         }
 
-        $isPlatformPermission = str_ends_with($permissionNom, '_plateforme');
+        $isPlatformPermission = self::isPlatformPermissionName($permissionNom);
 
         // Les permissions de niveau plateforme (*_plateforme) sont strictement
         // réservées aux comptes entreprise (Super Admin / Administrateur plateforme).
@@ -749,7 +755,8 @@ class Users extends Authenticatable
             });
 
         if (! $this->isSuperAdmin() && ! $this->isPlatformAdmin()) {
-            $dbPermsQuery->where('nom', 'not like', '%_plateforme');
+            $dbPermsQuery->where('nom', 'not like', '%_plateforme')
+                ->where('nom', 'not like', 'plateforme.%');
         }
 
         $dbPerms = $dbPermsQuery->pluck('nom')->toArray();

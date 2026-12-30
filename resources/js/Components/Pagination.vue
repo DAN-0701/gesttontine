@@ -24,8 +24,7 @@
                 <div
                     v-if="link.url === null"
                     class="px-3 py-1 text-xs text-gray-400 bg-gray-50 rounded-lg border border-gray-200 cursor-not-allowed select-none"
-                    v-html="cleanLabel(link.label)"
-                />
+                >{{ cleanLabel(link.label) }}</div>
                 <Link
                     v-else
                     :href="link.url"
@@ -35,10 +34,9 @@
                             ? 'bg-[#1B6B4A] text-white border-[#1B6B4A]'
                             : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
                     ]"
-                    v-html="cleanLabel(link.label)"
                     preserve-scroll
                     preserve-state
-                />
+                >{{ cleanLabel(link.label) }}</Link>
             </template>
         </div>
     </div>
@@ -73,8 +71,9 @@ function onPerPageChange(event) {
 
 function cleanLabel(label) {
     if (!label) return ''
-    if (label.includes('Previous') || label.includes('Précédent')) return '&laquo; Précédent'
-    if (label.includes('Next') || label.includes('Suivant')) return 'Suivant &raquo;'
-    return label
+    const text = String(label)
+    if (text.includes('Previous') || text.includes('Précédent')) return '« Précédent'
+    if (text.includes('Next') || text.includes('Suivant')) return 'Suivant »'
+    return text.replace(/&laquo;/g, '«').replace(/&raquo;/g, '»').replace(/&hellip;/g, '…')
 }
 </script>

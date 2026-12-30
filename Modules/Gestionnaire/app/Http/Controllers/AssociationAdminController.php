@@ -109,7 +109,10 @@ class AssociationAdminController extends Controller
 
         $hasPlatformPermission = Permission::withoutGlobalScopes()
             ->whereIn('id', $permissionIds)
-            ->where('nom', 'like', '%_plateforme')
+            ->where(function ($q) {
+                $q->where('nom', 'like', '%_plateforme')
+                    ->orWhere('nom', 'like', 'plateforme.%');
+            })
             ->exists();
 
         if ($hasPlatformPermission) {
@@ -153,6 +156,7 @@ class AssociationAdminController extends Controller
                 $q->where('association_id', $assocId)->orWhereNull('association_id');
             })
             ->where('nom', 'not like', '%_plateforme')
+            ->where('nom', 'not like', 'plateforme.%')
             ->orderByDesc('association_id')
             ->get()
             ->unique('nom')
@@ -409,6 +413,7 @@ class AssociationAdminController extends Controller
         $allowedPermissionCount = Permission::withoutGlobalScopes()
             ->whereIn('id', $permissionIds)
             ->where('nom', 'not like', '%_plateforme')
+            ->where('nom', 'not like', 'plateforme.%')
             ->where(function ($query) use ($assocId) {
                 $query->whereNull('association_id')->orWhere('association_id', $assocId);
             })
@@ -2553,6 +2558,7 @@ class AssociationAdminController extends Controller
                 $q->where('association_id', $assocId)->orWhereNull('association_id');
             })
             ->where('nom', 'not like', '%_plateforme')
+            ->where('nom', 'not like', 'plateforme.%')
             ->orderByDesc('association_id')
             ->get()
             ->unique('nom')
@@ -2647,26 +2653,35 @@ class AssociationAdminController extends Controller
         ]);
 
         $permissionCheck = Permission::withoutGlobalScopes()->find($validated['permission_id']);
-        if ($permissionCheck && str_ends_with((string) $permissionCheck->nom, '_plateforme')) {
+        if ($permissionCheck && \App\Models\Users::isPlatformPermissionName((string) $permissionCheck->nom)) {
             abort(403, 'Les permissions plateforme sont réservées au Super Administrateur.');
         }
 
         $actor = Auth::user();
         $isSuperAdmin = (bool) $actor?->isSuperAdmin();
+        $isPlatformAdmin = (bool) $actor?->isPlatformAdmin();
         if ((int) $user->id === (int) $actor?->id && ! $isSuperAdmin) {
             abort(403, 'Vous ne pouvez pas modifier vos propres permissions.');
         }
-        $shouldLock = $isSuperAdmin || ! (bool) $validated['autorise'];
 
-        $existingOverride = UserPermission::withoutGlobalScopes()
+        // Tout droit modifié par le Super Administrateur ou un Administrateur plateforme
+        // est verrouillé : le Gestionnaire ne peut plus ni le modifier ni le réinitialiser.
+        $shouldLock = $isSuperAdmin || $isPlatformAdmin || ! (bool) $validated['autorise'];
+
+        $permissionIdsToCheck = $permissionCheck
+            ? Permission::withoutGlobalScopes()->where('nom', $permissionCheck->nom)->pluck('id')->all()
+            : [$validated['permission_id']];
+
+        $hasLockedOverride = UserPermission::withoutGlobalScopes()
             ->where('user_id', $user->id)
-            ->where('permission_id', $validated['permission_id'])
-            ->first();
+            ->whereIn('permission_id', $permissionIdsToCheck)
+            ->where('locked_by_superadmin', true)
+            ->exists();
 
-        // Un droit révoqué (ou fixé par le superadministrateur) est verrouillé :
-        // l'administrateur de l'association ne peut pas se le redonner.
-        if (! $isSuperAdmin && $existingOverride?->locked_by_superadmin) {
-            abort(403, 'Ce droit est verrouillé ; seule sa restitution par le superadministrateur est autorisée.');
+        // Un droit verrouillé (par le superadministrateur, un administrateur plateforme
+        // ou révoqué) ne peut être modifié que par le superadministrateur.
+        if (! $isSuperAdmin && $hasLockedOverride) {
+            abort(403, 'Ce droit est verrouillé par la plateforme ; seul le superadministrateur peut le modifier.');
         }
 
         UserPermission::updateOrCreate(
@@ -2710,6 +2725,7 @@ class AssociationAdminController extends Controller
 
         $actor = Auth::user();
         $isSuperAdmin = (bool) $actor?->isSuperAdmin();
+        $isPlatformAdmin = (bool) $actor?->isPlatformAdmin();
         if ((int) $user->id === (int) $actor?->id && ! $isSuperAdmin) {
             abort(403, 'Vous ne pouvez pas modifier vos propres permissions.');
         }
@@ -2721,21 +2737,28 @@ class AssociationAdminController extends Controller
         ]);
 
         $autorise = (bool) $validated['autorise'];
-        $shouldLock = $isSuperAdmin || ! $autorise;
+        $shouldLock = $isSuperAdmin || $isPlatformAdmin || ! $autorise;
         $updated = 0;
 
         $permissions = Permission::withoutGlobalScopes()
             ->whereIn('id', $validated['permission_ids'])
             ->where('nom', 'not like', '%_plateforme')
+            ->where('nom', 'not like', 'plateforme.%')
             ->get();
 
         foreach ($permissions as $permission) {
-            $existing = UserPermission::withoutGlobalScopes()
-                ->where('user_id', $user->id)
-                ->where('permission_id', $permission->id)
-                ->first();
+            $sameNameIds = Permission::withoutGlobalScopes()
+                ->where('nom', $permission->nom)
+                ->pluck('id')
+                ->all();
 
-            if (! $isSuperAdmin && $existing?->locked_by_superadmin) {
+            $hasLockedOverride = UserPermission::withoutGlobalScopes()
+                ->where('user_id', $user->id)
+                ->whereIn('permission_id', $sameNameIds)
+                ->where('locked_by_superadmin', true)
+                ->exists();
+
+            if (! $isSuperAdmin && $hasLockedOverride) {
                 continue;
             }
 
@@ -2804,6 +2827,21 @@ class AssociationAdminController extends Controller
             ->whereIn('permission_id', $ids);
 
         if (! $isSuperAdmin) {
+            $lockedNames = UserPermission::withoutGlobalScopes()
+                ->join('permissions', 'permissions.id', '=', 'user_permissions.permission_id')
+                ->where('user_permissions.user_id', $user->id)
+                ->where('user_permissions.locked_by_superadmin', true)
+                ->pluck('permissions.nom')
+                ->all();
+
+            if (! empty($lockedNames)) {
+                $lockedIds = Permission::withoutGlobalScopes()
+                    ->whereIn('nom', $lockedNames)
+                    ->pluck('id')
+                    ->all();
+                $query->whereNotIn('permission_id', $lockedIds);
+            }
+
             $query->where('locked_by_superadmin', false);
         }
 

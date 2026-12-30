@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -168,6 +169,7 @@ class user extends Controller
                 $q->whereNull('association_id')->orWhere('association_id', $assocId);
             })
             ->where('nom', 'not like', '%_plateforme')
+            ->where('nom', 'not like', 'plateforme.%')
             ->orderBy('groupe')
             ->orderBy('description')
             ->get()
@@ -240,7 +242,8 @@ class user extends Controller
                 Rule::exists('permissions', 'id')->where(function ($query) use ($associationId) {
                     $query->where(function ($q) use ($associationId) {
                         $q->whereNull('association_id')->orWhere('association_id', $associationId);
-                    })->where('nom', 'not like', '%_plateforme');
+                    })->where('nom', 'not like', '%_plateforme')
+                      ->where('nom', 'not like', 'plateforme.%');
                 }),
             ],
         ]);
@@ -377,7 +380,17 @@ class user extends Controller
                     });
                 }),
             ],
-            'statut_id' => 'nullable|exists:statuts_users,id',
+            'statut_id' => [
+                'nullable',
+                Rule::exists('statuts_users', 'id')->where(function ($query) use ($user) {
+                    $query->where('actif', true)->where(function ($statutQuery) use ($user) {
+                        $statutQuery->whereNull('association_id');
+                        if ($user->association_id !== null) {
+                            $statutQuery->orWhere('association_id', $user->association_id);
+                        }
+                    });
+                }),
+            ],
         ]);
 
         $role = Role::withoutGlobalScopes()->findOrFail($validated['role_id']);
@@ -825,9 +838,11 @@ class user extends Controller
             ], 422);
         }
 
-        $target->update([
+        $target->forceFill([
             'password' => Hash::make($data['password']),
-        ]);
+            'remember_token' => Str::random(60),
+        ])->save();
+        $this->revokeOtherSessions((int) $target->id, $isSelf ? $request->session()->getId() : null);
 
         AuditLog::create([
             'association_id' => $target->association_id,
@@ -881,9 +896,13 @@ class user extends Controller
                 return back()->withErrors(['old_password' => 'L\'ancien mot de passe est obligatoire et doit être correct pour changer de mot de passe.']);
             }
             $updateData['password'] = Hash::make($data['password']);
+            $updateData['remember_token'] = Str::random(60);
         }
 
-        $user->update($updateData);
+        $user->forceFill($updateData)->save();
+        if (! empty($data['password'])) {
+            $this->revokeOtherSessions((int) $user->id, $isSelf ? $request->session()->getId() : null);
+        }
 
         AuditLog::create([
             'association_id' => $user->association_id,
@@ -1005,13 +1024,15 @@ class user extends Controller
             ]);
         }
 
-        $authUser->update([
+        $authUser->forceFill([
             'password' => Hash::make($data['password']),
             'force_password_change' => false,
             'temporary_password_expires_at' => null,
             'mfa_code_hash' => null,
             'mfa_expires_at' => null,
-        ]);
+            'remember_token' => Str::random(60),
+        ])->save();
+        $this->revokeOtherSessions((int) $authUser->id, $request->session()->getId());
 
         AuditLog::create([
             'association_id' => $authUser->association_id,
@@ -1026,5 +1047,18 @@ class user extends Controller
         ]);
 
         return back()->with('success', 'Votre mot de passe a été modifié avec succès.');
+    }
+
+    private function revokeOtherSessions(int $userId, ?string $keepSessionId = null): void
+    {
+        if (! Schema::hasTable('sessions')) {
+            return;
+        }
+
+        $query = DB::table('sessions')->where('user_id', $userId);
+        if ($keepSessionId) {
+            $query->where('id', '!=', $keepSessionId);
+        }
+        $query->delete();
     }
 }

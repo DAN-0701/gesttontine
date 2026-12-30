@@ -74,6 +74,11 @@ Route::middleware(['auth:web', 'association.context', 'assistance.audit'])->grou
 Route::post('/password/forgot', [PasswordResetController::class, 'forgotPassword'])
     ->middleware('throttle:5,1')
     ->name('password.forgot');
+Route::get('/reinitialiser-mot-de-passe/{token}', [PasswordResetController::class, 'showResetForm'])
+    ->name('password.reset');
+Route::post('/reinitialiser-mot-de-passe', [PasswordResetController::class, 'resetPassword'])
+    ->middleware('throttle:5,1')
+    ->name('password.reset.update');
 Route::get('/mot-de-passe-obligatoire', [PasswordResetController::class, 'showChangeRequired'])->name('password.change-required');
 Route::post('/mot-de-passe-obligatoire', [PasswordResetController::class, 'updateChangeRequired'])->name('password.change-required.update');
 
@@ -117,7 +122,6 @@ Route::prefix('membre')->middleware(['web', 'auth:member'])->group(function () {
     Route::get('/cautions', [MembrePortalController::class, 'cautions'])->name('membre.cautions');
     Route::get('/penalites', [MembrePortalController::class, 'penalites'])->name('membre.penalites');
     Route::get('/documents/{type}', [MembrePortalController::class, 'document'])->name('membre.documents.show');
-    Route::post('/payer', [MembrePortalController::class, 'payer'])->name('membre.payer');
     Route::post('/paiement-en-ligne/initier', [OnlinePaymentController::class, 'initier'])->name('membre.paiement-en-ligne.initier');
     Route::post('/cotisations/{cotisation}/utiliser-caution', [MembrePortalController::class, 'utiliserCaution'])->name('membre.cotisations.utiliser-caution');
     Route::post('/paiements/caution', [MembrePortalController::class, 'payerParCaution'])->name('membre.paiements.caution');

@@ -634,7 +634,22 @@ class MembrePortalController extends Controller
             'tour_ids.*' => 'exists:tours,id',
         ]);
 
-        $cotisations = Cotisation::whereIn('tour_id', $validated['tour_ids'])
+        $cycle = Cycle::withoutGlobalScopes()
+            ->where('id', $validated['cycle_id'])
+            ->where('association_id', $member->association_id)
+            ->firstOrFail();
+
+        $uniqueTourIds = array_values(array_unique(array_map('intval', $validated['tour_ids'])));
+        $validTourCount = DB::table('tours')
+            ->where('cycle_id', $cycle->id)
+            ->whereIn('id', $uniqueTourIds)
+            ->count();
+        if ($validTourCount !== count($uniqueTourIds)) {
+            return back()->with('error', 'Un ou plusieurs tours sélectionnés n’appartiennent pas à ce cycle.');
+        }
+
+        $cotisations = Cotisation::withoutGlobalScopes()
+            ->whereIn('tour_id', $uniqueTourIds)
             ->where('membre_id', $member->id)
             ->whereNotIn('statut', ['payee', 'paye', 'couverte_par_caution'])
             ->orderBy('tour_id')
@@ -667,6 +682,14 @@ class MembrePortalController extends Controller
     }
 
     public function payer(Request $request)
+    {
+        abort(403, 'Le paiement direct sans confirmation est désactivé. Utilisez le paiement en ligne sécurisé ou le paiement par caution.');
+    }
+
+    /**
+     * Ancien endpoint conservé à des fins de référence uniquement (neutralisé).
+     */
+    private function payerLegacyDisabled(Request $request)
     {
         $member = $this->getAuthMember();
         if (! $member) {

@@ -56,7 +56,13 @@ class AssociationCreationFirstRoleTest extends TestCase
             'statut' => 'en_activite',
         ]);
 
-        $this->get(route('association.step2', $association))
+        $registrationSession = [
+            'association_registration_id' => $association->id,
+            'association_registration_expires_at' => now()->addHours(2)->timestamp,
+        ];
+
+        $this->withSession($registrationSession)
+            ->get(route('association.step2', $association))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Landing/CreerAssociationStep2')
@@ -64,10 +70,11 @@ class AssociationCreationFirstRoleTest extends TestCase
                 ->where('adminRole.nom', 'gestionnaire'));
 
         Notification::fake();
-        $this->post('/creer-association/'.$association->id.'/administrateur', [
-            'name' => 'Premier Gestionnaire',
-            'email' => 'premier.gestionnaire@example.test',
-        ])->assertRedirect();
+        $this->withSession($registrationSession)
+            ->post('/creer-association/'.$association->id.'/administrateur', [
+                'name' => 'Premier Gestionnaire',
+                'email' => 'premier.gestionnaire@example.test',
+            ])->assertRedirect();
 
         $created = Users::withoutGlobalScopes()->where('email', 'premier.gestionnaire@example.test')->firstOrFail();
         $this->assertSame($gestionnaire->id, $created->role_id);

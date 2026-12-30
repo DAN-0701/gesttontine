@@ -1026,49 +1026,82 @@ class MembersController extends Controller
                 fclose($handle);
             }
         } elseif ($extension === 'xlsx' && class_exists('ZipArchive')) {
-            // Parser XML direct pour .xlsx
+            // Parser XML direct pour .xlsx avec protections anti-ZIP-bomb et anti-XXE
             $zip = new \ZipArchive;
             if ($zip->open($path) === true) {
+                $maxEntries = 100;
+                $maxUncompressedBytes = 20 * 1024 * 1024; // 20 Mo max décompressé
+                $maxRows = 5000;
+
+                if ($zip->numFiles > $maxEntries) {
+                    $zip->close();
+
+                    return redirect()->back()->with('error', 'Le fichier Excel contient trop de composants internes.');
+                }
+
+                $totalUncompressed = 0;
+                for ($i = 0; $i < $zip->numFiles; $i++) {
+                    $stat = $zip->statIndex($i);
+                    $totalUncompressed += (int) ($stat['size'] ?? 0);
+                    if ($totalUncompressed > $maxUncompressedBytes) {
+                        $zip->close();
+
+                        return redirect()->back()->with('error', 'Le fichier Excel dépasse la taille maximale décompressée autorisée (20 Mo).');
+                    }
+                }
+
+                $xmlFlags = LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING;
+
                 // 1. Lire sharedStrings
                 $strings = [];
                 if ($xmlStrings = $zip->getFromName('xl/sharedStrings.xml')) {
-                    $sXml = simplexml_load_string($xmlStrings);
-                    foreach ($sXml->si as $val) {
-                        $strings[] = (string) ($val->t ?? ($val->r ? $val->r->t : ''));
+                    $sXml = simplexml_load_string($xmlStrings, 'SimpleXMLElement', $xmlFlags);
+                    if ($sXml && isset($sXml->si)) {
+                        foreach ($sXml->si as $val) {
+                            $strings[] = (string) ($val->t ?? ($val->r ? $val->r->t : ''));
+                        }
                     }
                 }
 
                 // 2. Lire la première feuille sheet1.xml
                 if ($sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml')) {
-                    $sXml = simplexml_load_string($sheetXml);
-                    foreach ($sXml->sheetData->row as $r) {
-                        $row = [];
-                        $maxIdx = 0;
-                        foreach ($r->c as $c) {
-                            $cellRef = (string) $c['r'];
-                            $colIdx = $colLetterToIndex($cellRef);
-                            if ($colIdx > $maxIdx) {
-                                $maxIdx = $colIdx;
+                    $sXml = simplexml_load_string($sheetXml, 'SimpleXMLElement', $xmlFlags);
+                    if ($sXml && isset($sXml->sheetData->row)) {
+                        foreach ($sXml->sheetData->row as $r) {
+                            if (count($rows) >= $maxRows) {
+                                $zip->close();
+
+                                return redirect()->back()->with('error', "Le fichier Excel dépasse la limite de {$maxRows} lignes.");
                             }
 
-                            $type = (string) $c['t'];
-                            $val = (string) $c->v;
-                            if ($type === 's' && isset($strings[(int) $val])) {
-                                $val = $strings[(int) $val];
-                            } elseif ($type === 'inlineStr' && isset($c->is->t)) {
-                                $val = (string) $c->is->t;
+                            $row = [];
+                            $maxIdx = 0;
+                            foreach ($r->c as $c) {
+                                $cellRef = (string) $c['r'];
+                                $colIdx = $colLetterToIndex($cellRef);
+                                if ($colIdx > $maxIdx) {
+                                    $maxIdx = $colIdx;
+                                }
+
+                                $type = (string) $c['t'];
+                                $val = (string) $c->v;
+                                if ($type === 's' && isset($strings[(int) $val])) {
+                                    $val = $strings[(int) $val];
+                                } elseif ($type === 'inlineStr' && isset($c->is->t)) {
+                                    $val = (string) $c->is->t;
+                                }
+                                $row[$colIdx] = trim($val);
                             }
-                            $row[$colIdx] = trim($val);
-                        }
 
-                        // Combler les cellules vides intermédiaires pour préserver les positions de colonnes
-                        $normalizedRow = [];
-                        for ($k = 0; $k <= $maxIdx; $k++) {
-                            $normalizedRow[$k] = $row[$k] ?? '';
-                        }
+                            // Combler les cellules vides intermédiaires pour préserver les positions de colonnes
+                            $normalizedRow = [];
+                            for ($k = 0; $k <= $maxIdx; $k++) {
+                                $normalizedRow[$k] = $row[$k] ?? '';
+                            }
 
-                        if (! empty(array_filter($normalizedRow, fn ($v) => $v !== ''))) {
-                            $rows[] = $normalizedRow;
+                            if (! empty(array_filter($normalizedRow, fn ($v) => $v !== ''))) {
+                                $rows[] = $normalizedRow;
+                            }
                         }
                     }
                 }

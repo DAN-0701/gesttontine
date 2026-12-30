@@ -207,11 +207,15 @@ class CinetPayGateway implements PaymentGatewayInterface
     public function verifyWebhookSignature(Request $request): bool
     {
         if (! $this->isConfigured() || empty($this->secretKey)) {
-            return true;
+            Log::warning('CinetPay webhook refusé : passerelle non configurée ou clé secrète absente.');
+
+            return false;
         }
 
         $xToken = $request->header('x-token');
         if (empty($xToken)) {
+            Log::warning('CinetPay webhook refusé : en-tête x-token manquant.');
+
             return false;
         }
 

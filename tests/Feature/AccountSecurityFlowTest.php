@@ -92,33 +92,40 @@ class AccountSecurityFlowTest extends TestCase
     {
         Notification::fake();
         $user = $this->superAdmin('forgot-password@example.test', true);
+        $oldHash = $user->password;
 
         $this->postJson('/password/forgot', ['email' => $user->email])
             ->assertOk()
             ->assertJsonPath('success', true);
 
-        $temporaryPassword = $this->temporaryPassword();
-        $user->refresh();
-        $this->assertTrue($user->force_password_change);
-        $this->assertTrue(Hash::check($temporaryPassword, $user->password));
+        // Le mot de passe actuel ne doit plus être écrasé avant validation du lien.
+        $this->assertSame($oldHash, $user->fresh()->password);
 
-        $this->postJson('/login', [
-            'email' => $user->email,
-            'password' => $temporaryPassword,
-        ])->assertOk()
-            ->assertJsonPath('force_password_change', true)
-            ->assertJsonPath('redirect', '/mot-de-passe-obligatoire');
+        $plainToken = null;
+        Notification::assertSentOnDemand(\App\Notifications\PasswordResetLinkNotification::class, function ($notification) use (&$plainToken) {
+            $mail = $notification->toMail((object) []);
+            if (preg_match('#/reinitialiser-mot-de-passe/([^?]+)#', $mail->actionUrl, $m)) {
+                $plainToken = urldecode($m[1]);
+            }
 
-        $this->get('/mot-de-passe-obligatoire')
+            return true;
+        });
+        $this->assertNotEmpty($plainToken);
+
+        $this->get(route('password.reset', ['token' => $plainToken, 'email' => $user->email]))
             ->assertOk()
-            ->assertInertia(fn ($page) => $page->component('Auth/ChangeRequiredPassword'));
-        $this->post('/mot-de-passe-obligatoire', [
+            ->assertInertia(fn ($page) => $page->component('Auth/ResetPassword'));
+
+        $this->post('/reinitialiser-mot-de-passe', [
+            'email' => $user->email,
+            'token' => $plainToken,
             'password' => 'PersonalPassword456!',
             'password_confirmation' => 'DifferentPassword789!',
         ])->assertSessionHasErrors('password');
-        $this->assertTrue($user->fresh()->force_password_change);
 
-        $this->post('/mot-de-passe-obligatoire', [
+        $this->post('/reinitialiser-mot-de-passe', [
+            'email' => $user->email,
+            'token' => $plainToken,
             'password' => 'PersonalPassword456!',
             'password_confirmation' => 'PersonalPassword456!',
         ])->assertRedirect('/login');

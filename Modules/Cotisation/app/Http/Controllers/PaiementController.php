@@ -107,56 +107,89 @@ class PaiementController extends Controller
             'commentaire' => 'nullable|string',
         ]);
 
-        $cotisation = Cotisation::with(['tour.cycle', 'membre'])->findOrFail($data['cotisation_id']);
-        $resteDu = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
-        $deviseSymbole = $this->deviseSymbole($cotisation->tour?->cycle);
+        $cotisationCheck = Cotisation::with(['tour.cycle', 'membre'])->findOrFail($data['cotisation_id']);
+        $assocId = $user?->effectiveAssociationId() ?? $cotisationCheck->tour?->cycle?->association_id;
 
-        if ($data['montant'] > $resteDu) {
-            return back()->withErrors(['montant' => 'Le montant saisi dépasse le reste dû ('.number_format($resteDu, 0, ',', ' ')." {$deviseSymbole})."]);
+        if ($user?->effectiveAssociationId() !== null
+            && (int) $cotisationCheck->tour?->cycle?->association_id !== (int) $user->effectiveAssociationId()
+        ) {
+            abort(403, 'Cette cotisation appartient à une autre association.');
         }
 
-        $moyen = ! empty($data['moyen_paiement_id']) ? MoyenPaiement::find($data['moyen_paiement_id']) : null;
+        $moyen = null;
+        if (! empty($data['moyen_paiement_id'])) {
+            $moyen = MoyenPaiement::actifsPourAssociation($assocId, 'manuel')
+                ->firstWhere('id', (int) $data['moyen_paiement_id']);
+            if (! $moyen) {
+                return back()->withErrors(['moyen_paiement_id' => 'Ce moyen de paiement manuel n’est pas disponible pour cette association.']);
+            }
+        }
         $modeLabel = $moyen ? $moyen->nom_paiement : ($data['mode'] ?? 'Espèces');
-        $assocId = $user?->effectiveAssociationId() ?? $cotisation->tour?->cycle?->association_id;
+        $deviseSymbole = $this->deviseSymbole($cotisationCheck->tour?->cycle);
 
-        $paiement = Paiements::create([
-            'association_id' => $assocId,
-            'type_paiement' => 'normal',
-            'cotisation_id' => $data['cotisation_id'],
-            'montant' => $data['montant'],
-            'date_paiement' => $data['date_paiement'] ?? $data['date'] ?? now()->toDateString(),
-            'mode' => $modeLabel,
-            'moyen_paiement_id' => $moyen?->id,
-            'reference' => $data['reference'] ?? null,
-            'commentaire' => $data['commentaire'] ?? null,
-            'annule' => false,
-            'enregistre_par' => Auth::id(),
-        ]);
+        $paiement = null;
+        $erreurMontant = null;
 
-        $cotisation->montant_paye += $data['montant'];
-        $cotisation->statut = $cotisation->montant_paye >= $cotisation->montant_attendu ? 'payee' : 'partielle';
-        $cotisation->save();
+        DB::transaction(function () use ($data, $assocId, $moyen, $modeLabel, $deviseSymbole, $request, &$paiement, &$erreurMontant) {
+            $cotisation = Cotisation::withoutGlobalScopes()
+                ->with(['tour.cycle', 'membre'])
+                ->lockForUpdate()
+                ->findOrFail($data['cotisation_id']);
 
-        Notification::create([
-            'association_id' => $assocId,
-            'member_id' => $cotisation->membre_id,
-            'type' => 'paiement_manuel',
-            'titre' => 'Paiement enregistré',
-            'message' => 'Un paiement de '.number_format($data['montant'], 0, ',', ' ')." {$deviseSymbole} ({$modeLabel}) a été enregistré pour le tour ".($cotisation->tour?->numero ?? '-').'.',
-            'cycle_id' => $cotisation->tour?->cycle_id,
-            'tour_id' => $cotisation->tour_id,
-            'lue' => false,
-        ]);
+            $resteDu = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);
+            if ((float) $data['montant'] > $resteDu) {
+                $erreurMontant = 'Le montant saisi dépasse le reste dû ('.number_format($resteDu, 0, ',', ' ')." {$deviseSymbole}).";
 
-        AuditLog::create([
-            'association_id' => $assocId,
-            'user_id' => Auth::id(),
-            'action' => 'paiement_manuel',
-            'model_type' => 'Paiements',
-            'model_id' => $paiement->id,
-            'nouvelles_valeurs' => $paiement->toArray(),
-            'ip_address' => $request->ip(),
-        ]);
+                return;
+            }
+
+            $paiement = Paiements::create([
+                'association_id' => $assocId,
+                'type_paiement' => 'normal',
+                'cotisation_id' => $cotisation->id,
+                'montant' => $data['montant'],
+                'date_paiement' => $data['date_paiement'] ?? $data['date'] ?? now()->toDateString(),
+                'mode' => $modeLabel,
+                'moyen_paiement_id' => $moyen?->id,
+                'reference' => $data['reference'] ?? null,
+                'commentaire' => $data['commentaire'] ?? null,
+                'annule' => false,
+                'enregistre_par' => Auth::id(),
+            ]);
+
+            $cotisation->montant_paye += (float) $data['montant'];
+            $cotisation->statut = $cotisation->montant_paye >= $cotisation->montant_attendu ? 'payee' : 'partielle';
+            $cotisation->save();
+
+            Notification::create([
+                'association_id' => $assocId,
+                'member_id' => $cotisation->membre_id,
+                'type' => 'paiement_manuel',
+                'titre' => 'Paiement enregistré',
+                'message' => 'Un paiement de '.number_format($data['montant'], 0, ',', ' ')." {$deviseSymbole} ({$modeLabel}) a été enregistré pour le tour ".($cotisation->tour?->numero ?? '-').'.',
+                'cycle_id' => $cotisation->tour?->cycle_id,
+                'tour_id' => $cotisation->tour_id,
+                'lue' => false,
+            ]);
+
+            AuditLog::create([
+                'association_id' => $assocId,
+                'user_id' => Auth::id(),
+                'action' => 'paiement_manuel',
+                'model_type' => 'Paiements',
+                'model_id' => $paiement->id,
+                'nouvelles_valeurs' => $paiement->toArray(),
+                'ip_address' => $request->ip(),
+            ]);
+        });
+
+        if ($erreurMontant !== null) {
+            if ($request->wantsJson()) {
+                return response()->json(['message' => $erreurMontant, 'errors' => ['montant' => [$erreurMontant]]], 422);
+            }
+
+            return back()->withErrors(['montant' => $erreurMontant]);
+        }
 
         if ($request->wantsJson()) {
             return response()->json(['message' => 'Paiement enregistré']);
@@ -186,56 +219,66 @@ class PaiementController extends Controller
             'motif_annulation' => 'required|string|min:3',
         ]);
 
-        if ($paiement->annule) {
+        $alreadyCancelled = false;
+
+        DB::transaction(function () use ($paiement, $data, $request, &$alreadyCancelled) {
+            $lockedPaiement = Paiements::withoutGlobalScopes()->lockForUpdate()->findOrFail($paiement->id);
+            if ($lockedPaiement->annule) {
+                $alreadyCancelled = true;
+
+                return;
+            }
+
+            $lockedPaiement->update([
+                'annule' => true,
+                'motif_annulation' => $data['motif_annulation'],
+            ]);
+
+            $cotisation = $lockedPaiement->cotisation_id
+                ? Cotisation::withoutGlobalScopes()->with('tour.cycle')->lockForUpdate()->find($lockedPaiement->cotisation_id)
+                : null;
+            if ($cotisation) {
+                $cotisation->montant_paye = max(0, (float) $cotisation->montant_paye - (float) $lockedPaiement->montant);
+
+                $tour = $cotisation->tour;
+                $cycle = $tour ? $tour->cycle : null;
+
+                $isRetardApplicable = false;
+                if ($tour && $tour->date_prevue && $cycle) {
+                    $tolerance = $cycle->delai_tolerance_jours ?? 0;
+                    $limite = Carbon::parse($tour->date_prevue)->addDays($tolerance);
+                    $isRetardApplicable = Carbon::today()->greaterThan($limite);
+                }
+
+                if ($cotisation->montant_paye >= $cotisation->montant_attendu) {
+                    $cotisation->statut = 'payee';
+                } elseif ($cotisation->montant_paye > 0) {
+                    $cotisation->statut = 'partielle';
+                } else {
+                    $cotisation->statut = $isRetardApplicable ? 'en_retard' : 'en_attente';
+                }
+
+                $cotisation->save();
+            }
+
+            AuditLog::create([
+                'association_id' => $lockedPaiement->association_id,
+                'user_id' => Auth::id(),
+                'action' => 'annulation_paiement',
+                'model_type' => 'Paiements',
+                'model_id' => $lockedPaiement->id,
+                'anciennes_valeurs' => [
+                    'montant' => $lockedPaiement->montant,
+                    'cotisation_id' => $lockedPaiement->cotisation_id,
+                    'motif_annulation' => $data['motif_annulation'],
+                ],
+                'ip_address' => $request->ip(),
+            ]);
+        });
+
+        if ($alreadyCancelled) {
             return redirect()->back()->with('error', 'Ce paiement est déjà annulé.');
         }
-
-        $paiement->update([
-            'annule' => true,
-            'motif_annulation' => $data['motif_annulation'],
-        ]);
-
-        // Déduire le montant annulé de la cotisation
-        $cotisation = $paiement->cotisation;
-        if ($cotisation) {
-            $cotisation->montant_paye = max(0, $cotisation->montant_paye - $paiement->montant);
-
-            // Charger le tour et le cycle pour vérifier la date d'échéance + tolérance
-            $cotisation->load('tour.cycle');
-            $tour = $cotisation->tour;
-            $cycle = $tour ? $tour->cycle : null;
-
-            $isRetardApplicable = false;
-            if ($tour && $tour->date_prevue && $cycle) {
-                $tolerance = $cycle->delai_tolerance_jours ?? 0;
-                $limite = Carbon::parse($tour->date_prevue)->addDays($tolerance);
-                $isRetardApplicable = Carbon::today()->greaterThan($limite);
-            }
-
-            if ($cotisation->montant_paye >= $cotisation->montant_attendu) {
-                $cotisation->statut = 'payee';
-            } elseif ($cotisation->montant_paye > 0) {
-                $cotisation->statut = 'partielle';
-            } else {
-                $cotisation->statut = $isRetardApplicable ? 'en_retard' : 'en_attente';
-            }
-
-            $cotisation->save();
-        }
-
-        AuditLog::create([
-            'association_id' => $paiement->association_id,
-            'user_id' => Auth::id(),
-            'action' => 'annulation_paiement',
-            'model_type' => 'Paiements',
-            'model_id' => $paiement->id,
-            'anciennes_valeurs' => [
-                'montant' => $paiement->montant,
-                'cotisation_id' => $paiement->cotisation_id,
-                'motif_annulation' => $data['motif_annulation'],
-            ],
-            'ip_address' => $request->ip(),
-        ]);
 
         return redirect()->back()->with('success', 'Paiement annulé avec succès.');
     }
@@ -328,28 +371,60 @@ class PaiementController extends Controller
         ]);
 
         $cycle = Cycle::findOrFail($validated['cycle_id']);
-        $moyen = MoyenPaiement::findOrFail($validated['moyen_paiement_id']);
         $assocId = $user?->effectiveAssociationId() ?? $cycle->association_id;
+        if ($user?->effectiveAssociationId() !== null && (int) $cycle->association_id !== (int) $user->effectiveAssociationId()) {
+            abort(403, 'Ce cycle appartient à une autre association.');
+        }
+
+        $memberBelongs = DB::table('members')
+            ->where('id', $validated['member_id'])
+            ->where('association_id', $assocId)
+            ->exists();
+        if (! $memberBelongs) {
+            return back()->withErrors(['member_id' => 'Ce membre n’appartient pas à cette association.']);
+        }
+
+        $moyen = MoyenPaiement::actifsPourAssociation($assocId, 'manuel')
+            ->firstWhere('id', (int) $validated['moyen_paiement_id']);
+        if (! $moyen) {
+            return back()->withErrors(['moyen_paiement_id' => 'Ce moyen de paiement manuel n’est pas disponible pour cette association.']);
+        }
+
+        $uniqueTourIds = array_values(array_unique(array_map('intval', $validated['tour_ids'])));
+        $validTourCount = DB::table('tours')
+            ->where('cycle_id', $cycle->id)
+            ->whereIn('id', $uniqueTourIds)
+            ->count();
+        if ($validTourCount !== count($uniqueTourIds)) {
+            return back()->withErrors(['tour_ids' => 'Un ou plusieurs tours sélectionnés n’appartiennent pas à ce cycle.']);
+        }
+
         $deviseSymbole = $this->deviseSymbole($cycle);
-
-        $cotisations = Cotisation::whereIn('tour_id', $validated['tour_ids'])
-            ->where('membre_id', $validated['member_id'])
-            ->whereNotIn('statut', ['payee', 'paye', 'couverte_par_caution'])
-            ->orderBy('tour_id', 'asc')
-            ->get();
-
-        $totalReste = $cotisations->sum(fn ($c) => max(0, (float) $c->montant_attendu - (float) $c->montant_paye));
-
-        if ($cotisations->isEmpty() || $totalReste <= 0) {
-            return back()->withErrors(['tour_ids' => 'Toutes les cotisations sélectionnées sont déjà réglées.']);
-        }
-
-        if ((float) $validated['montant'] > $totalReste) {
-            return back()->withErrors(['montant' => 'Le montant dépasse le reste dû total ('.number_format($totalReste, 0, ',', ' ')." {$deviseSymbole})."]);
-        }
 
         DB::beginTransaction();
         try {
+            $cotisations = Cotisation::withoutGlobalScopes()
+                ->whereIn('tour_id', $uniqueTourIds)
+                ->where('membre_id', $validated['member_id'])
+                ->whereNotIn('statut', ['payee', 'paye', 'couverte_par_caution'])
+                ->orderBy('tour_id', 'asc')
+                ->lockForUpdate()
+                ->get();
+
+            $totalReste = $cotisations->sum(fn ($c) => max(0, (float) $c->montant_attendu - (float) $c->montant_paye));
+
+            if ($cotisations->isEmpty() || $totalReste <= 0) {
+                DB::rollBack();
+
+                return back()->withErrors(['tour_ids' => 'Toutes les cotisations sélectionnées sont déjà réglées.']);
+            }
+
+            if ((float) $validated['montant'] > $totalReste) {
+                DB::rollBack();
+
+                return back()->withErrors(['montant' => 'Le montant dépasse le reste dû total ('.number_format($totalReste, 0, ',', ' ')." {$deviseSymbole})."]);
+            }
+
             $montantRestantADistribuer = (float) $validated['montant'];
             $typePaiement = $cotisations->count() > 1 ? 'anticipe_partiel' : 'normal';
 
@@ -543,7 +618,31 @@ class PaiementController extends Controller
             'tour_ids.*' => 'exists:tours,id',
         ]);
 
-        $cotisations = Cotisation::whereIn('tour_id', $validated['tour_ids'])
+        $cycle = Cycle::findOrFail($validated['cycle_id']);
+        $assocId = $user?->effectiveAssociationId() ?? $cycle->association_id;
+        if ($user?->effectiveAssociationId() !== null && (int) $cycle->association_id !== (int) $user->effectiveAssociationId()) {
+            abort(403, 'Ce cycle appartient à une autre association.');
+        }
+
+        $uniqueTourIds = array_values(array_unique(array_map('intval', $validated['tour_ids'])));
+        $validTourCount = DB::table('tours')
+            ->where('cycle_id', $cycle->id)
+            ->whereIn('id', $uniqueTourIds)
+            ->count();
+        if ($validTourCount !== count($uniqueTourIds)) {
+            return back()->with('error', 'Un ou plusieurs tours sélectionnés n’appartiennent pas à ce cycle.');
+        }
+
+        $memberBelongs = DB::table('members')
+            ->where('id', $validated['member_id'])
+            ->where('association_id', $assocId)
+            ->exists();
+        if (! $memberBelongs) {
+            return back()->with('error', 'Ce membre n’appartient pas à cette association.');
+        }
+
+        $cotisations = Cotisation::withoutGlobalScopes()
+            ->whereIn('tour_id', $uniqueTourIds)
             ->where('membre_id', $validated['member_id'])
             ->whereNotIn('statut', ['payee', 'paye', 'couverte_par_caution'])
             ->orderBy('tour_id')
@@ -593,6 +692,31 @@ class PaiementController extends Controller
             'moyen_paiement_id' => 'nullable|exists:moyens_paiement,id',
             'reference' => 'nullable|string',
         ]);
+
+        $cycle = Cycle::findOrFail($validated['cycle_id']);
+        $assocId = $user?->effectiveAssociationId() ?? $cycle->association_id;
+        if ($user?->effectiveAssociationId() !== null && (int) $cycle->association_id !== (int) $user->effectiveAssociationId()) {
+            abort(403, 'Ce cycle appartient à une autre association.');
+        }
+
+        $memberBelongs = DB::table('members')
+            ->where('id', $validated['member_id'])
+            ->where('association_id', $assocId)
+            ->exists();
+        if (! $memberBelongs) {
+            return redirect()->back()->with('error', 'Ce membre n’appartient pas à cette association.');
+        }
+
+        if (! empty($validated['tour_ids'])) {
+            $uniqueTourIds = array_values(array_unique(array_map('intval', $validated['tour_ids'])));
+            $validTourCount = DB::table('tours')
+                ->where('cycle_id', $cycle->id)
+                ->whereIn('id', $uniqueTourIds)
+                ->count();
+            if ($validTourCount !== count($uniqueTourIds)) {
+                return redirect()->back()->with('error', 'Un ou plusieurs tours sélectionnés n’appartiennent pas à ce cycle.');
+            }
+        }
 
         $query = Cotisation::whereHas('tour', fn ($q) => $q->where('cycle_id', $validated['cycle_id']))
             ->where('membre_id', $validated['member_id'])

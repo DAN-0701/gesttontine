@@ -138,7 +138,7 @@ class AssociationRegistrationController extends Controller
                 'association_id' => $association->id,
                 'type' => 'creation_association',
                 'titre' => "Nouvelle association créée : {$association->nom}",
-                'message' => "L'association « {$association->nom} » a été créée avec la clé {$cle->cle}.",
+                'message' => "L'association « {$association->nom} » a été créée avec succès.",
                 'lue' => false,
             ]);
 
@@ -154,6 +154,11 @@ class AssociationRegistrationController extends Controller
 
             DB::commit();
 
+            // Preuve de continuité liée à la session serveur (empêche tout accès
+            // direct aux étapes suivantes via un simple identifiant d'association).
+            $request->session()->put('association_registration_id', (int) $association->id);
+            $request->session()->put('association_registration_expires_at', now()->addHours(2)->timestamp);
+
             return redirect()->route('association.step2', ['association' => $association->id]);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -162,11 +167,31 @@ class AssociationRegistrationController extends Controller
         }
     }
 
+    private function assertRegistrationSession(Request $request, Association $association): void
+    {
+        $authUser = Auth::guard('web')->user();
+        if ($authUser && method_exists($authUser, 'isSuperAdmin') && $authUser->isSuperAdmin()) {
+            return;
+        }
+
+        $sessionAssocId = $request->session()->get('association_registration_id');
+        $expiresAt = (int) $request->session()->get('association_registration_expires_at', 0);
+
+        if ($sessionAssocId === null
+            || (int) $sessionAssocId !== (int) $association->id
+            || $expiresAt <= time()
+        ) {
+            abort(403, 'Session d\'inscription expirée ou non autorisée pour cette association.');
+        }
+    }
+
     /**
      * Étape 3 : Formulaire de création du premier gestionnaire (rôle gestionnaire uniquement)
      */
-    public function showStep2(Association $association)
+    public function showStep2(Request $request, Association $association)
     {
+        $this->assertRegistrationSession($request, $association);
+
         $adminRole = Role::premierRoleAssociation();
 
         return Inertia::render('Landing/CreerAssociationStep2', [
@@ -184,6 +209,12 @@ class AssociationRegistrationController extends Controller
      */
     public function postStep2(Request $request, Association $association, TemporaryPasswordService $temporaryPasswords)
     {
+        $this->assertRegistrationSession($request, $association);
+
+        // Empêche la création d'un second gestionnaire via réutilisation de l'étape.
+        if (Users::withoutGlobalScopes()->where('association_id', $association->id)->exists()) {
+            abort(403, 'Le compte gestionnaire initial de cette association a déjà été créé.');
+        }
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
@@ -227,8 +258,10 @@ class AssociationRegistrationController extends Controller
     /**
      * Étape 3 : Documents de charte & organigramme (Optionnels)
      */
-    public function showStep3(Association $association)
+    public function showStep3(Request $request, Association $association)
     {
+        $this->assertRegistrationSession($request, $association);
+
         return Inertia::render('Landing/CreerAssociationStep3', [
             'association' => $association,
         ]);
@@ -239,6 +272,7 @@ class AssociationRegistrationController extends Controller
      */
     public function postStep3(Request $request, Association $association)
     {
+        $this->assertRegistrationSession($request, $association);
         $validated = $request->validate([
             'doc_charte' => 'nullable|file|mimes:pdf|max:10240',
             'doc_organigramme' => 'nullable|file|mimes:pdf|max:10240',
@@ -278,6 +312,8 @@ class AssociationRegistrationController extends Controller
             ],
             'ip_address' => $request->ip(),
         ]);
+
+        $request->session()->forget(['association_registration_id', 'association_registration_expires_at']);
 
         if (Auth::guard('web')->check() && Auth::guard('web')->user()?->isSuperAdmin()) {
             return redirect()->route('superadmin.associations')

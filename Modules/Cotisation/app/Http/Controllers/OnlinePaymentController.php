@@ -55,13 +55,28 @@ class OnlinePaymentController extends Controller
             return response()->json(['message' => 'Accès non autorisé à ce cycle.'], 403);
         }
 
-        $moyen = MoyenPaiement::findOrFail($validated['moyen_paiement_id']);
-        if ($moyen->statut !== 'actif' || $moyen->type_paiement !== 'en_ligne' || ($moyen->fournisseur && $moyen->fournisseur !== 'cinetpay')) {
-            return response()->json(['message' => 'Veuillez sélectionner un moyen de paiement en ligne actif et compatible CinetPay.'], 422);
+        $associationIdCheck = $member->association_id ?? $cycle->association_id;
+        if ((int) $cycle->association_id !== (int) $associationIdCheck) {
+            return response()->json(['message' => 'Accès non autorisé à ce cycle.'], 403);
+        }
+
+        $moyensAutorises = MoyenPaiement::actifsPourAssociation($associationIdCheck, 'en_ligne');
+        $moyen = $moyensAutorises->firstWhere('id', (int) $validated['moyen_paiement_id']);
+        if (! $moyen || ($moyen->fournisseur && $moyen->fournisseur !== 'cinetpay')) {
+            return response()->json(['message' => 'Veuillez sélectionner un moyen de paiement en ligne actif pour cette association et compatible CinetPay.'], 422);
+        }
+
+        if (! empty($validated['tour_ids'])) {
+            $validTourCount = DB::table('tours')
+                ->where('cycle_id', $cycle->id)
+                ->whereIn('id', $validated['tour_ids'])
+                ->count();
+            if ($validTourCount !== count(array_unique(array_map('intval', $validated['tour_ids'])))) {
+                return response()->json(['message' => 'Un ou plusieurs tours sélectionnés n’appartiennent pas à ce cycle.'], 422);
+            }
         }
 
         // Vérification de la devise pour les paiements CinetPay
-        $associationIdCheck = $member->association_id ?? $cycle->association_id;
         $devise = $cycle->devise_id
             ? Devise::find($cycle->devise_id)
             : Devise::defautPourAssociation($associationIdCheck);
@@ -278,7 +293,7 @@ class OnlinePaymentController extends Controller
         if ($transaction->statut === 'en_attente') {
             $check = PaymentGatewayManager::driver($transaction->gateway)->verifyPayment($transactionId);
             if ($check['status'] === 'ACCEPTED' || $check['status'] === 'REFUSED') {
-                $this->finaliserTransaction($transaction, $check['status'], $check['raw']);
+                $this->finaliserTransaction($transaction, $check['status'], $check['raw'], $check);
             }
         }
 
@@ -318,7 +333,7 @@ class OnlinePaymentController extends Controller
         }
 
         $check = $gateway->verifyPayment($transactionId);
-        $this->finaliserTransaction($transaction, $check['status'], $check['raw']);
+        $this->finaliserTransaction($transaction, $check['status'], $check['raw'], $check);
 
         return response()->json(['status' => 'ok', 'transaction_status' => $transaction->fresh()->statut]);
     }
@@ -337,9 +352,13 @@ class OnlinePaymentController extends Controller
     }
 
     /**
-     * Finalise de manière idempotente une transaction en ligne confirmée
+     * Finalise de manière idempotente une transaction en ligne confirmée,
+     * après vérification stricte du montant et de la devise lorsque la
+     * confirmation provient de la passerelle.
+     *
+     * @param  array<string, mixed>|null  $check
      */
-    private function finaliserTransaction(TransactionEnLigne $transaction, string $status, array $payload = []): void
+    private function finaliserTransaction(TransactionEnLigne $transaction, string $status, array $payload = [], ?array $check = null): void
     {
         if ($transaction->statut === 'accepte') {
             return;
@@ -358,10 +377,50 @@ class OnlinePaymentController extends Controller
             return;
         }
 
+        if ($check !== null) {
+            $expectedAmount = (int) round((float) $transaction->montant);
+            $confirmedAmount = (int) round((float) ($check['amount'] ?? 0));
+            $expectedCurrency = strtoupper(trim((string) $transaction->devise));
+            $confirmedCurrency = strtoupper(trim((string) ($check['currency'] ?? '')));
+
+            // Pour une transaction de cotisation en ligne, le montant confirmé
+            // doit être STRICTEMENT égal au montant de la transaction initiée
+            // (qui peut lui-même être un paiement partiel : 0 < tx <= reste_du).
+            if ($expectedAmount <= 0
+                || $confirmedAmount !== $expectedAmount
+                || $confirmedCurrency === ''
+                || $confirmedCurrency !== $expectedCurrency
+            ) {
+                \Illuminate\Support\Facades\Log::warning('Transaction en ligne rejetée : montant ou devise incohérents', [
+                    'transaction_id' => $transaction->transaction_id,
+                    'expected_amount' => $expectedAmount,
+                    'confirmed_amount' => $confirmedAmount,
+                    'expected_currency' => $expectedCurrency,
+                    'confirmed_currency' => $confirmedCurrency,
+                ]);
+
+                AuditLog::create([
+                    'association_id' => $transaction->association_id,
+                    'action' => 'paiement_en_ligne_anomalie_montant',
+                    'model_type' => 'TransactionEnLigne',
+                    'model_id' => $transaction->id,
+                    'nouvelles_valeurs' => [
+                        'transaction_id' => $transaction->transaction_id,
+                        'expected_amount' => $expectedAmount,
+                        'confirmed_amount' => $confirmedAmount,
+                        'expected_currency' => $expectedCurrency,
+                        'confirmed_currency' => $confirmedCurrency,
+                    ],
+                ]);
+
+                return;
+            }
+        }
+
         DB::transaction(function () use ($transaction, $payload) {
             // Re-lock pour idempotence stricte
             $tx = TransactionEnLigne::withoutGlobalScopes()->lockForUpdate()->find($transaction->id);
-            if (! $tx || $tx->statut === 'accepte') {
+            if (! $tx || $tx->statut === 'accepte' || ! empty($tx->metadata['a_regulariser'])) {
                 return;
             }
 
@@ -405,19 +464,62 @@ class OnlinePaymentController extends Controller
                     $typePaiement = 'anticipe_total';
                 }
 
-                // Le montant réellement payé peut être partiel : on le répartit
-                // sur les cotisations sélectionnées, de la plus ancienne à la
-                // plus récente. Le reliquat éventuel reste dû.
+                // Le montant réellement payé peut être partiel : on verrouille les
+                // cotisations et on vérifie que le solde restant couvre toujours
+                // intégralement la transaction avant toute imputation.
+                $lockedCotisations = Cotisation::withoutGlobalScopes()
+                    ->whereIn('id', $cotisationIds)
+                    ->orderBy('tour_id', 'asc')
+                    ->lockForUpdate()
+                    ->get();
+
+                $resteDisponible = $lockedCotisations->sum(
+                    fn ($c) => max(0, (float) $c->montant_attendu - (float) $c->montant_paye)
+                );
+
+                if ((float) $tx->montant > $resteDisponible + 0.0001) {
+                    $metadata = is_array($tx->metadata) ? $tx->metadata : [];
+                    $metadata['a_regulariser'] = true;
+                    $metadata['reste_disponible'] = $resteDisponible;
+                    $metadata['raison_regularisation'] = 'solde_modifie_avant_confirmation';
+
+                    $tx->update([
+                        'statut' => 'en_attente',
+                        'metadata' => $metadata,
+                        'payload_retour' => $payload,
+                        'confirmed_at' => now(),
+                    ]);
+
+                    AuditLog::create([
+                        'association_id' => $tx->association_id,
+                        'action' => 'paiement_en_ligne_a_regulariser',
+                        'model_type' => 'TransactionEnLigne',
+                        'model_id' => $tx->id,
+                        'nouvelles_valeurs' => [
+                            'transaction_id' => $tx->transaction_id,
+                            'montant_confirme' => (float) $tx->montant,
+                            'reste_disponible' => $resteDisponible,
+                        ],
+                    ]);
+
+                    Notification::create([
+                        'association_id' => $tx->association_id,
+                        'member_id' => $tx->member_id,
+                        'type' => 'paiement_a_regulariser',
+                        'titre' => 'Paiement en attente de régularisation',
+                        'message' => "Votre paiement ({$tx->transaction_id}) a été reçu mais le solde de la cotisation a changé entre-temps. Un gestionnaire va procéder à sa régularisation.",
+                        'cycle_id' => $tx->cycle_id,
+                        'lue' => false,
+                    ]);
+
+                    return;
+                }
+
                 $montantRestantADistribuer = (float) $tx->montant;
 
-                foreach ($cotisationIds as $cotId) {
+                foreach ($lockedCotisations as $cotisation) {
                     if ($montantRestantADistribuer <= 0) {
                         break;
-                    }
-
-                    $cotisation = Cotisation::withoutGlobalScopes()->lockForUpdate()->find($cotId);
-                    if (! $cotisation) {
-                        continue;
                     }
 
                     $reste = max(0, (float) $cotisation->montant_attendu - (float) $cotisation->montant_paye);

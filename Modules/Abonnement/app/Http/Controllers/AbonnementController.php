@@ -198,7 +198,7 @@ class AbonnementController extends Controller
 
         if ($souscription->statut === 'en_attente') {
             $check = PaymentGatewayManager::driver('cinetpay')->verifyPayment($reference);
-            if (in_array($check['status'], ['ACCEPTED', 'REFUSED'])) {
+            if ($check['status'] === 'REFUSED' || ($check['status'] === 'ACCEPTED' && $this->verificationFinanciereAbonnementValide($souscription, $check))) {
                 $this->finaliserSouscription($souscription, $check['status'], $request->ip());
             }
         }
@@ -265,9 +265,41 @@ class AbonnementController extends Controller
         }
 
         $check = $gateway->verifyPayment($reference);
+        if ($check['status'] === 'ACCEPTED' && ! $this->verificationFinanciereAbonnementValide($souscription, $check)) {
+            return response()->json(['status' => 'rejected', 'message' => 'Montant ou devise incohérents'], 422);
+        }
         $this->finaliserSouscription($souscription, $check['status'], $request->ip());
 
         return response()->json(['status' => 'ok', 'souscription_statut' => $souscription->fresh()->statut]);
+    }
+
+    /** @param array<string, mixed> $check */
+    private function verificationFinanciereAbonnementValide(SouscriptionAbonnement $souscription, array $check): bool
+    {
+        $expectedAmount = (int) round((float) ($souscription->abonnement?->montant ?? 0));
+        $confirmedAmount = (int) round((float) ($check['amount'] ?? 0));
+        $expectedCurrency = strtoupper(trim((string) config('services.cinetpay.currency', 'XOF')));
+        $confirmedCurrency = strtoupper(trim((string) ($check['currency'] ?? '')));
+
+        // Abonnement : égalité STRICTE du montant (ni sous-paiement ni sur-paiement)
+        // et devise obligatoirement non vide et identique à la devise attendue.
+        if ($expectedAmount <= 0
+            || $confirmedAmount !== $expectedAmount
+            || $confirmedCurrency === ''
+            || $confirmedCurrency !== $expectedCurrency
+        ) {
+            Log::warning('Souscription abonnement rejetée : montant ou devise incohérents', [
+                'reference' => $souscription->reference_paiement,
+                'expected_amount' => $expectedAmount,
+                'confirmed_amount' => $confirmedAmount,
+                'expected_currency' => $expectedCurrency,
+                'confirmed_currency' => $confirmedCurrency,
+            ]);
+
+            return false;
+        }
+
+        return true;
     }
 
     /**

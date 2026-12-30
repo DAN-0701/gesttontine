@@ -673,7 +673,7 @@ class PlatformAdminController extends Controller
 
         $validated = $request->validate([
             'app_nom' => 'required|string|max:80',
-            'logo' => 'nullable|image|mimes:png,jpg,jpeg,webp,svg|max:2048',
+            'logo' => 'nullable|image|mimes:png,jpg,jpeg,webp|max:2048',
             'remove_logo' => 'nullable|boolean',
             'abonnement_moyens_paiement_ids' => 'nullable|array',
             'abonnement_moyens_paiement_ids.*' => 'integer|exists:moyens_paiement,id',

@@ -33,11 +33,11 @@
                 <input
                   ref="fileInput"
                   type="file"
-                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  accept="image/png,image/jpeg,image/webp"
                   @change="onFileChange"
                   class="block w-full text-sm text-gray-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#E8F5F1] file:text-[#1B6B4A] hover:file:bg-[#d7efe7]"
                 />
-                <p class="text-[11px] text-gray-400">PNG, JPG, WEBP ou SVG. Max 2 Mo.</p>
+                <p class="text-[11px] text-gray-400">PNG, JPG ou WEBP. Max 2 Mo.</p>
                 <p v-if="form.errors.logo" class="text-xs text-red-600">{{ form.errors.logo }}</p>
                 <button
                   v-if="props.appLogo && !form.remove_logo && !previewUrl"

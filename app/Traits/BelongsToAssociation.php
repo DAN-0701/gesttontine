@@ -9,21 +9,21 @@ use Modules\Association\Models\Association;
 
 trait BelongsToAssociation
 {
-    private static array $memberAssocCache = [];
-
     private static function resolveMemberAssociationId($memberAccount): ?int
     {
-        if (! $memberAccount || empty($memberAccount->member_id)) {
+        if (! $memberAccount) {
             return null;
         }
 
-        $memberId = (int) $memberAccount->member_id;
-        if (! array_key_exists($memberId, self::$memberAssocCache)) {
-            $assocId = DB::table('members')->where('id', $memberId)->value('association_id');
-            self::$memberAssocCache[$memberId] = $assocId !== null ? (int) $assocId : null;
-        }
+        // Utilise en priorité le résolveur centralisé multi-associations
+        // (table member_account_members + association active en session).
+        $resolved = app(\App\Services\ActiveMemberResolver::class)->resolve(
+            \App\Support\LoginIdentity::fromMemberAccount($memberAccount)
+        );
 
-        return self::$memberAssocCache[$memberId];
+        return $resolved && $resolved->association_id !== null
+            ? (int) $resolved->association_id
+            : null;
     }
 
     protected static function bootBelongsToAssociation(): void
