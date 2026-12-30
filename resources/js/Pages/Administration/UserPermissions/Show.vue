@@ -41,25 +41,71 @@
                     Aucune permission ne correspond à votre recherche.
                 </div>
 
-                <div v-else class="space-y-3">
+                <template v-else>
+                    <p v-if="isSelfTarget && !canOverrideLocked" class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
+                        Consultation uniquement : vous ne pouvez pas modifier vos propres permissions.
+                    </p>
+
+                    <div class="space-y-3">
                     <div
                         v-for="group in filteredGroups"
                         :key="group.key"
                         class="border border-gray-200 rounded-xl overflow-hidden"
                     >
-                        <button
-                            type="button"
-                            @click="toggleGroupExpand(group.key)"
-                            class="w-full flex items-center justify-between gap-3 px-4 py-3 bg-[#F5F5F0] hover:bg-[#EFEFEA] transition-colors cursor-pointer text-left"
-                        >
-                            <span class="flex items-center gap-2 min-w-0">
+                        <div class="w-full flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-[#F5F5F0]">
+                            <button
+                                type="button"
+                                @click="toggleGroupExpand(group.key)"
+                                class="flex items-center gap-2 min-w-0 cursor-pointer text-left"
+                            >
                                 <ChevronDown :class="['w-4 h-4 text-gray-500 transition-transform duration-150 shrink-0', isGroupExpanded(group.key) ? 'rotate-180' : '']" />
                                 <span class="text-xs font-bold text-gray-900 truncate">{{ group.label }}</span>
-                            </span>
-                            <span class="text-[10px] font-bold text-gray-500 whitespace-nowrap">
-                                {{ groupActiveCount(group) }}/{{ group.items.length }} active(s)
-                            </span>
-                        </button>
+                                <span class="text-[10px] font-bold text-gray-500 whitespace-nowrap">
+                                    {{ groupActiveCount(group) }}/{{ group.items.length }} active(s)
+                                </span>
+                            </button>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    :disabled="isSelfDisabled"
+                                    @click="setGroupPermissions(group, true)"
+                                    :class="[
+                                        'px-2.5 py-1 rounded-lg text-[10px] font-bold',
+                                        isSelfDisabled
+                                            ? 'bg-gray-100 text-gray-400 cursor-not-allowed opacity-60'
+                                            : 'bg-emerald-50 text-[#1B6B4A] hover:bg-emerald-100 cursor-pointer'
+                                    ]"
+                                >
+                                    Tout sélectionner
+                                </button>
+                                <button
+                                    type="button"
+                                    :disabled="isSelfDisabled"
+                                    @click="setGroupPermissions(group, false)"
+                                    :class="[
+                                        'px-2.5 py-1 rounded-lg text-[10px] font-bold',
+                                        isSelfDisabled
+                                            ? 'bg-gray-100 text-gray-400 cursor-not-allowed opacity-60'
+                                            : 'bg-red-50 text-red-700 hover:bg-red-100 cursor-pointer'
+                                    ]"
+                                >
+                                    Tout révoquer
+                                </button>
+                                <button
+                                    type="button"
+                                    :disabled="isSelfDisabled || !groupHasResettableOverrides(group)"
+                                    @click="resetGroupPermissions(group)"
+                                    :class="[
+                                        'px-2.5 py-1 rounded-lg text-[10px] font-bold',
+                                        isSelfDisabled || !groupHasResettableOverrides(group)
+                                            ? 'bg-gray-100 text-gray-400 cursor-not-allowed opacity-60'
+                                            : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-100 cursor-pointer'
+                                    ]"
+                                >
+                                    Réinitialiser
+                                </button>
+                            </div>
+                        </div>
 
                         <div v-show="isGroupExpanded(group.key)" class="divide-y divide-gray-100 bg-white">
                             <div
@@ -130,11 +176,26 @@
                                     >
                                         Révoquer
                                     </button>
+                                    <button
+                                        v-if="userPerms[p.id] !== undefined"
+                                        type="button"
+                                        @click="resetPermission(p.id)"
+                                        :disabled="isLocked(p)"
+                                        :class="[
+                                            'px-2.5 py-1 rounded-lg border text-[10px] font-bold transition-colors',
+                                            isLocked(p)
+                                                ? 'opacity-50 cursor-not-allowed border-gray-200 text-gray-400'
+                                                : 'border-gray-300 text-gray-700 hover:bg-gray-100 cursor-pointer'
+                                        ]"
+                                    >
+                                        Réinitialiser
+                                    </button>
                                 </div>
                             </div>
                         </div>
                     </div>
-                </div>
+                    </div>
+                </template>
             </div>
         </div>
     </AppLayout>
@@ -169,7 +230,13 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    isSelfTarget: {
+        type: Boolean,
+        default: false,
+    },
 })
+
+const isSelfDisabled = computed(() => props.isSelfTarget && !props.canOverrideLocked)
 
 const search = ref('')
 const expandedGroups = ref({})
@@ -226,7 +293,15 @@ function groupActiveCount(group) {
 }
 
 function isLocked(permission) {
+    if (isSelfDisabled.value) {
+        return true
+    }
+
     return ! props.canOverrideLocked && !! props.userPerms?.[permission.id]?.locked_by_superadmin
+}
+
+function groupHasResettableOverrides(group) {
+    return group.items.some((p) => props.userPerms?.[p.id] !== undefined && !isLocked(p))
 }
 
 function togglePermission(permissionId, autorise) {
@@ -237,6 +312,37 @@ function togglePermission(permissionId, autorise) {
     router.post(`/administration/utilisateurs/${props.targetUser.id}/permissions`, {
         permission_id: permissionId,
         autorise: autorise,
+    }, { preserveScroll: true })
+}
+
+function setGroupPermissions(group, autorise) {
+    if (isSelfDisabled.value) return
+    const ids = group.items.filter((p) => !isLocked(p)).map((p) => p.id)
+    if (!ids.length) return
+
+    router.post(`/administration/utilisateurs/${props.targetUser.id}/permissions/groupe`, {
+        permission_ids: ids,
+        autorise,
+    }, { preserveScroll: true })
+}
+
+function resetPermission(permissionId) {
+    if (isLocked({ id: permissionId })) return
+
+    router.post(`/administration/utilisateurs/${props.targetUser.id}/permissions/reset`, {
+        permission_id: permissionId,
+    }, { preserveScroll: true })
+}
+
+function resetGroupPermissions(group) {
+    if (isSelfDisabled.value) return
+    const ids = group.items
+        .filter((p) => props.userPerms?.[p.id] !== undefined && !isLocked(p))
+        .map((p) => p.id)
+    if (!ids.length) return
+
+    router.post(`/administration/utilisateurs/${props.targetUser.id}/permissions/reset`, {
+        permission_ids: ids,
     }, { preserveScroll: true })
 }
 </script>

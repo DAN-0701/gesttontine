@@ -636,9 +636,10 @@ class PlatformAdminController extends Controller
             ->whereNull('association_id')
             ->where('statut', 'actif')
             ->where('code_paiement', '!=', 'MAIN_EN_MAIN')
+            ->orderBy('plateforme_seulement')
             ->orderBy('type_paiement')
             ->orderBy('nom_paiement')
-            ->get(['id', 'code_paiement', 'nom_paiement', 'type_paiement', 'fournisseur']);
+            ->get(['id', 'code_paiement', 'nom_paiement', 'type_paiement', 'fournisseur', 'plateforme_seulement']);
 
         $rawConfigured = ParametrePlateforme::valeur('abonnement_moyens_paiement_ids');
         $configuredIds = null;
@@ -2216,8 +2217,11 @@ class PlatformAdminController extends Controller
         $this->checkPlatformAccess('gerer_moyens_paiement_plateforme');
 
         $moyens = MoyenPaiement::where(function ($q) {
-            $q->where('est_global', true)->orWhereNull('association_id');
+            $q->where('est_global', true)
+                ->orWhere('plateforme_seulement', true)
+                ->orWhereNull('association_id');
         })
+            ->orderBy('plateforme_seulement')
             ->orderBy('nom_paiement')
             ->get();
 
@@ -2237,7 +2241,10 @@ class PlatformAdminController extends Controller
             'type_paiement' => 'required|in:en_ligne,manuel',
             'fournisseur' => 'required|in:cinetpay,manuel',
             'statut' => 'nullable|in:actif,inactif',
+            'plateforme_seulement' => 'nullable|boolean',
         ]);
+
+        $plateformeSeulement = (bool) ($validated['plateforme_seulement'] ?? false);
 
         $moyen = MoyenPaiement::create([
             'association_id' => null,
@@ -2246,20 +2253,23 @@ class PlatformAdminController extends Controller
             'description' => $validated['description'] ?? null,
             'type_paiement' => $validated['type_paiement'],
             'fournisseur' => $validated['fournisseur'],
-            'est_global' => true,
+            'est_global' => ! $plateformeSeulement,
+            'plateforme_seulement' => $plateformeSeulement,
             'statut' => $validated['statut'] ?? 'actif',
         ]);
 
         AuditLog::create([
             'user_id' => auth()->id(),
-            'action' => 'creation_moyen_paiement_global',
+            'action' => $plateformeSeulement ? 'creation_moyen_paiement_plateforme' : 'creation_moyen_paiement_global',
             'model_type' => 'MoyenPaiement',
             'model_id' => $moyen->id,
             'nouvelles_valeurs' => $moyen->toArray(),
             'ip_address' => $request->ip(),
         ]);
 
-        return back()->with('success', 'Moyen de paiement global créé avec succès.');
+        return back()->with('success', $plateformeSeulement
+            ? 'Moyen de paiement réservé à la plateforme créé avec succès.'
+            : 'Moyen de paiement global créé avec succès.');
     }
 
     public function updateMoyenPaiement(Request $request, MoyenPaiement $moyen)
@@ -2272,13 +2282,21 @@ class PlatformAdminController extends Controller
             'type_paiement' => 'sometimes|required|in:en_ligne,manuel',
             'fournisseur' => 'sometimes|required|in:cinetpay,manuel',
             'statut' => 'sometimes|required|in:actif,inactif',
+            'plateforme_seulement' => 'sometimes|boolean',
         ]);
+
+        if (array_key_exists('plateforme_seulement', $validated)) {
+            $plateformeSeulement = (bool) $validated['plateforme_seulement'];
+            $validated['plateforme_seulement'] = $plateformeSeulement;
+            $validated['est_global'] = ! $plateformeSeulement;
+        }
 
         $moyen->update($validated);
 
         $this->journaliser('modification_moyen_paiement_global', $moyen->id, [
             'nom_paiement' => $moyen->nom_paiement,
             'statut' => $moyen->statut,
+            'plateforme_seulement' => (bool) $moyen->plateforme_seulement,
         ], 'MoyenPaiement');
 
         return back()->with('success', 'Moyen de paiement mis à jour.');
@@ -2743,11 +2761,7 @@ class PlatformAdminController extends Controller
 
         $request->session()->forget('active_association_id');
 
-        $destination = $user?->isSuperAdmin()
-            ? '/super-admin/administration-association'
-            : ($user?->homePath() ?? '/super-admin/dashboard');
-
-        return redirect($destination)
+        return redirect('/super-admin/administration-association')
             ->with('success', "Vous avez quitté le contexte de l'association.");
     }
 

@@ -87,7 +87,7 @@
                             </thead>
                             <tbody class="divide-y divide-gray-100">
                                 <tr v-for="l in filteredInterventions" :key="l.id">
-                                    <td class="p-2.5 text-gray-500">{{ l.created_at }}</td>
+                                    <td class="p-2.5 text-gray-500 whitespace-nowrap">{{ formatDateFr(l.created_at) }}</td>
                                     <td class="p-2.5 font-semibold">{{ l.user?.name || 'Système' }}</td>
                                     <td class="p-2.5">{{ l.action }}</td>
                                     <td class="p-2.5">{{ l.association?.nom || 'Plateforme' }}</td>
@@ -143,6 +143,14 @@ const search = ref('')
 
 function nomAssociation(id) {
     return props.donnees.associations?.find((a) => a.id === id)?.nom || 'Plateforme'
+}
+
+function formatDateFr(value) {
+    if (!value) return '—'
+    const d = new Date(value)
+    if (Number.isNaN(d.getTime())) return String(value)
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} à ${pad(d.getHours())}h${pad(d.getMinutes())}`
 }
 
 const filteredCautions = computed(() => {

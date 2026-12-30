@@ -81,23 +81,34 @@
                                             Modifier
                                         </button>
                                         <button
-                                            v-if="!u.supprime && u.id !== currentUserId"
+                                            v-if="!u.supprime"
                                             type="button"
-                                            @click="toggleAccount(u)"
+                                            :disabled="u.id === currentUserId"
+                                            :title="u.id === currentUserId ? 'Vous ne pouvez pas désactiver votre propre compte' : ''"
+                                            @click="u.id !== currentUserId && toggleAccount(u)"
                                             :class="[
-                                                'px-2.5 py-1 rounded-lg font-bold cursor-pointer',
-                                                u.actif
-                                                    ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
-                                                    : 'bg-emerald-50 text-[#1B6B4A] hover:bg-emerald-100'
+                                                'px-2.5 py-1 rounded-lg font-bold',
+                                                u.id === currentUserId
+                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed opacity-60'
+                                                    : u.actif
+                                                        ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 cursor-pointer'
+                                                        : 'bg-emerald-50 text-[#1B6B4A] hover:bg-emerald-100 cursor-pointer'
                                             ]"
                                         >
                                             {{ u.actif ? 'Désactiver' : 'Activer' }}
                                         </button>
                                         <button
-                                            v-if="!u.supprime && u.id !== currentUserId"
+                                            v-if="!u.supprime"
                                             type="button"
-                                            @click="destroyAccount(u)"
-                                            class="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 font-bold cursor-pointer"
+                                            :disabled="u.id === currentUserId"
+                                            :title="u.id === currentUserId ? 'Vous ne pouvez pas supprimer votre propre compte' : ''"
+                                            @click="u.id !== currentUserId && destroyAccount(u)"
+                                            :class="[
+                                                'px-2.5 py-1 rounded-lg font-bold',
+                                                u.id === currentUserId
+                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed opacity-60'
+                                                    : 'bg-red-50 text-red-700 hover:bg-red-100 cursor-pointer'
+                                            ]"
                                         >
                                             Supprimer
                                         </button>

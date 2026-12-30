@@ -2628,6 +2628,7 @@ class AssociationAdminController extends Controller
             'rolePermissionIds' => $rolePermissionIds,
             'roleHasAllPermissions' => $user->isAssociationAdmin(),
             'canOverrideLocked' => (bool) Auth::user()?->isSuperAdmin(),
+            'isSelfTarget' => (int) $user->id === (int) Auth::id(),
         ]);
     }
 
@@ -2652,6 +2653,9 @@ class AssociationAdminController extends Controller
 
         $actor = Auth::user();
         $isSuperAdmin = (bool) $actor?->isSuperAdmin();
+        if ((int) $user->id === (int) $actor?->id && ! $isSuperAdmin) {
+            abort(403, 'Vous ne pouvez pas modifier vos propres permissions.');
+        }
         $shouldLock = $isSuperAdmin || ! (bool) $validated['autorise'];
 
         $existingOverride = UserPermission::withoutGlobalScopes()
@@ -2693,6 +2697,133 @@ class AssociationAdminController extends Controller
     }
 
     /**
+     * Accorder ou révoquer toutes les permissions d'un groupe pour un utilisateur.
+     */
+    public function updateUserPermissionsBulk(Request $request, Users $user)
+    {
+        $this->checkAssociationAdmin();
+        $assocId = Auth::user()->effectiveAssociationId();
+
+        if ((int) $user->association_id !== (int) $assocId) {
+            abort(403);
+        }
+
+        $actor = Auth::user();
+        $isSuperAdmin = (bool) $actor?->isSuperAdmin();
+        if ((int) $user->id === (int) $actor?->id && ! $isSuperAdmin) {
+            abort(403, 'Vous ne pouvez pas modifier vos propres permissions.');
+        }
+
+        $validated = $request->validate([
+            'permission_ids' => 'required|array|min:1',
+            'permission_ids.*' => 'integer|exists:permissions,id',
+            'autorise' => 'required|boolean',
+        ]);
+
+        $autorise = (bool) $validated['autorise'];
+        $shouldLock = $isSuperAdmin || ! $autorise;
+        $updated = 0;
+
+        $permissions = Permission::withoutGlobalScopes()
+            ->whereIn('id', $validated['permission_ids'])
+            ->where('nom', 'not like', '%_plateforme')
+            ->get();
+
+        foreach ($permissions as $permission) {
+            $existing = UserPermission::withoutGlobalScopes()
+                ->where('user_id', $user->id)
+                ->where('permission_id', $permission->id)
+                ->first();
+
+            if (! $isSuperAdmin && $existing?->locked_by_superadmin) {
+                continue;
+            }
+
+            UserPermission::updateOrCreate(
+                ['user_id' => $user->id, 'permission_id' => $permission->id],
+                [
+                    'association_id' => $assocId,
+                    'autorise' => $autorise,
+                    'locked_by_superadmin' => $shouldLock,
+                ]
+            );
+            $updated++;
+        }
+
+        $this->logAudit(
+            'modification_permissions_utilisateur_groupe',
+            'Users',
+            $user->id,
+            null,
+            [
+                'utilisateur' => $user->name,
+                'nombre' => $updated,
+                'autorise' => $autorise,
+            ]
+        );
+
+        return back()->with('success', "{$updated} permission(s) mise(s) à jour pour l'utilisateur.");
+    }
+
+    /**
+     * Réinitialiser une ou plusieurs permissions individuelles à l'état de base du rôle.
+     */
+    public function resetUserPermissions(Request $request, Users $user)
+    {
+        $this->checkAssociationAdmin();
+        $assocId = Auth::user()->effectiveAssociationId();
+
+        if ((int) $user->association_id !== (int) $assocId) {
+            abort(403);
+        }
+
+        $actor = Auth::user();
+        $isSuperAdmin = (bool) $actor?->isSuperAdmin();
+        if ((int) $user->id === (int) $actor?->id && ! $isSuperAdmin) {
+            abort(403, 'Vous ne pouvez pas modifier vos propres permissions.');
+        }
+
+        $validated = $request->validate([
+            'permission_id' => 'nullable|integer|exists:permissions,id',
+            'permission_ids' => 'nullable|array',
+            'permission_ids.*' => 'integer|exists:permissions,id',
+        ]);
+
+        $ids = collect($validated['permission_ids'] ?? []);
+        if (! empty($validated['permission_id'])) {
+            $ids->push((int) $validated['permission_id']);
+        }
+        $ids = $ids->map(fn ($id) => (int) $id)->unique()->values()->all();
+
+        if (empty($ids)) {
+            return back()->with('error', 'Aucune permission sélectionnée.');
+        }
+
+        $query = UserPermission::withoutGlobalScopes()
+            ->where('user_id', $user->id)
+            ->whereIn('permission_id', $ids);
+
+        if (! $isSuperAdmin) {
+            $query->where('locked_by_superadmin', false);
+        }
+
+        $deleted = $query->delete();
+
+        $this->logAudit(
+            'reinitialisation_permissions_utilisateur',
+            'Users',
+            $user->id,
+            null,
+            [
+                'utilisateur' => $user->name,
+                'nombre' => $deleted,
+            ]
+        );
+
+        return back()->with('success', "{$deleted} permission(s) réinitialisée(s) à l'état de base du rôle.");
+    }
+
+    /**
      * Moyens de paiement de l'association (Voir globaux + gérer les siens)
      */
     private function checkPermOrAdmin(string ...$permissions)
@@ -2722,10 +2853,11 @@ class AssociationAdminController extends Controller
             ->pluck('statut', 'moyen_paiement_id')
             ->toArray();
 
-        $moyens = MoyenPaiement::where(function ($q) {
-            $q->where('est_global', true)
-                ->orWhereNull('association_id');
-        })
+        $moyens = MoyenPaiement::where('plateforme_seulement', false)
+            ->where(function ($q) {
+                $q->where('est_global', true)
+                    ->orWhereNull('association_id');
+            })
             ->orderBy('nom_paiement')
             ->get()
             ->map(function ($m) use ($overrides) {

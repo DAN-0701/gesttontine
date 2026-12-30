@@ -1,6 +1,6 @@
 <template>
     <AppLayout>
-        <div class="max-w-6xl mx-auto space-y-6">
+        <div class="max-w-[1440px] mx-auto space-y-6">
             <!-- Header avec actions et boutons + icônes -->
             <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div>
@@ -98,7 +98,7 @@
             </div>
 
             <!-- Tableau des membres -->
-            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
+            <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-7">
                 <p v-if="search" class="text-sm text-gray-600 mb-4 font-medium">
                     {{ displayedMembres.length }} résultat(s) pour « {{ search }} »
                 </p>

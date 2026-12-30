@@ -87,9 +87,14 @@
                   />
                   <span class="font-bold">{{ mp.nom_paiement }}</span>
                 </div>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white border border-gray-200 text-gray-500">
-                  {{ mp.type_paiement === 'en_ligne' ? 'En ligne' : 'Manuel' }}
-                </span>
+                <div class="flex items-center gap-1.5">
+                  <span v-if="mp.plateforme_seulement" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800">
+                    Plateforme
+                  </span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white border border-gray-200 text-gray-500">
+                    {{ mp.type_paiement === 'en_ligne' ? 'En ligne' : 'Manuel' }}
+                  </span>
+                </div>
               </label>
             </div>
             <p v-else class="text-xs text-gray-400">Aucun moyen de paiement global actif.</p>

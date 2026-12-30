@@ -163,7 +163,7 @@ class AssociationRegistrationController extends Controller
     }
 
     /**
-     * Étape 3 : Formulaire de création du premier administrateur (rôle administrateur uniquement)
+     * Étape 3 : Formulaire de création du premier gestionnaire (rôle gestionnaire uniquement)
      */
     public function showStep2(Association $association)
     {
@@ -180,7 +180,7 @@ class AssociationRegistrationController extends Controller
     }
 
     /**
-     * Étape 3 : Sauvegarde du premier administrateur (rôle forcé côté serveur)
+     * Étape 3 : Sauvegarde du premier gestionnaire (rôle forcé côté serveur)
      */
     public function postStep2(Request $request, Association $association, TemporaryPasswordService $temporaryPasswords)
     {
@@ -284,7 +284,7 @@ class AssociationRegistrationController extends Controller
                 ->with('success', "L'association « {$association->nom} » a été créée avec succès.");
         }
 
-        return redirect()->route('login')->with('success', 'Votre association et le compte administrateur ont été créés avec succès ! Vous pouvez maintenant vous connecter.');
+        return redirect()->route('login')->with('success', 'Votre association et le compte gestionnaire ont été créés avec succès ! Vous pouvez maintenant vous connecter.');
     }
 
     /**

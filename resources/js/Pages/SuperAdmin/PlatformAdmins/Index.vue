@@ -60,7 +60,10 @@
                         </thead>
                         <tbody class="divide-y divide-gray-100">
                             <tr v-for="u in filteredAdmins" :key="u.id" class="hover:bg-[#F8F9FA]">
-                                <td class="py-3 px-4 font-bold text-gray-900">{{ u.name }}</td>
+                                <td class="py-3 px-4 font-bold text-gray-900">
+                                    {{ u.name }}
+                                    <span v-if="u.id === currentUserId" class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-[#1B6B4A] font-bold">Vous</span>
+                                </td>
                                 <td class="py-3 px-4 text-gray-600">{{ u.email }}</td>
                                 <td class="py-3 px-4">
                                     <span v-if="u.supprime" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">Supprimé</span>
@@ -88,12 +91,16 @@
                                         <button
                                             v-if="!u.supprime && managementPermissions.can_toggle"
                                             type="button"
-                                            @click="toggleAccount(u)"
+                                            :disabled="u.id === currentUserId"
+                                            :title="u.id === currentUserId ? 'Vous ne pouvez pas désactiver votre propre compte' : ''"
+                                            @click="u.id !== currentUserId && toggleAccount(u)"
                                             :class="[
-                                                'px-2.5 py-1 rounded-lg font-bold cursor-pointer',
-                                                u.actif
-                                                    ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
-                                                    : 'bg-emerald-50 text-[#1B6B4A] hover:bg-emerald-100'
+                                                'px-2.5 py-1 rounded-lg font-bold',
+                                                u.id === currentUserId
+                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed opacity-60'
+                                                    : u.actif
+                                                        ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 cursor-pointer'
+                                                        : 'bg-emerald-50 text-[#1B6B4A] hover:bg-emerald-100 cursor-pointer'
                                             ]"
                                         >
                                             {{ u.actif ? 'Désactiver' : 'Activer' }}
@@ -101,8 +108,15 @@
                                         <button
                                             v-if="!u.supprime && managementPermissions.can_toggle"
                                             type="button"
-                                            @click="destroyAccount(u)"
-                                            class="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 font-bold cursor-pointer"
+                                            :disabled="u.id === currentUserId"
+                                            :title="u.id === currentUserId ? 'Vous ne pouvez pas supprimer votre propre compte' : ''"
+                                            @click="u.id !== currentUserId && destroyAccount(u)"
+                                            :class="[
+                                                'px-2.5 py-1 rounded-lg font-bold',
+                                                u.id === currentUserId
+                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed opacity-60'
+                                                    : 'bg-red-50 text-red-700 hover:bg-red-100 cursor-pointer'
+                                            ]"
                                         >
                                             Supprimer
                                         </button>
@@ -272,6 +286,9 @@ const props = defineProps({
         default: () => ({ can_create: true, can_edit: true, can_toggle: true, can_manage_permissions: true }),
     },
 })
+
+const page = usePage()
+const currentUserId = computed(() => page.props.auth?.user?.id || null)
 
 const search = ref('')
 const statusFilter = ref('all')

@@ -67,7 +67,7 @@
                             v-model="form.email"
                             type="email"
                             required
-                            placeholder="admin@association.ci"
+                            placeholder="gestionnaire@association.ci"
                             class="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent"
                         />
                         <p v-if="form.errors.email" class="text-xs text-red-600 mt-1 font-semibold">{{ form.errors.email }}</p>

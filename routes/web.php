@@ -319,6 +319,8 @@ Route::prefix('administration')->middleware(['web', 'auth:web', 'association.con
 
     Route::get('/utilisateurs/{user}/permissions', [AssociationAdminController::class, 'userPermissions'])->name('admin.user-permissions');
     Route::post('/utilisateurs/{user}/permissions', [AssociationAdminController::class, 'updateUserPermission'])->name('admin.user-permissions.update');
+    Route::post('/utilisateurs/{user}/permissions/groupe', [AssociationAdminController::class, 'updateUserPermissionsBulk'])->name('admin.user-permissions.bulk');
+    Route::post('/utilisateurs/{user}/permissions/reset', [AssociationAdminController::class, 'resetUserPermissions'])->name('admin.user-permissions.reset');
 
     Route::get('/audit-logs', [AssociationAdminController::class, 'auditLogs'])->name('admin.audit-logs');
 });

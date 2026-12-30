@@ -108,7 +108,7 @@ class PlatformAdminAssociationAndPermissionsTest extends TestCase
 
         $this->actingAs($platform, 'web')
             ->post('/super-admin/administration-association/quitter')
-            ->assertRedirect('/super-admin/associations');
+            ->assertRedirect('/super-admin/administration-association');
 
         $sortie = DB::table('audit_logs')->where('action', 'administration_association_sortie')->latest('id')->value('nouvelles_valeurs');
         $this->assertSame('Administrateur Plateforme', json_decode((string) $sortie, true)['role']);

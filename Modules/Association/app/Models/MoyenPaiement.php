@@ -16,11 +16,13 @@ class MoyenPaiement extends Model
         'type_paiement',
         'fournisseur',
         'est_global',
+        'plateforme_seulement',
         'statut',
     ];
 
     protected $casts = [
         'est_global' => 'boolean',
+        'plateforme_seulement' => 'boolean',
     ];
 
     public function association()
@@ -82,9 +84,10 @@ class MoyenPaiement extends Model
      */
     public static function actifsPourAssociation(?int $associationId, ?string $type = null)
     {
-        $query = self::where(function ($q) {
-            $q->where('est_global', true)->orWhereNull('association_id');
-        });
+        $query = self::where('plateforme_seulement', false)
+            ->where(function ($q) {
+                $q->where('est_global', true)->orWhereNull('association_id');
+            });
 
         if ($type) {
             $query->where('type_paiement', $type);

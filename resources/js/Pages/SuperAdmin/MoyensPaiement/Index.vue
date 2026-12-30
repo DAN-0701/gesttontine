@@ -47,6 +47,7 @@
                                 <th class="p-3.5">Code</th>
                                 <th class="p-3.5">Nom</th>
                                 <th class="p-3.5">Description</th>
+                                <th class="p-3.5">Portée</th>
                                 <th class="p-3.5">Type</th>
                                 <th class="p-3.5">Fournisseur</th>
                                 <th class="p-3.5 text-center">Statut</th>
@@ -58,6 +59,14 @@
                                 <td class="p-3.5 font-mono font-bold text-gray-900">{{ m.code_paiement }}</td>
                                 <td class="p-3.5 font-bold text-gray-900">{{ m.nom_paiement }}</td>
                                 <td class="p-3.5 text-gray-500 max-w-xs truncate">{{ m.description || '—' }}</td>
+                                <td class="p-3.5">
+                                    <span :class="[
+                                        'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                                        m.plateforme_seulement ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-700'
+                                    ]">
+                                        {{ m.plateforme_seulement ? 'Plateforme uniquement' : 'Global' }}
+                                    </span>
+                                </td>
                                 <td class="p-3.5">
                                     <span :class="[
                                         'px-2 py-0.5 rounded-full text-[10px] font-bold',
@@ -138,6 +147,17 @@
                             <label class="block text-xs font-semibold text-gray-800 mb-1">Description</label>
                             <textarea v-model="form.description" rows="2" class="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs"></textarea>
                         </div>
+                        <label class="flex items-start gap-2.5 p-3 rounded-xl border border-purple-200 bg-purple-50/50 cursor-pointer">
+                            <input
+                                v-model="form.plateforme_seulement"
+                                type="checkbox"
+                                class="mt-0.5 rounded border-purple-300 text-purple-700 focus:ring-purple-600"
+                            />
+                            <span class="text-xs text-gray-700">
+                                <strong class="block text-purple-900">Réserver uniquement à la plateforme</strong>
+                                Ce moyen sera utilisable pour les abonnements et paiements plateforme, mais invisible pour les gestionnaires d'associations.
+                            </span>
+                        </label>
                         <div class="flex justify-end gap-2 pt-2">
                             <button type="button" @click="showModal = false" class="px-4 py-2 border border-gray-300 rounded-lg text-xs font-semibold">Annuler</button>
                             <button type="submit" :disabled="form.processing" class="px-4 py-2 bg-[#1B6B4A] hover:bg-[#145338] text-white rounded-lg text-xs font-bold">
@@ -188,6 +208,7 @@ const form = useForm({
     type_paiement: 'en_ligne',
     fournisseur: 'cinetpay',
     description: '',
+    plateforme_seulement: false,
 })
 
 function openCreateModal() {
@@ -195,6 +216,7 @@ function openCreateModal() {
     form.reset()
     form.type_paiement = 'en_ligne'
     form.fournisseur = 'cinetpay'
+    form.plateforme_seulement = false
     showModal.value = true
 }
 
@@ -205,6 +227,7 @@ function openEditModal(m) {
     form.type_paiement = m.type_paiement
     form.fournisseur = m.fournisseur || (m.type_paiement === 'en_ligne' ? 'cinetpay' : 'manuel')
     form.description = m.description || ''
+    form.plateforme_seulement = !!m.plateforme_seulement
     showModal.value = true
 }
 

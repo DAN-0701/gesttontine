@@ -742,9 +742,13 @@ class PermissionsViewTest extends TestCase
 
         $url = "/administration/utilisateurs/{$admin->id}/permissions";
 
-        // L'administrateur se retire son propre droit : le verrou empêche
-        // le contournement Admin et toute restitution par lui-même.
+        // Un administrateur (gestionnaire) ne peut jamais modifier ses propres permissions.
         $this->actingAs($admin, 'web')
+            ->post($url, ['permission_id' => $permissionId, 'autorise' => false])
+            ->assertForbidden();
+
+        // Le superadmin révoque et verrouille le droit : l'admin ne peut pas se le restituer.
+        $this->actingAs($superAdmin, 'web')->withSession(['active_association_id' => $this->associationId])
             ->post($url, ['permission_id' => $permissionId, 'autorise' => false])
             ->assertRedirect();
 

@@ -20,6 +20,10 @@ class IdentityConfirmationNotification extends Notification
 
     public function via(object $notifiable): array
     {
+        if (! app(PlatformSecuritySettingsService::class)->envoiEmailActif()) {
+            return [];
+        }
+
         return ['mail'];
     }
 
