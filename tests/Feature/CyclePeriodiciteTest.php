@@ -116,6 +116,63 @@ class CyclePeriodiciteTest extends TestCase
         $this->assertSame('2030-03-01', $cycle->date_fin);
     }
 
+    public function test_un_cycle_sans_statuts_autorises_accepte_tous_les_statuts_de_membres(): void
+    {
+        $admin = $this->admin();
+        $actifId = DB::table('statuts_membres')->insertGetId([
+            'association_id' => null,
+            'code_statut' => 'actif',
+            'description_statut' => 'Membre actif',
+            'est_defaut' => true,
+            'actif' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $suspenduId = DB::table('statuts_membres')->insertGetId([
+            'association_id' => null,
+            'code_statut' => 'suspendu',
+            'description_statut' => 'Membre suspendu',
+            'est_defaut' => true,
+            'actif' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $membre = DB::table('members')->insertGetId([
+            'association_id' => $this->associationId,
+            'nom' => 'Susp',
+            'prenom' => 'Awa',
+            'telephone' => '0700000099',
+            'adresse' => 'Rue test',
+            'date_adhesion' => '2026-01-01',
+            'statut' => 'suspendu',
+        ]);
+
+        $this->actingAs($admin, 'web')
+            ->post('/cycles', [
+                'libelle' => 'Cycle Tous Statuts',
+                'montant_cotisation' => 10000,
+                'montant_caution' => 0,
+                'periodicite' => 'mensuelle',
+                'date_debut' => '2030-01-01',
+                'delai_tolerance_jours' => 0,
+                'membres' => [$membre],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success');
+
+        $cycle = DB::table('cycles')->where('libelle', 'Cycle Tous Statuts')->first();
+        $this->assertNotNull($cycle);
+
+        $statuts = json_decode($cycle->statuts_autorises, true);
+        $this->assertIsArray($statuts);
+        $this->assertEqualsCanonicalizing([$actifId, $suspenduId], $statuts);
+        $this->assertDatabaseHas('cycle_member', [
+            'cycle_id' => $cycle->id,
+            'member_id' => $membre,
+        ]);
+    }
+
     public function test_une_periodicite_desactivee_par_l_association_n_est_plus_proposee(): void
     {
         $admin = $this->admin();

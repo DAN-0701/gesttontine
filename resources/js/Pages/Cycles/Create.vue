@@ -203,42 +203,6 @@
                     </div>
                 </div>
 
-                <!-- Statuts autorisés pour le cycle -->
-                <div class="pt-4 border-t border-gray-100 space-y-3">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <label class="block text-xs font-semibold text-gray-800">Statuts autorisés pour ce cycle <span class="text-red-500 font-bold">*</span></label>
-                            <p class="text-[10px] text-gray-400 mt-0.5">Seuls les membres dont le statut est coché peuvent participer à ce cycle.</p>
-                        </div>
-                        <span class="text-xs font-semibold text-gray-500">{{ selectedStatuts.length }} statut(s) sélectionné(s)</span>
-                    </div>
-
-                    <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
-                        <label
-                            v-for="s in statutsUtilisables"
-                            :key="s.id"
-                            :class="[
-                                'flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors',
-                                selectedStatuts.includes(Number(s.id))
-                                    ? 'border-[#1B6B4A] bg-emerald-50 text-[#1B6B4A]'
-                                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-                            ]"
-                        >
-                            <input
-                                type="checkbox"
-                                :value="Number(s.id)"
-                                v-model="form.statuts_autorises"
-                                class="rounded border-gray-300 text-[#1B6B4A] focus:ring-[#1B6B4A]"
-                            />
-                            <span>{{ s.description_statut || s.code_statut }}</span>
-                        </label>
-                    </div>
-
-                    <p v-if="form.errors.statuts_autorises" class="text-xs text-red-600">{{ form.errors.statuts_autorises }}</p>
-                    <p v-if="selectedStatuts.length === 0" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                        Sélectionnez au moins un statut : sans statut autorisé, aucun membre ne peut être ajouté.
-                    </p>
-                </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                 <!-- Colonne gauche: Membres disponibles -->
@@ -331,7 +295,7 @@
 
                     <div class="pt-2 border-t border-gray-100 flex items-center justify-between">
                         <p class="text-xs text-gray-400">
-                            Seuls les membres dont le statut est autorisé sont listés.
+                            Les membres déjà présents dans le cycle ne sont plus listés.
                         </p>
                         <!-- Bouton Modal Création Membre en direct (Demande 9: sans quitter ni reset le cycle) -->
                         <button
@@ -358,21 +322,6 @@
                     <p class="text-xs text-gray-500 leading-relaxed">
                         Le rang 1 reçoit au tour 1. Les rangs se renumérotent seuls : deux membres ne peuvent pas avoir le même rang.
                     </p>
-
-                    <!-- Alerte membres au statut non autorisé -->
-                    <div v-if="membresIncompatibles.length" class="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2">
-                        <p class="text-xs font-semibold text-amber-800">
-                            {{ membresIncompatibles.length }} membre(s) du cycle ont un statut désormais interdit :
-                            {{ membresIncompatibles.map(m => m.nom).join(', ') }}.
-                        </p>
-                        <button
-                            type="button"
-                            @click="retirerMembresIncompatibles"
-                            class="text-xs font-bold text-amber-800 underline hover:text-amber-900 cursor-pointer"
-                        >
-                            Les retirer du cycle
-                        </button>
-                    </div>
 
                     <!-- Liste ordonnée des membres du cycle -->
                     <div class="space-y-3">
@@ -461,7 +410,7 @@
                     v-if="!readOnly"
                     type="button"
                     @click="submit"
-                    :disabled="form.processing || cycleMembers.length === 0 || selectedStatuts.length === 0 || membresIncompatibles.length > 0"
+                    :disabled="form.processing || cycleMembers.length === 0"
                     class="inline-flex items-center gap-2 px-6 py-2.5 bg-[#1B6B4A] hover:bg-[#155A3E] text-white text-sm font-semibold rounded-lg shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
                 >
                     <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -637,10 +586,6 @@ const props = defineProps({
         type: Array,
         default: () => []
     },
-    statutsAutorisesDefaut: {
-        type: Array,
-        default: () => []
-    },
     deviseActive: {
         type: Object,
         default: null,
@@ -760,10 +705,6 @@ const form = useForm({
     delai_tolerance_jours: props.cycle?.delai_tolerance_jours ?? 2,
     montant_penalite: props.cycle?.montant_penalite ?? 1000,
     frais_gestion: props.fraisGestionAbonnement ?? props.cycle?.frais_gestion ?? 0,
-    statuts_autorises: (props.cycle?.statuts_autorises && props.cycle.statuts_autorises.length
-        ? props.cycle.statuts_autorises
-        : props.statutsAutorisesDefaut
-    ).map(Number),
     membres: [],
 })
 
@@ -781,29 +722,8 @@ const memberSearch = ref('')
 const memberCategorieFilter = ref('toutes')
 const isAllSelected = ref(false)
 
-const selectedStatuts = computed(() => (form.statuts_autorises || []).map(Number))
-
-const statutsUtilisables = computed(() =>
-    props.statutsDisponibles.filter(s => s.actif || selectedStatuts.value.includes(Number(s.id)))
-)
-
-const codesAutorises = computed(() => {
-    const ids = new Set(selectedStatuts.value)
-    return new Set(
-        props.statutsDisponibles
-            .filter(s => ids.has(Number(s.id)))
-            .map(s => String(s.code_statut || '').toLowerCase())
-    )
-})
-
-function statutAutorise(member) {
-    return codesAutorises.value.has(String(member.statut_code || '').toLowerCase())
-}
-
-const membresIncompatibles = computed(() => cycleMembers.value.filter(m => !statutAutorise(m)))
-
 const filteredAvailableMembers = computed(() => {
-    let list = availableMembersList.value.filter(m => statutAutorise(m) && !isAlreadyInCycle(m.id))
+    let list = availableMembersList.value.filter(m => !isAlreadyInCycle(m.id))
     if (memberCategorieFilter.value === 'sans') {
         list = list.filter(m => !m.categorie_id)
     } else if (memberCategorieFilter.value !== 'toutes') {
@@ -834,16 +754,12 @@ function toggleSelectAll() {
 function addSelectedMembers() {
     selectedAvailableIds.value.forEach(id => {
         const found = availableMembersList.value.find(m => m.id === id)
-        if (found && statutAutorise(found) && !isAlreadyInCycle(id)) {
+        if (found && !isAlreadyInCycle(id)) {
             cycleMembers.value.push({ ...found })
         }
     })
     selectedAvailableIds.value = []
     isAllSelected.value = false
-}
-
-function retirerMembresIncompatibles() {
-    cycleMembers.value = cycleMembers.value.filter(m => statutAutorise(m))
 }
 
 // Confirmation Card pour retirer un membre (Demande 4)
@@ -939,7 +855,6 @@ const autoDateFinPreview = computed(() => {
 
 function submit() {
     form.membres = cycleMembers.value.map(m => m.id)
-    form.statuts_autorises = selectedStatuts.value
     form.periodicite_id = selectedPeriodicite.value?.id ?? null
     if (isEditing.value) {
         form.put(`/cycles/${props.cycle.id}`)

@@ -77,18 +77,6 @@
                         Un mot de passe temporaire sécurisé sera envoyé par e-mail. Vous devrez le changer à la première connexion.
                     </p>
 
-                    <!-- Rôle attribué -->
-                    <div>
-                        <label class="block text-sm font-bold text-gray-900 mb-1">
-                            Rôle attribué
-                        </label>
-                        <div class="w-full px-4 py-3 rounded-xl border border-[#1B6B4A]/30 bg-[#1B6B4A]/5">
-                            <span class="text-sm font-bold text-[#1B6B4A]">
-                                Gestionnaire
-                            </span>
-                        </div>
-                    </div>
-
                     <!-- Actions -->
                     <div class="flex items-center justify-end pt-4 border-t border-gray-100">
                         <button
@@ -114,12 +102,7 @@ import { useForm, Link } from '@inertiajs/vue3'
 
 const props = defineProps({
     association: Object,
-    adminRole: {
-        type: Object,
-        default: null,
-    },
 })
-
 
 const form = useForm({
     name: '',

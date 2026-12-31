@@ -34,12 +34,19 @@ class members extends Model
         'date_adhesion',
         'statut',
         'statut_id',
+        'motif_suspension',
+        'desactivation_fin',
+        'statut_modifie_par',
         'categorie_membre_id',
         'type_piece_identite',
         'numero_piece_identite',
         'verification_documentaire_statut',
         'user_id',
         'en_attente_rattachement',
+    ];
+
+    protected $casts = [
+        'desactivation_fin' => 'datetime',
     ];
 
     protected $appends = [

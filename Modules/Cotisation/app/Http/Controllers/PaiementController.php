@@ -4,6 +4,7 @@ namespace Modules\Cotisation\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Services\ActiveMemberResolver;
+use App\Support\AccountStatus;
 use App\Support\LoginIdentity;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -18,6 +19,7 @@ use Modules\Cotisation\Models\Paiements;
 use Modules\Cotisation\Services\CautionService;
 use Modules\Cycle\Models\cycle as Cycle;
 use Modules\Gestionnaire\Models\Notification;
+use Modules\Members\Models\members;
 
 class PaiementController extends Controller
 {
@@ -108,6 +110,13 @@ class PaiementController extends Controller
         ]);
 
         $cotisationCheck = Cotisation::with(['tour.cycle', 'membre'])->findOrFail($data['cotisation_id']);
+        if ($cotisationCheck->membre && ($blockMsg = AccountStatus::memberFinancialBlockMessage($cotisationCheck->membre))) {
+            if ($request->wantsJson()) {
+                return response()->json(['message' => $blockMsg], 422);
+            }
+
+            return back()->with('error', $blockMsg);
+        }
         $assocId = $user?->effectiveAssociationId() ?? $cotisationCheck->tour?->cycle?->association_id;
 
         if ($user?->effectiveAssociationId() !== null
@@ -376,6 +385,11 @@ class PaiementController extends Controller
             abort(403, 'Ce cycle appartient à une autre association.');
         }
 
+        $memberModel = members::withoutGlobalScopes()->find($validated['member_id']);
+        if ($memberModel && ($blockMsg = AccountStatus::memberFinancialBlockMessage($memberModel))) {
+            return back()->with('error', $blockMsg);
+        }
+
         $memberBelongs = DB::table('members')
             ->where('id', $validated['member_id'])
             ->where('association_id', $assocId)
@@ -587,6 +601,11 @@ class PaiementController extends Controller
             abort(403, "Action non autorisée : permission 'utiliser_caution' requise.");
         }
 
+        $cotisation->loadMissing('membre');
+        if ($cotisation->membre && ($blockMsg = AccountStatus::memberFinancialBlockMessage($cotisation->membre))) {
+            return redirect()->back()->with('error', $blockMsg);
+        }
+
         $result = (new CautionService)->utiliserPourCotisation(
             $cotisation,
             Auth::id(),
@@ -631,6 +650,11 @@ class PaiementController extends Controller
             ->count();
         if ($validTourCount !== count($uniqueTourIds)) {
             return back()->with('error', 'Un ou plusieurs tours sélectionnés n’appartiennent pas à ce cycle.');
+        }
+
+        $memberModel = members::withoutGlobalScopes()->find($validated['member_id']);
+        if ($memberModel && ($blockMsg = AccountStatus::memberFinancialBlockMessage($memberModel))) {
+            return back()->with('error', $blockMsg);
         }
 
         $memberBelongs = DB::table('members')
@@ -697,6 +721,11 @@ class PaiementController extends Controller
         $assocId = $user?->effectiveAssociationId() ?? $cycle->association_id;
         if ($user?->effectiveAssociationId() !== null && (int) $cycle->association_id !== (int) $user->effectiveAssociationId()) {
             abort(403, 'Ce cycle appartient à une autre association.');
+        }
+
+        $memberModel = members::withoutGlobalScopes()->find($validated['member_id']);
+        if ($memberModel && ($blockMsg = AccountStatus::memberFinancialBlockMessage($memberModel))) {
+            return back()->with('error', $blockMsg);
         }
 
         $memberBelongs = DB::table('members')

@@ -15,6 +15,7 @@ use Modules\Association\Models\Association;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CleAcces;
 use Modules\Association\Models\MemberAccount;
+use Modules\Association\Models\MoyenPaiement;
 use Tests\TestCase;
 
 class AssociationSubscriptionFlowTest extends TestCase
@@ -144,6 +145,49 @@ class AssociationSubscriptionFlowTest extends TestCase
                 ->where('clePrefill', 'CLE-TEST-123'));
     }
 
+    public function test_la_page_accueil_propose_les_moyens_de_paiement_abonnement(): void
+    {
+        $this->creerAbonnement();
+
+        $this->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Landing/Index')
+                ->has('moyensPaiement')
+                ->has('abonnements'));
+    }
+
+    public function test_la_creation_dassociation_accepte_plusieurs_moyens_de_paiement(): void
+    {
+        $moyens = MoyenPaiement::actifsPourAssociation(null)->take(2)->values();
+        $this->assertCount(2, $moyens, 'Deux moyens de paiement globaux actifs sont necessaires.');
+
+        CleAcces::create(['cle' => 'CLE-MULTI-PAIEMENT', 'statut' => 'non_utilise']);
+
+        $this->post('/creer-association', [
+            'nom' => 'Association Multi Paiements',
+            'cle_acces' => 'CLE-MULTI-PAIEMENT',
+            'moyens_paiement' => $moyens->pluck('id')->all(),
+        ])->assertRedirect();
+
+        $association = Association::withoutGlobalScopes()
+            ->where('nom', 'Association Multi Paiements')
+            ->firstOrFail();
+
+        $this->assertSame(
+            $moyens->pluck('nom_paiement')->implode(', '),
+            $association->moyen_paiement
+        );
+
+        foreach ($moyens as $moyen) {
+            $this->assertDatabaseHas('association_moyens_paiement', [
+                'association_id' => $association->id,
+                'moyen_paiement_id' => $moyen->id,
+                'statut' => 'actif',
+            ]);
+        }
+    }
+
     public function test_achat_dun_abonnement_puis_creation_dassociation_active_le_pack(): void
     {
         $abonnement = $this->creerAbonnement();
@@ -247,15 +291,11 @@ class AssociationSubscriptionFlowTest extends TestCase
             'association_id' => $association->id,
             'nom' => 'administrateur',
         ]);
-        $gestionnaireRoleId = (int) DB::table('roles')
-            ->whereNull('association_id')
-            ->where('nom', 'gestionnaire')
-            ->value('id');
         $this->get(route('association.step2', $association))
             ->assertSuccessful()
             ->assertInertia(fn (Assert $page) => $page
-                ->where('adminRole.id', $gestionnaireRoleId)
-                ->where('adminRole.nom', 'gestionnaire'));
+                ->component('Landing/CreerAssociationStep2')
+                ->missing('adminRole'));
 
         $abonnementActif = AssociationAbonnement::where('association_id', $association->id)
             ->where('statut', 'actif')

@@ -17,8 +17,8 @@ class LoginApprovalNotification extends Notification
         private readonly ?string $ipAddress,
         private readonly ?string $userAgent,
         private readonly string $requestedAt,
-        private readonly string $approveUrl,
-        private readonly string $denyUrl,
+        private readonly string $code,
+        private readonly int $expiresInMinutes = 10,
     ) {}
 
     public function via(object $notifiable): array
@@ -37,10 +37,10 @@ class LoginApprovalNotification extends Notification
         $rendu = $settings->rendreModele('mfa_login_approval', [
             'nom' => $this->accountName,
             'email' => $this->accountEmail,
+            'code' => $this->code,
+            'duree_minutes' => $this->expiresInMinutes,
             'ip' => $this->ipAddress ?: 'non disponible',
             'date' => $this->requestedAt,
-            'url_approbation' => $this->approveUrl,
-            'url_refus' => $this->denyUrl,
         ]);
 
         if ($modele['personnalise']) {
@@ -54,11 +54,9 @@ class LoginApprovalNotification extends Notification
             ->markdown('emails.mfa-login-approval', [
                 'accountName' => $this->accountName,
                 'accountEmail' => $this->accountEmail,
-                'ipAddress' => $this->ipAddress ?: 'non disponible',
-                'userAgent' => $this->userAgent ?: 'non disponible',
+                'code' => $this->code,
+                'expiresInMinutes' => $this->expiresInMinutes,
                 'requestedAt' => $this->requestedAt,
-                'approveUrl' => $this->approveUrl,
-                'denyUrl' => $this->denyUrl,
             ]);
     }
 }

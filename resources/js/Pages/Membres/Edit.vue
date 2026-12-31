@@ -198,6 +198,30 @@
                         </div>
                     </div>
 
+                    <div v-if="isSuspendedSelected" class="rounded-xl border border-red-200 bg-red-50 p-4 space-y-1.5">
+                        <label class="block text-xs font-semibold text-red-900">Motif de la suspension <span class="text-red-600">*</span></label>
+                        <textarea
+                            v-model="form.motif_suspension"
+                            rows="2"
+                            required
+                            placeholder="Expliquez la raison de la suspension..."
+                            class="w-full px-3.5 py-2 rounded-lg border border-red-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-red-500"
+                        ></textarea>
+                        <p v-if="form.errors.motif_suspension" class="text-xs text-red-600">{{ form.errors.motif_suspension }}</p>
+                    </div>
+
+                    <div v-if="isTemporaryDisabledSelected" class="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-1.5">
+                        <label class="block text-xs font-semibold text-amber-900">Date et heure de fin de désactivation temporaire <span class="text-red-600">*</span></label>
+                        <input
+                            v-model="form.desactivation_fin"
+                            type="datetime-local"
+                            required
+                            class="w-full px-3.5 py-2 rounded-lg border border-amber-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                        <p class="text-[11px] text-amber-800">Le membre et ses opérations financières seront automatiquement réactivés à l'échéance.</p>
+                        <p v-if="form.errors.desactivation_fin" class="text-xs text-red-600">{{ form.errors.desactivation_fin }}</p>
+                    </div>
+
                     <div>
                         <label class="block text-xs font-semibold text-gray-900 mb-1.5">Catégorie de membre <span class="text-gray-400 font-normal">(optionnel)</span></label>
                         <select
@@ -303,8 +327,22 @@ const form = useForm({
     statut_id: props.member?.statut_id
         ?? statutsList.value.find(s => s.code_statut === props.member?.statut)?.id
         ?? null,
+    motif_suspension: props.member?.motif_suspension || '',
+    desactivation_fin: props.member?.desactivation_fin ? String(props.member.desactivation_fin).slice(0, 16) : '',
     categorie_membre_id: props.member?.categorie_membre_id ?? null,
 })
+
+const selectedStatutCode = computed(() => {
+    const found = statutsList.value.find(s => Number(s.id) === Number(form.statut_id))
+    return (found?.code_statut || '').toLowerCase()
+})
+
+const isSuspendedSelected = computed(() => selectedStatutCode.value.includes('suspend'))
+const isTemporaryDisabledSelected = computed(() =>
+    selectedStatutCode.value === 'desactive'
+    || selectedStatutCode.value.includes('temporair')
+    || selectedStatutCode.value.includes('temp_')
+)
 
 const verifyForm = useForm({
     nom: props.member?.nom || '',

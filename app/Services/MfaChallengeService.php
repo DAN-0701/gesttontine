@@ -6,6 +6,7 @@ use App\Models\MfaLoginChallenge;
 use App\Models\Users;
 use App\Notifications\LoginApprovalNotification;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Modules\Association\Models\MemberAccount;
@@ -29,24 +30,23 @@ class MfaChallengeService
                 ->update(['decision' => 'cancelled', 'decided_at' => now()]);
         }
 
-        $token = bin2hex(random_bytes(32));
+        $ttlMinutes = app(PlatformSecuritySettingsService::class)->duree('mfa_challenge_ttl_minutes');
+        $expiresAt = now()->addMinutes($ttlMinutes);
+        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+
         $challenge = MfaLoginChallenge::create([
             'account_type' => $account instanceof Users ? 'user' : 'member',
             'account_id' => (int) $account->getKey(),
             'guard' => $guard,
-            'token_hash' => hash('sha256', $token),
+            'token_hash' => hash('sha256', $code),
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent() ? Str::limit($request->userAgent(), 500, '') : null,
-            'expires_at' => now()->addMinutes(
-                app(PlatformSecuritySettingsService::class)->duree('mfa_challenge_ttl_minutes')
-            ),
+            'expires_at' => $expiresAt,
         ]);
 
         $name = $account instanceof Users
             ? $account->name
             : trim(($account->member?->prenom ?? '').' '.($account->member?->nom ?? ''));
-        $approveUrl = route('mfa.decision', ['token' => $token, 'decision' => 'approved']);
-        $denyUrl = route('mfa.decision', ['token' => $token, 'decision' => 'denied']);
 
         try {
             Notification::route('mail', $email)->notify(new LoginApprovalNotification(
@@ -55,8 +55,8 @@ class MfaChallengeService
                 $challenge->ip_address,
                 $challenge->user_agent,
                 now()->format('d/m/Y à H:i'),
-                $approveUrl,
-                $denyUrl,
+                $code,
+                $ttlMinutes,
             ));
         } catch (\Throwable $exception) {
             $challenge->delete();
@@ -64,12 +64,17 @@ class MfaChallengeService
             throw $exception;
         }
 
-        $account->forceFill(['mfa_code_hash' => null, 'mfa_expires_at' => null])->save();
+        $account->forceFill([
+            'mfa_code_hash' => Hash::make($code),
+            'mfa_expires_at' => $expiresAt,
+        ])->save();
+
         $request->session()->put('mfa.pending', [
             'guard' => $guard,
             'account_id' => (int) $account->getKey(),
             'challenge_id' => $challenge->id,
             'masked_email' => $this->maskEmail($email),
+            'expires_in_minutes' => $ttlMinutes,
         ]);
 
         return $this->maskEmail($email);

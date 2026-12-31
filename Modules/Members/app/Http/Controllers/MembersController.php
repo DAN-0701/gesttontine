@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Users;
 use App\Services\ActiveMemberResolver;
 use App\Services\TemporaryPasswordService;
+use App\Support\AccountStatus;
 use App\Support\LoginIdentity;
 use App\Support\MemberPhone;
 use App\Support\PhoneNumberFormatter;
@@ -606,6 +607,8 @@ class MembersController extends Controller
             'adresse' => 'required|string',
             'date_adhesion' => 'required|date',
             'statut_id' => 'nullable|exists:statuts_membres,id',
+            'motif_suspension' => 'nullable|string|max:500',
+            'desactivation_fin' => 'nullable|date|after:now',
             'categorie_membre_id' => ['nullable', 'integer', Rule::in($categorieIdsDisponibles)],
             'statut' => 'nullable|in:actif,desactive,radie,suspendu',
             'type_piece_identite' => 'nullable|string',
@@ -652,6 +655,24 @@ class MembersController extends Controller
             ]);
         }
 
+        $normalizedCode = AccountStatus::normalize($statutCode);
+        $ancienNormalized = AccountStatus::normalize($member->statut_code);
+
+        $isSuspended = str_contains($normalizedCode, 'suspend');
+        $isTempDisabled = $normalizedCode === 'desactive' || str_contains($normalizedCode, 'temporair') || str_contains($normalizedCode, 'temp_');
+
+        if ($isSuspended && trim((string) ($data['motif_suspension'] ?? '')) === '') {
+            throw ValidationException::withMessages([
+                'motif_suspension' => 'Un motif est obligatoire pour suspendre un membre.',
+            ]);
+        }
+
+        if ($isTempDisabled && empty($data['desactivation_fin'])) {
+            throw ValidationException::withMessages([
+                'desactivation_fin' => 'Une date/heure de fin est obligatoire pour désactiver temporairement un membre.',
+            ]);
+        }
+
         $payload = [
             'nom' => $data['nom'],
             'prenom' => $data['prenom'],
@@ -665,10 +686,23 @@ class MembersController extends Controller
             // La colonne historique n'accepte que actif / desactive.
             'statut' => in_array($statutCode, ['actif', 'desactive'], true) ? $statutCode : 'actif',
             'statut_id' => $data['statut_id'] ?? $member->statut_id,
+            // Un membre suspendu n'a JAMAIS de date de fin : il reste suspendu jusqu'à réactivation manuelle.
+            'motif_suspension' => $isSuspended ? trim((string) $data['motif_suspension']) : null,
+            'desactivation_fin' => $isTempDisabled ? $data['desactivation_fin'] : null,
+            'statut_modifie_par' => $normalizedCode !== $ancienNormalized ? Auth::id() : $member->statut_modifie_par,
             'categorie_membre_id' => array_key_exists('categorie_membre_id', $data) ? $data['categorie_membre_id'] : $member->categorie_membre_id,
         ];
 
         $member->update($payload);
+
+        if ($normalizedCode === 'actif' && $ancienNormalized !== 'actif') {
+            $acteurNom = Auth::user()?->name ?? 'Un administrateur';
+            AccountStatus::notifyMemberStatusManagers(
+                $member,
+                'Statut membre passé à actif',
+                "Le statut de {$member->prenom} {$member->nom} est passé à « Actif » (modifié par {$acteurNom})."
+            );
+        }
 
         // Synchroniser le login du compte d'accès membre avec l'email (ou téléphone) mis à jour
         $nouveauLogin = trim((string) ($member->email ?: $member->telephone));
@@ -832,6 +866,8 @@ class MembersController extends Controller
 
         $data = $request->validate([
             'statut_id' => 'required|integer',
+            'motif_suspension' => 'nullable|string|max:500',
+            'desactivation_fin' => 'nullable|date|after:now',
         ]);
 
         // Le statut doit être actif et appartenir à l'association du membre
@@ -851,14 +887,42 @@ class MembersController extends Controller
             return back()->with('error', 'Ce statut n\'est pas disponible pour ce membre.');
         }
 
-        $code = strtolower(trim((string) $statut->code_statut));
-        $ancienCode = $member->statut_code;
+        $code = AccountStatus::normalize($statut->code_statut);
+        $ancienCode = AccountStatus::normalize($member->statut_code);
+
+        $isSuspended = str_contains($code, 'suspend');
+        $isTempDisabled = $code === 'desactive' || str_contains($code, 'temporair') || str_contains($code, 'temp_');
+
+        if ($isSuspended && trim((string) ($data['motif_suspension'] ?? '')) === '') {
+            return back()->withErrors([
+                'motif_suspension' => 'Un motif est obligatoire pour suspendre un membre.',
+            ]);
+        }
+
+        if ($isTempDisabled && empty($data['desactivation_fin'])) {
+            return back()->withErrors([
+                'desactivation_fin' => 'Une date/heure de fin est obligatoire pour désactiver temporairement un membre.',
+            ]);
+        }
 
         $member->update([
             // La colonne historique n'accepte que actif / desactive.
             'statut' => in_array($code, ['actif', 'desactive'], true) ? $code : 'actif',
             'statut_id' => $statut->id,
+            // Un membre suspendu n'a JAMAIS de date de fin : il reste suspendu jusqu'à réactivation manuelle.
+            'motif_suspension' => $isSuspended ? trim((string) $data['motif_suspension']) : null,
+            'desactivation_fin' => $isTempDisabled ? $data['desactivation_fin'] : null,
+            'statut_modifie_par' => Auth::id(),
         ]);
+
+        if ($code === 'actif' && $ancienCode !== 'actif') {
+            $acteurNom = Auth::user()?->name ?? 'Un administrateur';
+            AccountStatus::notifyMemberStatusManagers(
+                $member,
+                'Statut membre passé à actif',
+                "Le statut de {$member->prenom} {$member->nom} est passé à « Actif » (modifié par {$acteurNom})."
+            );
+        }
 
         AuditLog::create([
             'association_id' => $member->association_id,
@@ -867,7 +931,12 @@ class MembersController extends Controller
             'model_type' => 'Member',
             'model_id' => $member->id,
             'anciennes_valeurs' => ['statut' => $ancienCode],
-            'nouvelles_valeurs' => ['statut' => $code, 'statut_id' => $statut->id],
+            'nouvelles_valeurs' => [
+                'statut' => $code,
+                'statut_id' => $statut->id,
+                'motif_suspension' => $member->motif_suspension,
+                'desactivation_fin' => $member->desactivation_fin?->toIso8601String(),
+            ],
             'ip_address' => $request->ip(),
         ]);
 
@@ -910,8 +979,15 @@ class MembersController extends Controller
         $cellXml = static function (string $reference, string $value): string {
             $value = htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
 
-            return '<c r="'.$reference.'" t="inlineStr"><is><t xml:space="preserve">'.$value.'</t></is></c>';
+            return '<c r="'.$reference.'" s="1" t="inlineStr"><is><t xml:space="preserve">'.$value.'</t></is></c>';
         };
+
+        $colsXml = '<cols>';
+        foreach ($columns as $idx => $_) {
+            $colNum = $idx + 1;
+            $colsXml .= '<col min="'.$colNum.'" max="'.$colNum.'" width="22" style="1" customWidth="1"/>';
+        }
+        $colsXml .= '</cols>';
 
         $rows = [];
         foreach (array_merge([$columns], $examples) as $rowIndex => $values) {
@@ -922,8 +998,24 @@ class MembersController extends Controller
             $rows[] = '<row r="'.($rowIndex + 1).'">'.implode('', $cells).'</row>';
         }
 
+        // Format texte (@ = numFmtId 49) appliqué à toutes les colonnes et cellules
+        // afin que les nouveaux ajouts (ex: +225...) restent au format texte.
+        $stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            .'<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+            .'<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+            .'<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+            .'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            .'<cellXfs count="2">'
+            .'<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            .'<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+            .'</cellXfs>'
+            .'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+            .'</styleSheet>';
+
         $sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            .$colsXml
             .'<sheetData>'.implode('', $rows).'</sheetData></worksheet>';
         $workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             .'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
@@ -949,6 +1041,7 @@ class MembersController extends Controller
                 .'<Default Extension="xml" ContentType="application/xml"/>'
                 .'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
                 .'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                .'<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
                 .'</Types>',
             '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
@@ -958,7 +1051,9 @@ class MembersController extends Controller
             'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                 .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+                .'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
                 .'</Relationships>',
+            'xl/styles.xml' => $stylesXml,
             'xl/worksheets/sheet1.xml' => $sheetXml,
         ];
 

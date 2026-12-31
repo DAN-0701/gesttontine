@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Users;
+use App\Services\ActiveMemberResolver;
 use App\Services\IdentitySpaceService;
 use App\Services\MfaChallengeService;
+use App\Services\PlatformSecuritySettingsService;
 use App\Services\TemporaryPasswordService;
 use App\Support\AccountStatus;
 use App\Support\AssociationSubscriptionReturn;
@@ -15,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -50,7 +53,7 @@ class user extends Controller
 
         $assocId = $authUser?->effectiveAssociationId();
         if ($assocId === null) {
-            $request->session()->flash('info', "Sélectionnez une association active pour gérer ses utilisateurs.");
+            $request->session()->flash('info', 'Sélectionnez une association active pour gérer ses utilisateurs.');
 
             return Inertia::render('Utilisateurs/Index', [
                 'users' => [],
@@ -243,7 +246,7 @@ class user extends Controller
                     $query->where(function ($q) use ($associationId) {
                         $q->whereNull('association_id')->orWhere('association_id', $associationId);
                     })->where('nom', 'not like', '%_plateforme')
-                      ->where('nom', 'not like', 'plateforme.%');
+                        ->where('nom', 'not like', 'plateforme.%');
                 }),
             ],
         ]);
@@ -592,6 +595,14 @@ class user extends Controller
         ]);
         $data['email'] = mb_strtolower(trim($data['email']));
 
+        $maxLoginAttempts = app(PlatformSecuritySettingsService::class)->limite('login_max_attempts');
+        $loginKey = 'login:'.sha1($data['email']).'|'.$request->ip();
+        if (RateLimiter::tooManyAttempts($loginKey, $maxLoginAttempts)) {
+            return response()->json([
+                'message' => 'Trop de tentatives de connexion. Veuillez réessayer dans une minute.',
+            ], 429);
+        }
+
         // 1. Essayer d'abord la connexion Utilisateur / Super Admin / Gestionnaire (guard 'web')
         if (Auth::guard('web')->attempt(['email' => $data['email'], 'password' => $data['password']])) {
             Auth::guard('member')->logout();
@@ -719,11 +730,15 @@ class user extends Controller
             }
 
             // Vérifier le statut du membre et l'activation de son compte
-            if (! $member || ! $memberAccount->actif || ! AccountStatus::isMemberAllowed($member)) {
+            // (si multi-associations, on laisse passer tant qu'au moins une association est active).
+            $activeMembers = app(ActiveMemberResolver::class)->availableMembers(
+                LoginIdentity::fromMemberAccount($memberAccount)
+            );
+            if (! $memberAccount->actif || ($activeMembers->isEmpty() && (! $member || ! AccountStatus::isMemberAllowed($member)))) {
                 Auth::guard('member')->logout();
 
                 return response()->json([
-                    'message' => AccountStatus::denialMessage(),
+                    'message' => $member ? AccountStatus::memberSuspendedDenialMessage($member) : AccountStatus::denialMessage(),
                 ], 403);
             }
 
@@ -770,6 +785,8 @@ class user extends Controller
                 'redirect' => $redirect,
             ]);
         }
+
+        RateLimiter::hit($loginKey, 60);
 
         return response()->json([
             'message' => 'Identifiants incorrects. Veuillez vérifier votre adresse email et votre mot de passe.',

@@ -85,11 +85,15 @@ class AbonnementController extends Controller
             ]);
         }
 
-        $gateway = PaymentGatewayManager::driver('cinetpay');
+        $defaultGateway = strtolower((string) config('services.payment.default_gateway', 'fedapay'));
+        $gateway = PaymentGatewayManager::driver($defaultGateway);
+        $currency = $defaultGateway === 'fedapay'
+            ? config('services.fedapay.currency', 'XOF')
+            : config('services.cinetpay.currency', 'XOF');
         $result = $gateway->initiatePayment([
             'transaction_id' => $reference,
             'amount' => (float) $abonnement->montant,
-            'currency' => config('services.cinetpay.currency', 'XOF'),
+            'currency' => $currency,
             'description' => "Souscription {$abonnement->nom} - GestTontine",
             'notify_url' => url('/api/abonnements/webhook'),
             'return_url' => url("/abonnements/retour?reference={$reference}"),
@@ -197,7 +201,9 @@ class AbonnementController extends Controller
         }
 
         if ($souscription->statut === 'en_attente') {
-            $check = PaymentGatewayManager::driver('cinetpay')->verifyPayment($reference);
+            $defaultGateway = strtolower((string) config('services.payment.default_gateway', 'fedapay'));
+            $verifyRef = $request->input('id') ?: $reference;
+            $check = PaymentGatewayManager::driver($defaultGateway)->verifyPayment((string) $verifyRef);
             if ($check['status'] === 'REFUSED' || ($check['status'] === 'ACCEPTED' && $this->verificationFinanciereAbonnementValide($souscription, $check))) {
                 $this->finaliserSouscription($souscription, $check['status'], $request->ip());
             }
@@ -259,12 +265,14 @@ class AbonnementController extends Controller
             return response()->json(['message' => 'Souscription introuvable'], 404);
         }
 
-        $gateway = PaymentGatewayManager::driver('cinetpay');
+        $defaultGateway = strtolower((string) config('services.payment.default_gateway', 'fedapay'));
+        $gateway = PaymentGatewayManager::driver($defaultGateway);
         if (! $gateway->verifyWebhookSignature($request)) {
             return response()->json(['message' => 'Signature invalide'], 403);
         }
 
-        $check = $gateway->verifyPayment($reference);
+        $verifyRef = $request->input('entity.id') ?? $request->input('id') ?? $reference;
+        $check = $gateway->verifyPayment((string) $verifyRef);
         if ($check['status'] === 'ACCEPTED' && ! $this->verificationFinanciereAbonnementValide($souscription, $check)) {
             return response()->json(['status' => 'rejected', 'message' => 'Montant ou devise incohérents'], 422);
         }

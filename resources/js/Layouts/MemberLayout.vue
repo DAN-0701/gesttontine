@@ -183,6 +183,27 @@
             </aside>
 
             <main class="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto min-w-0">
+                <div
+                    v-if="isDocumentUnverified"
+                    class="mb-6 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                    role="alert"
+                >
+                    <div class="flex items-start gap-3">
+                        <AlertTriangle class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                            <p class="text-sm font-bold text-amber-900">Vérification de votre pièce d’identité requise</p>
+                            <p class="text-xs text-amber-800 mt-0.5">
+                                Votre pièce d’identité n’a pas encore été vérifiée dans cette association. Vous devez finaliser la vérification de vos documents pour accéder pleinement à votre espace membre.
+                            </p>
+                        </div>
+                    </div>
+                    <Link
+                        href="/membre/profil"
+                        class="shrink-0 inline-flex items-center px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors"
+                    >
+                        Compléter ma vérification
+                    </Link>
+                </div>
                 <slot />
             </main>
         </div>
@@ -200,6 +221,11 @@ const page = usePage()
 
 const memberAssociation = computed(() => {
     return page.props.auth?.member?.association_nom || null
+})
+
+const isDocumentUnverified = computed(() => {
+    const status = page.props.auth?.member?.verification_documentaire_statut
+    return !!status && status !== 'correspondance_confirmee'
 })
 
 const navItems = [

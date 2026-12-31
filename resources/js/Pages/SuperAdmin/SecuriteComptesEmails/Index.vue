@@ -73,6 +73,51 @@
                 </div>
             </div>
 
+            <!-- Onglet 1b : Limites de tentatives -->
+            <div v-else-if="actif === 'limites'" class="bg-white rounded-2xl border border-gray-200 p-5 shadow-2xs space-y-4">
+                <div>
+                    <h2 class="text-sm font-black text-gray-900">Limites de tentatives</h2>
+                    <p class="text-[11px] text-gray-500 mt-0.5">
+                        Configurez les seuils de tentatives (connexion, mot de passe oublié, vérification et renvoi de code MFA). Les bornes sont imposées côté serveur.
+                    </p>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div
+                        v-for="(regle, cle) in definitionsLimites"
+                        :key="cle"
+                        class="border border-gray-200 rounded-xl p-4 space-y-2"
+                    >
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-bold text-gray-900">{{ regle.label }}</span>
+                            <span class="text-[10px] font-semibold text-gray-400">{{ regle.min }} – {{ regle.max }}</span>
+                        </div>
+                        <p class="text-[11px] text-gray-500 leading-snug">{{ regle.description }}</p>
+                        <div class="flex items-center gap-2">
+                            <input
+                                type="number"
+                                v-model.number="formLimites[cle]"
+                                :min="regle.min"
+                                :max="regle.max"
+                                class="w-28 px-3 py-1.5 rounded-lg border border-gray-300 text-xs text-gray-900"
+                            />
+                            <span class="text-[11px] text-gray-500">{{ regle.unite }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex justify-end">
+                    <button
+                        type="button"
+                        @click="enregistrerLimites"
+                        :disabled="formLimites.processing"
+                        class="px-4 py-2 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                        Enregistrer les limites
+                    </button>
+                </div>
+            </div>
+
             <!-- Onglet 2 : Modèles d'e-mails -->
             <div v-else-if="actif === 'modeles'" class="space-y-4">
                 <div class="bg-white rounded-2xl border border-gray-200 p-5 shadow-2xs space-y-3">
@@ -236,12 +281,15 @@ import SuperAdminLayout from '@/Layouts/SuperAdminLayout.vue'
 const props = defineProps({
     definitionsDurees: { type: Object, required: true },
     durees: { type: Object, required: true },
+    definitionsLimites: { type: Object, default: () => ({}) },
+    limites: { type: Object, default: () => ({}) },
     modeles: { type: Object, required: true },
     parametresEnvoi: { type: Object, required: true },
 })
 
 const onglets = [
     { cle: 'durees', label: 'Durées de validité' },
+    { cle: 'limites', label: 'Limites de tentatives' },
     { cle: 'modeles', label: "Modèles d'e-mails" },
     { cle: 'envoi', label: "Paramètres d'envoi" },
 ]
@@ -256,6 +304,17 @@ function enregistrerDurees() {
         payload[cle] = Number(formDurees[cle])
     }
     router.post('/super-admin/securite-comptes-emails/durees', payload, { preserveScroll: true })
+}
+
+const formLimites = reactive({ ...props.limites })
+formLimites.processing = false
+
+function enregistrerLimites() {
+    const payload = {}
+    for (const cle of Object.keys(props.definitionsLimites)) {
+        payload[cle] = Number(formLimites[cle])
+    }
+    router.post('/super-admin/securite-comptes-emails/limites', payload, { preserveScroll: true })
 }
 
 const cleModele = ref(Object.keys(props.modeles)[0] || null)

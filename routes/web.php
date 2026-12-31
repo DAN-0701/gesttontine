@@ -31,12 +31,13 @@ Route::get('/login', function () {
     return Inertia::render('Auth/Login');
 })->name('login');
 
-Route::post('/login', [user::class, 'login'])->middleware('throttle:10,1');
+Route::post('/login', [user::class, 'login']);
 Route::post('/logout', [user::class, 'logout'])->name('logout');
 Route::get('/mfa/verify', [AccountSecurityController::class, 'challenge'])->name('mfa.challenge');
+Route::post('/mfa/verify', [AccountSecurityController::class, 'verifyCode'])->name('mfa.verify');
 Route::get('/mfa/status', [AccountSecurityController::class, 'status'])->name('mfa.status');
 Route::post('/mfa/complete', [AccountSecurityController::class, 'complete'])->middleware('throttle:5,1')->name('mfa.complete');
-Route::post('/mfa/resend', [AccountSecurityController::class, 'resend'])->middleware('throttle:3,10')->name('mfa.resend');
+Route::post('/mfa/resend', [AccountSecurityController::class, 'resend'])->name('mfa.resend');
 Route::get('/mfa/decision/{token}', [AccountSecurityController::class, 'decision'])->name('mfa.decision');
 Route::post('/mfa/decision/{token}', [AccountSecurityController::class, 'decide'])->middleware('throttle:5,1')->name('mfa.decision.submit');
 
@@ -72,7 +73,6 @@ Route::middleware(['auth:web', 'association.context', 'assistance.audit'])->grou
 });
 
 Route::post('/password/forgot', [PasswordResetController::class, 'forgotPassword'])
-    ->middleware('throttle:5,1')
     ->name('password.forgot');
 Route::get('/reinitialiser-mot-de-passe/{token}', [PasswordResetController::class, 'showResetForm'])
     ->name('password.reset');
@@ -238,6 +238,7 @@ Route::prefix('super-admin')->middleware(['web', 'auth:web'])->group(function ()
 
     Route::get('/securite-comptes-emails', [PlatformSecuritySettingsController::class, 'index'])->name('superadmin.securite-comptes-emails');
     Route::post('/securite-comptes-emails/durees', [PlatformSecuritySettingsController::class, 'updateDurations'])->name('superadmin.securite.durees.update');
+    Route::post('/securite-comptes-emails/limites', [PlatformSecuritySettingsController::class, 'updateLimits'])->name('superadmin.securite.limites.update');
     Route::post('/securite-comptes-emails/modeles', [PlatformSecuritySettingsController::class, 'updateTemplate'])->name('superadmin.securite.modeles.update');
     Route::post('/securite-comptes-emails/modeles/restaurer', [PlatformSecuritySettingsController::class, 'restoreTemplate'])->name('superadmin.securite.modeles.restaurer');
     Route::post('/securite-comptes-emails/modeles/apercu', [PlatformSecuritySettingsController::class, 'previewTemplate'])->name('superadmin.securite.modeles.apercu');

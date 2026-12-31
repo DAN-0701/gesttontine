@@ -43,10 +43,12 @@ class PasswordResetController extends Controller
             'message' => 'Si cette adresse e-mail existe dans notre système, un lien de réinitialisation a été envoyé.',
         ]);
 
+        $securitySettings = app(\App\Services\PlatformSecuritySettingsService::class);
+        $maxForgot = $securitySettings->limite('password_forgot_max_attempts');
         $accountKey = 'pwd-reset-email:'.sha1($email);
         $ipKey = 'pwd-reset-ip:'.$request->ip();
 
-        if (RateLimiter::tooManyAttempts($accountKey, 3) || RateLimiter::tooManyAttempts($ipKey, 10)) {
+        if (RateLimiter::tooManyAttempts($accountKey, $maxForgot) || RateLimiter::tooManyAttempts($ipKey, max(10, $maxForgot * 2))) {
             return $genericResponse;
         }
 

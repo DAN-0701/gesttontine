@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Modules\Abonnement\Models\Abonnement;
 use Modules\Association\Models\Association;
+use Modules\Association\Models\MoyenPaiement;
 
 class PublicController extends Controller
 {
@@ -16,7 +16,7 @@ class PublicController extends Controller
     {
         $stats = [
             'associations_count' => Association::where('statut', 'en_activite')->count(),
-            'platform_version'   => '2.0',
+            'platform_version' => '2.0',
         ];
 
         $abonnements = Abonnement::where('statut', 'actif')
@@ -24,8 +24,9 @@ class PublicController extends Controller
             ->get();
 
         return Inertia::render('Landing/Index', [
-            'stats'       => $stats,
+            'stats' => $stats,
             'abonnements' => $abonnements,
+            'moyensPaiement' => MoyenPaiement::pourAbonnement(),
         ]);
     }
 }

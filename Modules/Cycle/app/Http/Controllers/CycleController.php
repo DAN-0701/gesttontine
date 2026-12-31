@@ -12,7 +12,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Modules\Abonnement\Models\AssociationAbonnement;
-use Modules\Gestionnaire\Models\Notification;
 use Modules\Association\Models\AuditLog;
 use Modules\Association\Models\CategorieMembre;
 use Modules\Association\Models\Caution;
@@ -31,6 +30,7 @@ use Modules\Cycle\Models\Cycle;
 use Modules\Cycle\Models\CycleMembers;
 use Modules\Cycle\Models\Tours;
 use Modules\Cycle\Services\TourService;
+use Modules\Gestionnaire\Models\Notification;
 use Modules\Members\Models\members;
 
 class CycleController extends Controller
@@ -644,7 +644,10 @@ class CycleController extends Controller
             ->values();
 
         if ($ids->isEmpty()) {
-            $ids = collect($this->statutsAutorisesDefaut($statuts));
+            $ids = $statuts
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->values();
         }
 
         $codes = $statuts
@@ -655,7 +658,7 @@ class CycleController extends Controller
             ->values()
             ->all();
 
-        if (empty($codes)) {
+        if (empty($codes) && $ids->isNotEmpty()) {
             $codes = [AccountStatus::ACTIF];
         }
 
@@ -669,7 +672,7 @@ class CycleController extends Controller
      */
     private function membresAvecStatutInterdit(array $memberIds, array $codesAutorises): array
     {
-        if (empty($memberIds)) {
+        if (empty($memberIds) || empty($codesAutorises)) {
             return [];
         }
 

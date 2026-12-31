@@ -99,49 +99,63 @@
 
             <!-- Tableau des membres -->
             <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-7">
-                <p v-if="search" class="text-sm text-gray-600 mb-4 font-medium">
-                    {{ displayedMembres.length }} résultat(s) pour « {{ search }} »
-                </p>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <p v-if="search" class="text-sm text-gray-600 font-medium">
+                        {{ displayedMembres.length }} résultat(s) pour « {{ search }} »
+                    </p>
+                    <div class="flex flex-wrap items-center gap-3 text-[11px] font-semibold ml-auto">
+                        <span class="inline-flex items-center gap-1.5 text-amber-800">
+                            <span class="w-2.5 h-2.5 rounded-sm bg-amber-100 border border-amber-300"></span>
+                            Pièce non vérifiée
+                        </span>
+                        <span class="inline-flex items-center gap-1.5 text-red-700">
+                            <span class="w-2.5 h-2.5 rounded-sm bg-red-100 border border-red-300"></span>
+                            Vérification échouée
+                        </span>
+                    </div>
+                </div>
 
                 <div class="overflow-x-auto">
-                    <table class="w-full text-left text-sm">
+                    <table class="w-full text-left text-xs">
                         <thead>
-                            <tr class="text-gray-500 text-xs border-b border-gray-100">
-                                <th class="pb-3 font-semibold">Membre</th>
-                                <th class="pb-3 font-semibold">Téléphone</th>
-                                <th class="pb-3 font-semibold">Email</th>
-                                <th class="pb-3 font-semibold">Catégorie</th>
-                                <th class="pb-3 font-semibold">Adhésion</th>
-                                <th class="pb-3 font-semibold">Statut</th>
-                                <th class="pb-3 font-semibold">Vérification doc.</th>
-                                <th class="pb-3 font-semibold text-right">Actions</th>
+                            <tr class="text-gray-500 text-[11px] uppercase tracking-wide border-b border-gray-100">
+                                <th class="pb-3 pr-3 font-semibold whitespace-nowrap">Membre</th>
+                                <th class="pb-3 px-3 font-semibold whitespace-nowrap">Contact</th>
+                                <th class="pb-3 px-3 font-semibold whitespace-nowrap">Catégorie</th>
+                                <th class="pb-3 px-3 font-semibold whitespace-nowrap">Adhésion</th>
+                                <th class="pb-3 px-3 font-semibold whitespace-nowrap">Statut</th>
+                                <th class="pb-3 px-3 font-semibold whitespace-nowrap">Pièce</th>
+                                <th class="pb-3 pl-3 font-semibold text-right whitespace-nowrap">Actions</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-gray-50">
+                        <tbody class="divide-y divide-gray-100">
                             <tr
                                 v-for="membre in displayedMembres"
                                 :key="membre.id"
-                                class="hover:bg-gray-50/50 transition-colors"
+                                :class="docRowClass(membre.verification_documentaire_statut)"
+                                class="transition-colors align-middle"
                             >
-                                <td class="py-3.5 font-semibold text-gray-900">
+                                <td class="py-3 pr-3 font-semibold text-gray-900 whitespace-nowrap">
                                     {{ membre.prenom }} {{ membre.nom }}
                                 </td>
-                                <td class="py-3.5 text-gray-600">{{ membre.telephone }}</td>
-                                <td class="py-3.5 text-gray-600">{{ membre.email || '—' }}</td>
-                                <td class="py-3.5">
+                                <td class="py-3 px-3 whitespace-nowrap">
+                                    <div class="text-gray-800 font-medium">{{ membre.telephone }}</div>
+                                    <div class="text-[11px] text-gray-400 truncate max-w-[180px]">{{ membre.email || '—' }}</div>
+                                </td>
+                                <td class="py-3 px-3 whitespace-nowrap">
                                     <span
                                         v-if="membre.categorie_model"
-                                        class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                        class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200"
                                     >
                                         {{ membre.categorie_model.nom }}
                                     </span>
-                                    <span v-else class="text-xs text-gray-400">—</span>
+                                    <span v-else class="text-gray-400">—</span>
                                 </td>
-                                <td class="py-3.5 text-gray-600">{{ formatDate(membre.date_adhesion) }}</td>
-                                <td class="py-3.5">
+                                <td class="py-3 px-3 text-gray-600 whitespace-nowrap">{{ formatDate(membre.date_adhesion) }}</td>
+                                <td class="py-3 px-3 whitespace-nowrap">
                                     <span
                                         :class="[
-                                            'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border',
+                                            'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border',
                                             statutStyle(membre.statut_code).badge
                                         ]"
                                     >
@@ -149,22 +163,21 @@
                                         {{ membre.statut_nom || statutLabel(membre.statut_code) }}
                                     </span>
                                 </td>
-                                <td class="py-3.5 whitespace-nowrap">
+                                <td class="py-3 px-3 whitespace-nowrap">
                                     <span
                                         :class="docBadgeClass(membre.verification_documentaire_statut)"
-                                        class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                                        class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold"
                                     >
                                         {{ docStatusLabel(membre.verification_documentaire_statut) }}
                                     </span>
                                 </td>
-                                <td class="py-3.5 text-right whitespace-nowrap">
-                                    <div class="flex items-center justify-end gap-2">
-                                        <!-- Action Détail (Demande 1) -->
+                                <td class="py-3 pl-3 text-right whitespace-nowrap">
+                                    <div class="inline-flex items-center justify-end gap-1.5 flex-nowrap">
                                         <button
                                             type="button"
                                             @click="viewDetails(membre)"
-                                            class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 transition-colors cursor-pointer"
-                                            title="Voir tous les détails"
+                                            class="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md bg-gray-100 hover:bg-gray-200 text-gray-700 transition-colors cursor-pointer"
+                                            title="Voir les détails"
                                         >
                                             <svg class="w-3.5 h-3.5 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -173,11 +186,11 @@
                                             <span>Détails</span>
                                         </button>
 
-                                        <!-- Action Modifier (réservé gestionnaire) -->
                                         <Link
                                             v-if="canEditMember"
                                             :href="`/members/${membre.id}/edit`"
-                                            class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#1B6B4A] transition-colors"
+                                            class="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md bg-emerald-50 hover:bg-emerald-100 text-[#1B6B4A] transition-colors"
+                                            title="Modifier le membre"
                                         >
                                             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -185,29 +198,27 @@
                                             <span>Modifier</span>
                                         </Link>
 
-                                        <!-- Action Raccourci : select de statut rapide (permission modifier_membre) -->
                                         <select
                                             v-if="canEditMember"
                                             :value="membre.statut_id ?? ''"
                                             @change="updateStatut(membre, $event)"
-                                            class="px-2 py-1 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] cursor-pointer"
-                                            title="Changer le statut du membre"
+                                            class="max-w-[140px] px-2 py-1 rounded-md border border-gray-200 bg-white text-[11px] font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] cursor-pointer"
+                                            title="Changer le statut"
                                         >
-                                            <option v-if="!membre.statut_id" value="" disabled>—</option>
+                                            <option v-if="!membre.statut_id" value="" disabled>Statut</option>
                                             <option v-for="s in statutsList" :key="s.id" :value="s.id">
                                                 {{ s.description_statut || s.code_statut }}
                                             </option>
                                         </select>
 
-                                        <!-- Action Raccourci : select de catégorie rapide (permission modifier_membre) -->
                                         <select
                                             v-if="canEditMember"
                                             :value="membre.categorie_membre_id ?? ''"
                                             @change="updateCategorie(membre, $event)"
-                                            class="px-2 py-1 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] cursor-pointer"
-                                            title="Changer la catégorie du membre"
+                                            class="max-w-[115px] px-2 py-1 rounded-md border border-gray-200 bg-white text-[11px] font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A] cursor-pointer"
+                                            title="Changer la catégorie"
                                         >
-                                            <option value="">Aucune catégorie</option>
+                                            <option value="">Catégorie</option>
                                             <option v-for="c in categoriesList" :key="c.id" :value="c.id">
                                                 {{ c.nom }}
                                             </option>
@@ -216,7 +227,7 @@
                                 </td>
                             </tr>
                             <tr v-if="displayedMembres.length === 0">
-                                <td colspan="8" class="py-8 text-center text-gray-400">
+                                <td colspan="7" class="py-8 text-center text-gray-400">
                                     Aucun membre trouvé.
                                 </td>
                             </tr>
@@ -296,6 +307,72 @@
                             class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
                         >
                             Fermer
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Modal Motif de suspension / Durée de désactivation temporaire -->
+            <div
+                v-if="showStatutReasonModal && statutModalTarget"
+                class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+                @click.self="cancelStatutReasonModal"
+            >
+                <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
+                    <div>
+                        <h3 class="text-base font-bold text-gray-900">
+                            {{ statutModalMode === 'suspendu' ? 'Suspendre le membre' : 'Désactivation temporaire' }}
+                        </h3>
+                        <p class="text-xs text-gray-500 mt-1">
+                            Membre : <span class="font-semibold text-gray-800">{{ statutModalTarget.prenom }} {{ statutModalTarget.nom }}</span>
+                        </p>
+                    </div>
+
+                    <div v-if="statutModalMode === 'suspendu'" class="space-y-1.5">
+                        <label class="block text-xs font-semibold text-gray-800">Motif de la suspension *</label>
+                        <textarea
+                            v-model="statutModalForm.motif_suspension"
+                            rows="3"
+                            required
+                            placeholder="Expliquez la raison de la suspension..."
+                            class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        ></textarea>
+                        <p v-if="statutModalForm.errors.motif_suspension" class="text-xs text-red-600">
+                            {{ statutModalForm.errors.motif_suspension }}
+                        </p>
+                    </div>
+
+                    <div v-else class="space-y-1.5">
+                        <label class="block text-xs font-semibold text-gray-800">Date et heure de fin de désactivation *</label>
+                        <input
+                            v-model="statutModalForm.desactivation_fin"
+                            type="datetime-local"
+                            required
+                            class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        />
+                        <p class="text-[11px] text-gray-500">
+                            Le membre et ses opérations financières seront automatiquement réactivés à cette échéance.
+                        </p>
+                        <p v-if="statutModalForm.errors.desactivation_fin" class="text-xs text-red-600">
+                            {{ statutModalForm.errors.desactivation_fin }}
+                        </p>
+                    </div>
+
+                    <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                        <button
+                            type="button"
+                            @click="cancelStatutReasonModal"
+                            class="px-4 py-2 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg cursor-pointer"
+                        >
+                            Annuler
+                        </button>
+                        <button
+                            type="button"
+                            @click="submitStatutReasonModal"
+                            :disabled="statutModalForm.processing"
+                            class="px-4 py-2 text-xs font-semibold text-white bg-[#1B6B4A] hover:bg-[#155A3E] rounded-lg disabled:opacity-50 cursor-pointer"
+                        >
+                            Confirmer
                         </button>
                     </div>
                 </div>
@@ -469,6 +546,12 @@ function docBadgeClass(status) {
     return 'bg-gray-100 text-gray-600'
 }
 
+function docRowClass(status) {
+    if (status === 'verification_echouee') return 'bg-red-50/70 hover:bg-red-50'
+    if (status !== 'correspondance_confirmee') return 'bg-amber-50/60 hover:bg-amber-50'
+    return 'hover:bg-gray-50/50'
+}
+
 const displayedMembres = computed(() => {
     if (Array.isArray(props.membres)) {
         return props.membres
@@ -501,15 +584,70 @@ function viewDetails(membre) {
 }
 
 // Changement rapide de statut depuis la liste
+const showStatutReasonModal = ref(false)
+const statutModalTarget = ref(null)
+const statutModalSelectEl = ref(null)
+const statutModalMode = ref('suspendu')
+const statutModalForm = useForm({
+    statut_id: null,
+    motif_suspension: '',
+    desactivation_fin: '',
+})
+
 function updateStatut(membre, event) {
     const statutId = Number(event.target.value)
     if (!statutId || statutId === membre.statut_id) return
 
+    const chosen = statutsList.value.find((s) => Number(s.id) === statutId)
+    const normalizedCode = (chosen?.code_statut || '').toLowerCase()
+
+    if (normalizedCode.includes('suspend')) {
+        statutModalTarget.value = membre
+        statutModalSelectEl.value = event.target
+        statutModalMode.value = 'suspendu'
+        statutModalForm.reset()
+        statutModalForm.clearErrors()
+        statutModalForm.statut_id = statutId
+        showStatutReasonModal.value = true
+        return
+    }
+
+    if (normalizedCode === 'desactive' || normalizedCode.includes('temporair') || normalizedCode.includes('temp_')) {
+        statutModalTarget.value = membre
+        statutModalSelectEl.value = event.target
+        statutModalMode.value = 'temporaire'
+        statutModalForm.reset()
+        statutModalForm.clearErrors()
+        statutModalForm.statut_id = statutId
+        showStatutReasonModal.value = true
+        return
+    }
+
     router.post(`/members/${membre.id}/statut`, { statut_id: statutId }, {
         preserveScroll: true,
         onError: () => {
-            // En cas d'erreur, on remet la valeur d'origine.
             event.target.value = membre.statut_id ?? ''
+        },
+    })
+}
+
+function cancelStatutReasonModal() {
+    if (statutModalSelectEl.value && statutModalTarget.value) {
+        statutModalSelectEl.value.value = statutModalTarget.value.statut_id ?? ''
+    }
+    showStatutReasonModal.value = false
+    statutModalTarget.value = null
+    statutModalSelectEl.value = null
+}
+
+function submitStatutReasonModal() {
+    if (!statutModalTarget.value) return
+    statutModalForm.post(`/members/${statutModalTarget.value.id}/statut`, {
+        preserveScroll: true,
+        onSuccess: () => {
+            showStatutReasonModal.value = false
+            statutModalTarget.value = null
+            statutModalSelectEl.value = null
         },
     })
 }

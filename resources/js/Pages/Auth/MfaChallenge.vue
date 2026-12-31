@@ -1,39 +1,63 @@
 <template>
     <div class="min-h-screen bg-[#F5F5F0] flex items-center justify-center p-6">
-        <div class="w-full max-w-lg bg-white rounded-2xl shadow-xl p-8 space-y-6 border border-gray-100">
+        <div class="w-full max-w-md bg-white rounded-2xl shadow-xl p-8 space-y-6 border border-gray-100">
             <div>
                 <span class="inline-block px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 mb-2">
                     Vérification de sécurité
                 </span>
-                <h1 class="text-2xl font-bold text-gray-900">Confirmez votre connexion</h1>
+                <h1 class="text-2xl font-bold text-gray-900">Saisissez votre code</h1>
                 <p class="text-sm text-gray-500 mt-2">
-                    Une demande Oui/Non a été envoyée à {{ maskedEmail }}. Répondez à cette demande depuis votre e-mail.
+                    Un code aléatoire à 6 chiffres a été envoyé à <span class="font-semibold text-gray-700">{{ maskedEmail }}</span>.
+                    Il expire dans <span class="font-semibold text-gray-700">{{ expiresInMinutes }} minutes</span>.
                 </p>
             </div>
 
-            <div v-if="page.props.flash?.success" class="p-3 rounded-lg bg-emerald-50 text-sm text-emerald-800">
+            <div v-if="page.props.flash?.success" class="p-3 rounded-lg bg-emerald-50 text-sm text-emerald-800 border border-emerald-100">
                 {{ page.props.flash.success }}
             </div>
 
-            <div
-                class="p-3 rounded-lg text-sm"
-                :class="state === 'denied' || state === 'expired' || pollingError
-                    ? 'bg-red-50 text-red-800'
-                    : 'bg-emerald-50 text-emerald-800'"
-                role="status"
-                aria-live="polite"
-            >
-                {{ statusMessage }}
+            <div v-if="isExpired" class="p-3 rounded-lg bg-amber-50 text-sm text-amber-800 border border-amber-200">
+                Ce code a expiré. Demandez un nouveau code pour continuer.
             </div>
 
-            <div class="flex items-center justify-between text-xs">
+            <form @submit.prevent="submit" class="space-y-4">
+                <div>
+                    <label for="mfa-code" class="block text-xs font-semibold text-gray-700 mb-1.5">
+                        Code de vérification (6 chiffres)
+                    </label>
+                    <input
+                        id="mfa-code"
+                        v-model="form.code"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="6"
+                        autocomplete="one-time-code"
+                        placeholder="000000"
+                        class="w-full px-4 py-3 text-center text-2xl font-bold tracking-[0.4em] rounded-xl border border-gray-300 text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1B6B4A]"
+                        required
+                    />
+                    <p v-if="form.errors.code" class="mt-1.5 text-xs font-medium text-red-600">
+                        {{ form.errors.code }}
+                    </p>
+                </div>
+
+                <button
+                    type="submit"
+                    :disabled="form.processing"
+                    class="w-full py-2.5 rounded-xl bg-[#1B6B4A] hover:bg-[#145338] text-white text-sm font-bold transition disabled:opacity-50 cursor-pointer"
+                >
+                    {{ form.processing ? 'Vérification...' : 'Vérifier et accéder au tableau de bord' }}
+                </button>
+            </form>
+
+            <div class="flex items-center justify-between text-xs pt-2 border-t border-gray-100">
                 <button
                     type="button"
                     @click="resend"
-                    :disabled="resending || finishing"
-                    class="font-semibold text-[#1B6B4A] hover:underline disabled:opacity-50"
+                    :disabled="resending"
+                    class="font-semibold text-[#1B6B4A] hover:underline disabled:opacity-50 cursor-pointer"
                 >
-                    {{ resending ? 'Envoi...' : 'Renvoyer la demande' }}
+                    {{ resending ? 'Envoi...' : 'Renvoyer un nouveau code' }}
                 </button>
                 <a href="/login" class="text-gray-500 hover:underline">Annuler et revenir à la connexion</a>
             </div>
@@ -42,92 +66,42 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { router, usePage } from '@inertiajs/vue3'
+import { ref } from 'vue'
+import { router, useForm, usePage } from '@inertiajs/vue3'
 
 defineProps({
     maskedEmail: { type: String, default: '' },
+    expiresInMinutes: { type: Number, default: 10 },
+    isExpired: { type: Boolean, default: false },
 })
 
 const page = usePage()
-const state = ref('pending')
-const pollingError = ref('')
 const resending = ref(false)
-const finishing = ref(false)
-let pollTimer
-let polling = false
 
-const statusMessage = computed(() => {
-    if (pollingError.value) return pollingError.value
-    if (state.value === 'approved') return 'Connexion approuvée. Ouverture de votre session...'
-    if (state.value === 'denied') return 'Vous avez refusé cette connexion. Votre session ne sera pas ouverte.'
-    if (state.value === 'expired') return 'Cette demande a expiré. Recommencez la connexion.'
-    return 'En attente de votre réponse dans l’e-mail. La demande expire dans 10 minutes.'
+const form = useForm({
+    code: '',
 })
 
-async function checkStatus() {
-    if (polling || finishing.value || state.value !== 'pending') return
-    polling = true
-
-    try {
-        const response = await fetch('/mfa/status', {
-            headers: { Accept: 'application/json' },
-            credentials: 'same-origin',
-        })
-
-        if (!response.ok) {
-            throw new Error('Impossible de vérifier la réponse pour le moment. La vérification va réessayer.')
-        }
-
-        const data = await response.json()
-        state.value = data.status
-        pollingError.value = ''
-
-        if (state.value === 'authenticated') {
-            window.location.href = data.redirect
-            return
-        }
-
-        if (state.value === 'denied') {
-            window.location.href = '/login?mfa=denied'
-            return
-        }
-
-        if (state.value === 'approved') {
-            finishing.value = true
-            router.post('/mfa/complete', {}, {
-                onError: () => {
-                    pollingError.value = 'La connexion n’a pas pu être finalisée. Recommencez depuis la page de connexion.'
-                    finishing.value = false
-                },
-            })
-        }
-    } catch (error) {
-        pollingError.value = error.message || 'Impossible de vérifier la réponse pour le moment.'
-    } finally {
-        polling = false
-    }
+function submit() {
+    form.code = form.code.replace(/\D/g, '').slice(0, 6)
+    form.post('/mfa/verify', {
+        preserveScroll: true,
+    })
 }
 
 function resend() {
     resending.value = true
-    state.value = 'pending'
-    pollingError.value = ''
+    form.clearErrors()
     router.post('/mfa/resend', {}, {
         preserveScroll: true,
         onFinish: () => {
             resending.value = false
-            checkStatus()
+        },
+        onError: (errors) => {
+            if (errors.code) {
+                form.setError('code', errors.code)
+            }
         },
     })
 }
-
-onMounted(() => {
-    checkStatus()
-    pollTimer = window.setInterval(checkStatus, 3000)
-})
-
-onUnmounted(() => {
-    window.clearInterval(pollTimer)
-})
 </script>

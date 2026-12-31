@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Users;
 use App\Services\ActiveMemberResolver;
 use App\Services\IdentitySpaceService;
+use App\Support\AccountStatus;
 use App\Support\DateFr;
 use App\Support\LoginIdentity;
 use App\Support\MemberPhone;
@@ -626,6 +627,10 @@ class MembrePortalController extends Controller
         $member = $this->getAuthMember();
         if (! $member) {
             return redirect()->route('login');
+        }
+
+        if ($blockMsg = AccountStatus::memberFinancialBlockMessage($member)) {
+            return back()->with('error', $blockMsg);
         }
 
         $validated = $request->validate([

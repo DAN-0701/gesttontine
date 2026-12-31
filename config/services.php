@@ -35,6 +35,23 @@ return [
         ],
     ],
 
+    'payment' => [
+        'default_gateway' => env('PAYMENT_DEFAULT_GATEWAY', 'fedapay'),
+    ],
+
+    'fedapay' => [
+        'secret_key' => env('FEDAPAY_SECRET_KEY'),
+        'public_key' => env('FEDAPAY_PUBLIC_KEY'),
+        'webhook_secret' => env('FEDAPAY_WEBHOOK_SECRET'),
+        'environment' => env('FEDAPAY_ENVIRONMENT', 'sandbox'),
+        'base_url' => env('FEDAPAY_BASE_URL'),
+        'currency' => env('FEDAPAY_CURRENCY', 'XOF'),
+        'allow_simulation' => (bool) env(
+            'FEDAPAY_ALLOW_SIMULATION',
+            in_array(env('APP_ENV', 'production'), ['local', 'testing'], true)
+        ),
+    ],
+
     'cinetpay' => [
         'apikey' => env('CINETPAY_API_KEY'),
         'site_id' => env('CINETPAY_SITE_ID'),

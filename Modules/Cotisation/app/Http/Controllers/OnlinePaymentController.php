@@ -4,9 +4,11 @@ namespace Modules\Cotisation\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Services\ActiveMemberResolver;
+use App\Support\AccountStatus;
 use App\Support\LoginIdentity;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Modules\Association\Models\AuditLog;
@@ -38,6 +40,10 @@ class OnlinePaymentController extends Controller
             return response()->json(['message' => 'Membre introuvable ou non rattaché.'], 403);
         }
 
+        if ($blockMsg = AccountStatus::memberFinancialBlockMessage($member)) {
+            return response()->json(['message' => $blockMsg], 403);
+        }
+
         $validated = $request->validate([
             'cycle_id' => 'required|exists:cycles,id',
             'moyen_paiement_id' => 'required|exists:moyens_paiement,id',
@@ -60,10 +66,11 @@ class OnlinePaymentController extends Controller
             return response()->json(['message' => 'Accès non autorisé à ce cycle.'], 403);
         }
 
+        $defaultGateway = strtolower((string) config('services.payment.default_gateway', 'fedapay'));
         $moyensAutorises = MoyenPaiement::actifsPourAssociation($associationIdCheck, 'en_ligne');
         $moyen = $moyensAutorises->firstWhere('id', (int) $validated['moyen_paiement_id']);
-        if (! $moyen || ($moyen->fournisseur && $moyen->fournisseur !== 'cinetpay')) {
-            return response()->json(['message' => 'Veuillez sélectionner un moyen de paiement en ligne actif pour cette association et compatible CinetPay.'], 422);
+        if (! $moyen || ($moyen->fournisseur && ! in_array(strtolower($moyen->fournisseur), ['fedapay', 'cinetpay'], true))) {
+            return response()->json(['message' => 'Veuillez sélectionner un moyen de paiement en ligne actif pour cette association.'], 422);
         }
 
         if (! empty($validated['tour_ids'])) {
@@ -178,7 +185,7 @@ class OnlinePaymentController extends Controller
         $transaction = TransactionEnLigne::create([
             'association_id' => $associationId,
             'transaction_id' => $transactionId,
-            'gateway' => 'cinetpay',
+            'gateway' => $defaultGateway,
             'moyen_paiement_id' => $moyen->id,
             'member_id' => $member->id,
             'cycle_id' => $cycle->id,
@@ -193,7 +200,7 @@ class OnlinePaymentController extends Controller
             ],
         ]);
 
-        $gateway = PaymentGatewayManager::driver('cinetpay');
+        $gateway = PaymentGatewayManager::driver($defaultGateway);
         $result = $gateway->initiatePayment([
             'transaction_id' => $transactionId,
             'amount' => $montantTotal,
@@ -291,7 +298,10 @@ class OnlinePaymentController extends Controller
         }
 
         if ($transaction->statut === 'en_attente') {
-            $check = PaymentGatewayManager::driver($transaction->gateway)->verifyPayment($transactionId);
+            $verifyRef = $transaction->gateway === 'fedapay'
+                ? ($transaction->payment_token ?: $transactionId)
+                : $transactionId;
+            $check = PaymentGatewayManager::driver($transaction->gateway)->verifyPayment($verifyRef);
             if ($check['status'] === 'ACCEPTED' || $check['status'] === 'REFUSED') {
                 $this->finaliserTransaction($transaction, $check['status'], $check['raw'], $check);
             }
@@ -332,7 +342,10 @@ class OnlinePaymentController extends Controller
             return response()->json(['message' => 'Signature invalide'], 403);
         }
 
-        $check = $gateway->verifyPayment($transactionId);
+        $verifyRef = $transaction->gateway === 'fedapay'
+            ? ($transaction->payment_token ?: $transactionId)
+            : $transactionId;
+        $check = $gateway->verifyPayment($verifyRef);
         $this->finaliserTransaction($transaction, $check['status'], $check['raw'], $check);
 
         return response()->json(['status' => 'ok', 'transaction_status' => $transaction->fresh()->statut]);
@@ -391,7 +404,7 @@ class OnlinePaymentController extends Controller
                 || $confirmedCurrency === ''
                 || $confirmedCurrency !== $expectedCurrency
             ) {
-                \Illuminate\Support\Facades\Log::warning('Transaction en ligne rejetée : montant ou devise incohérents', [
+                Log::warning('Transaction en ligne rejetée : montant ou devise incohérents', [
                     'transaction_id' => $transaction->transaction_id,
                     'expected_amount' => $expectedAmount,
                     'confirmed_amount' => $confirmedAmount,

@@ -62,8 +62,19 @@ class AssociationRegistrationController extends Controller
             return $this->showAbonnement();
         }
 
+        $moyensPaiement = MoyenPaiement::actifsPourAssociation(null)
+            ->map(fn (MoyenPaiement $m) => [
+                'id' => $m->id,
+                'code_paiement' => $m->code_paiement,
+                'nom_paiement' => $m->nom_paiement,
+                'description' => $m->description,
+                'type_paiement' => $m->type_paiement,
+            ])
+            ->values();
+
         return Inertia::render('Landing/CreerAssociationStep1', [
             'clePrefill' => (string) $request->query('cle', ''),
+            'moyensPaiement' => $moyensPaiement,
         ]);
     }
 
@@ -76,6 +87,8 @@ class AssociationRegistrationController extends Controller
             'nom' => 'required|string|max:255',
             'cle_acces' => 'required|string',
             'adresse' => 'nullable|string|max:255',
+            'moyens_paiement' => 'nullable|array',
+            'moyens_paiement.*' => 'integer|exists:moyens_paiement,id',
             'moyen_paiement' => 'nullable|string|max:255',
         ], [
             'nom.required' => 'Le nom de l\'association est obligatoire.',
@@ -93,13 +106,24 @@ class AssociationRegistrationController extends Controller
             return back()->withErrors(['cle_acces' => 'Cette clé d\'accès a déjà été utilisée ou a été révoquée.']);
         }
 
+        $moyensChoisis = collect();
+        if (! empty($validated['moyens_paiement'])) {
+            $moyensChoisis = MoyenPaiement::actifsPourAssociation(null)
+                ->whereIn('id', array_map('intval', $validated['moyens_paiement']))
+                ->values();
+        }
+
+        $moyenPaiementLibelle = $moyensChoisis->isNotEmpty()
+            ? mb_substr($moyensChoisis->pluck('nom_paiement')->implode(', '), 0, 255)
+            : ($validated['moyen_paiement'] ?? null);
+
         DB::beginTransaction();
         try {
             // Créer l'association avec statut 'en_activite'
             $association = Association::create([
                 'nom' => $validated['nom'],
                 'adresse' => $validated['adresse'] ?? null,
-                'moyen_paiement' => $validated['moyen_paiement'] ?? null,
+                'moyen_paiement' => $moyenPaiementLibelle,
                 'statut' => 'en_activite',
             ]);
 
@@ -131,7 +155,12 @@ class AssociationRegistrationController extends Controller
             $this->seedDefaultAssociationData($association->id);
 
             // Activer uniquement le(s) moyen(s) de paiement choisi(s) comme principal, et désactiver les autres.
-            $this->syncInitialPaymentMethods($association->id, $validated['moyen_paiement'] ?? null);
+            $this->syncInitialPaymentMethods(
+                $association->id,
+                $moyensChoisis->isNotEmpty()
+                    ? $moyensChoisis->pluck('id')->all()
+                    : ($validated['moyen_paiement'] ?? null)
+            );
 
             // Notification création association
             Notification::create([
@@ -192,15 +221,8 @@ class AssociationRegistrationController extends Controller
     {
         $this->assertRegistrationSession($request, $association);
 
-        $adminRole = Role::premierRoleAssociation();
-
         return Inertia::render('Landing/CreerAssociationStep2', [
             'association' => $association,
-            'adminRole' => $adminRole ? [
-                'id' => $adminRole->id,
-                'nom' => $adminRole->nom,
-                'description' => $adminRole->description,
-            ] : null,
         ]);
     }
 
@@ -393,8 +415,40 @@ class AssociationRegistrationController extends Controller
         }
     }
 
-    public function syncInitialPaymentMethods(int $associationId, ?string $moyenPrincipal): void
+    public function syncInitialPaymentMethods(int $associationId, string|array|null $moyenPrincipal): void
     {
+        $moyensGlobaux = MoyenPaiement::where('plateforme_seulement', false)
+            ->where(function ($q) {
+                $q->where('est_global', true)->orWhereNull('association_id');
+            })
+            ->get();
+
+        if (is_array($moyenPrincipal)) {
+            $matchedIds = $moyensGlobaux
+                ->whereIn('id', array_map('intval', $moyenPrincipal))
+                ->pluck('id')
+                ->all();
+
+            if ($matchedIds === []) {
+                return;
+            }
+
+            foreach ($moyensGlobaux as $m) {
+                $estActif = $m->statut === 'actif' && in_array($m->id, $matchedIds, true);
+                AssociationMoyenPaiement::updateOrCreate(
+                    [
+                        'association_id' => $associationId,
+                        'moyen_paiement_id' => $m->id,
+                    ],
+                    [
+                        'statut' => $estActif ? 'actif' : 'inactif',
+                    ]
+                );
+            }
+
+            return;
+        }
+
         $choix = mb_strtolower(trim((string) $moyenPrincipal));
         if ($choix === '') {
             return;
@@ -408,10 +462,6 @@ class AssociationRegistrationController extends Controller
         } elseif (str_contains($choix, 'virement')) {
             $codesActifs = ['VIREMENT_BANCAIRE'];
         }
-
-        $moyensGlobaux = MoyenPaiement::where(function ($q) {
-            $q->where('est_global', true)->orWhereNull('association_id');
-        })->get();
 
         $matchedIds = $moyensGlobaux->filter(function (MoyenPaiement $m) use ($codesActifs, $choix) {
             if ($codesActifs !== [] && in_array(strtoupper((string) $m->code_paiement), $codesActifs, true)) {

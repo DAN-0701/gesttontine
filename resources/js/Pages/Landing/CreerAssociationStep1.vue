@@ -87,20 +87,35 @@
                         />
                     </div>
 
-                    <!-- Moyen de paiement habituel -->
+                    <!-- Moyens de paiement habituels -->
                     <div>
                         <label class="block text-sm font-bold text-gray-900 mb-1">
-                            Moyen de paiement principal (facultatif)
+                            Moyens de paiement acceptés (facultatif)
                         </label>
-                        <select
-                            v-model="form.moyen_paiement"
-                            class="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm focus:ring-2 focus:ring-[#1B6B4A] focus:border-transparent bg-white"
-                        >
-                            <option value="">Sélectionner un moyen de paiement</option>
-                            <option value="Mobile Money (Wave, Orange, MTN)">Mobile Money (Wave, Orange, MTN)</option>
-                            <option value="Espèces">Espèces en main propre</option>
-                            <option value="Virement bancaire">Virement bancaire</option>
-                        </select>
+                        <p class="text-xs text-gray-500 mb-2">Vous pouvez en sélectionner plusieurs.</p>
+                        <div v-if="moyensPaiement.length" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <label
+                                v-for="moyen in moyensPaiement"
+                                :key="moyen.id"
+                                class="flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors"
+                                :class="form.moyens_paiement.includes(moyen.id)
+                                    ? 'border-[#1B6B4A] bg-[#1B6B4A]/5'
+                                    : 'border-gray-300 bg-white hover:border-gray-400'"
+                            >
+                                <input
+                                    v-model="form.moyens_paiement"
+                                    type="checkbox"
+                                    :value="moyen.id"
+                                    class="mt-0.5 h-4 w-4 rounded border-gray-300 text-[#1B6B4A] focus:ring-[#1B6B4A]"
+                                />
+                                <span class="min-w-0">
+                                    <span class="block text-sm font-semibold text-gray-900">{{ moyen.nom_paiement }}</span>
+                                    <span v-if="moyen.description" class="block text-xs text-gray-500 mt-0.5">{{ moyen.description }}</span>
+                                </span>
+                            </label>
+                        </div>
+                        <p v-else class="text-sm text-gray-500">Aucun moyen de paiement disponible pour le moment.</p>
+                        <p v-if="form.errors.moyens_paiement" class="text-xs text-red-600 mt-1 font-semibold">{{ form.errors.moyens_paiement }}</p>
                     </div>
 
                     <!-- Actions -->
@@ -133,13 +148,17 @@ const props = defineProps({
         type: String,
         default: '',
     },
+    moyensPaiement: {
+        type: Array,
+        default: () => [],
+    },
 })
 
 const form = useForm({
     cle_acces: props.clePrefill || '',
     nom: '',
     adresse: '',
-    moyen_paiement: '',
+    moyens_paiement: [],
 })
 
 function submit() {

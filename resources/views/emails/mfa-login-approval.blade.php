@@ -1,21 +1,15 @@
 <x-mail::message>
-# Confirmation de connexion
+# Code de vérification
 
-Une connexion au compte **{{ $accountName }} ({{ $accountEmail }})** vient d’être demandée.
+Bonjour **{{ $accountName }}**,
 
-- Adresse IP : {{ $ipAddress }}
-- Navigateur / appareil : {{ $userAgent }}
-- Date et heure : {{ $requestedAt }}
+Voici votre code de double authentification pour vous connecter à votre compte **{{ $accountEmail }}** :
 
-Est-ce vous qui avez demandé cette connexion ?
+<x-mail::panel>
+# {{ $code }}
+</x-mail::panel>
 
-<x-mail::button :url="$approveUrl" color="success">
-Oui, c’est moi
-</x-mail::button>
+Ce code est valable pendant **{{ $expiresInMinutes }} minutes**. Ne le partagez avec personne.
 
-<x-mail::button :url="$denyUrl" color="error">
-Non, ce n’est pas moi
-</x-mail::button>
-
-Cette demande expire dans 10 minutes. Si vous ne l’avez pas initiée, choisissez « Non ».
+Si vous n’êtes pas à l’origine de cette connexion, ignorez cet e-mail et modifiez votre mot de passe.
 </x-mail::message>

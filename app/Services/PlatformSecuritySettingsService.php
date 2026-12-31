@@ -15,15 +15,53 @@ class PlatformSecuritySettingsService
 {
     public const PREFIXE_DUREE = 'securite.duree.';
 
+    public const PREFIXE_LIMITE = 'securite.limite.';
+
     public const PREFIXE_MODELE = 'securite.modele.';
 
     public const CLE_ENVOI_ACTIF = 'securite.envoi_email_actif';
 
     /** @var array<string, array{label: string, description: string, unite: string, defaut: int, min: int, max: int}> */
+    public const LIMITES = [
+        'login_max_attempts' => [
+            'label' => 'Tentatives de connexion',
+            'description' => 'Nombre maximal de tentatives de connexion par minute avant blocage temporaire.',
+            'unite' => 'tentatives / min',
+            'defaut' => 10,
+            'min' => 3,
+            'max' => 30,
+        ],
+        'password_forgot_max_attempts' => [
+            'label' => 'Demandes de réinitialisation mot de passe',
+            'description' => 'Nombre maximal de demandes de mot de passe oublié par compte et par fenêtre de 15 minutes.',
+            'unite' => 'demandes / 15 min',
+            'defaut' => 3,
+            'min' => 1,
+            'max' => 15,
+        ],
+        'mfa_verify_max_attempts' => [
+            'label' => 'Saisies du code MFA',
+            'description' => 'Nombre maximal d’essais de saisie du code de double authentification par session et par 10 minutes.',
+            'unite' => 'essais / 10 min',
+            'defaut' => 5,
+            'min' => 3,
+            'max' => 15,
+        ],
+        'mfa_resend_max_attempts' => [
+            'label' => 'Renvois de code MFA',
+            'description' => 'Nombre maximal de demandes de nouveau code MFA par 10 minutes.',
+            'unite' => 'renvois / 10 min',
+            'defaut' => 3,
+            'min' => 1,
+            'max' => 10,
+        ],
+    ];
+
+    /** @var array<string, array{label: string, description: string, unite: string, defaut: int, min: int, max: int}> */
     public const DUREES = [
         'mfa_challenge_ttl_minutes' => [
-            'label' => 'Validation MFA (connexion)',
-            'description' => 'Duree de validite du lien d\'approbation par e-mail pour la double authentification.',
+            'label' => 'Code MFA (double authentification)',
+            'description' => 'Durée de validité du code aléatoire envoyé par e-mail pour la double authentification.',
             'unite' => 'minutes',
             'defaut' => 10,
             'min' => 2,
@@ -58,10 +96,10 @@ class PlatformSecuritySettingsService
     /** @var array<string, array{label: string, variables: list<string>, sujet_defaut: string, corps_defaut: string}> */
     public const MODELES = [
         'mfa_login_approval' => [
-            'label' => 'Approbation de connexion MFA',
-            'variables' => ['nom', 'email', 'ip', 'date', 'url_approbation', 'url_refus'],
-            'sujet_defaut' => 'Confirmez votre tentative de connexion - Tontine',
-            'corps_defaut' => "Bonjour {{nom}},\n\nUne tentative de connexion a ete effectuee sur votre compte {{email}} le {{date}} depuis l'adresse IP {{ip}}.\n\nApprouver : {{url_approbation}}\nRefuser : {{url_refus}}\n\nSi vous n'etes pas a l'origine de cette connexion, refusez-la et modifiez votre mot de passe.",
+            'label' => 'Code de double authentification MFA',
+            'variables' => ['nom', 'email', 'code', 'duree_minutes', 'ip', 'date'],
+            'sujet_defaut' => 'Votre code de vérification - GestTontine',
+            'corps_defaut' => "Bonjour {{nom}},\n\nVotre code de double authentification pour le compte {{email}} est : {{code}}\n\nCe code expire dans {{duree_minutes}} minutes.\n\nSi vous n'êtes pas à l'origine de cette connexion, ignorez cet e-mail et modifiez votre mot de passe.",
         ],
         'temporary_password' => [
             'label' => 'Mot de passe temporaire',
@@ -113,6 +151,47 @@ class PlatformSecuritySettingsService
         $resultat = [];
         foreach (array_keys(self::DUREES) as $cle) {
             $resultat[$cle] = $this->duree($cle);
+        }
+
+        return $resultat;
+    }
+
+    public function limite(string $cle): int
+    {
+        $regle = self::LIMITES[$cle] ?? null;
+        if ($regle === null) {
+            throw new \InvalidArgumentException("Limite inconnue : {$cle}");
+        }
+
+        $brut = ParametrePlateforme::valeur(self::PREFIXE_LIMITE.$cle, $regle['defaut']);
+
+        return $this->bornerLimite($cle, (int) $brut);
+    }
+
+    public function bornerLimite(string $cle, int $valeur): int
+    {
+        $regle = self::LIMITES[$cle] ?? null;
+        if ($regle === null) {
+            throw new \InvalidArgumentException("Limite inconnue : {$cle}");
+        }
+
+        return max($regle['min'], min($regle['max'], $valeur));
+    }
+
+    public function definirLimite(string $cle, int $valeur): int
+    {
+        $normalisee = $this->bornerLimite($cle, $valeur);
+        ParametrePlateforme::definir(self::PREFIXE_LIMITE.$cle, $normalisee);
+
+        return $normalisee;
+    }
+
+    /** @return array<string, int> */
+    public function toutesLesLimites(): array
+    {
+        $resultat = [];
+        foreach (array_keys(self::LIMITES) as $cle) {
+            $resultat[$cle] = $this->limite($cle);
         }
 
         return $resultat;

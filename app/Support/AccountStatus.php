@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\Association\Models\StatutMembre;
 use Modules\Association\Models\StatutUser;
+use Modules\Gestionnaire\Models\Notification;
 use Modules\Members\Models\members;
 
 /**
@@ -112,9 +113,138 @@ class AccountStatus
         }
     }
 
+    public static function isMemberTemporarilyDisabled(members $member): bool
+    {
+        $code = self::memberCode($member);
+
+        return $code === 'desactive' || str_contains($code, 'temporair') || str_contains($code, 'temp_');
+    }
+
+    public static function isMemberSuspended(members $member): bool
+    {
+        return str_contains(self::memberCode($member), 'suspend');
+    }
+
+    /**
+     * Réactive automatiquement un membre dont la période de désactivation
+     * temporaire a expiré, et notifie les utilisateurs habilités.
+     */
+    public static function checkAndAutoReactivateMember(members $member): bool
+    {
+        if (! self::isMemberTemporarilyDisabled($member) || ! $member->desactivation_fin) {
+            return false;
+        }
+
+        if ($member->desactivation_fin->isFuture()) {
+            return false;
+        }
+
+        $actifStatut = StatutMembre::withoutGlobalScopes()
+            ->where('code_statut', self::ACTIF)
+            ->where('actif', true)
+            ->where(function ($q) use ($member) {
+                $q->whereNull('association_id');
+                if ($member->association_id !== null) {
+                    $q->orWhere('association_id', $member->association_id);
+                }
+            })
+            ->orderByRaw('association_id IS NULL')
+            ->first();
+
+        $member->forceFill([
+            'statut' => 'actif',
+            'statut_id' => $actifStatut?->id ?? $member->statut_id,
+            'motif_suspension' => null,
+            'desactivation_fin' => null,
+            'statut_modifie_par' => null,
+        ])->save();
+
+        self::notifyMemberStatusManagers(
+            $member,
+            'Membre réactivé automatiquement',
+            "La période de désactivation temporaire de {$member->prenom} {$member->nom} est terminée. Son compte est redevenu actif automatiquement."
+        );
+
+        return true;
+    }
+
     public static function isMemberAllowed(members $member): bool
     {
+        self::checkAndAutoReactivateMember($member);
+
         return self::memberCode($member) === self::ACTIF;
+    }
+
+    /**
+     * Retourne un message d'erreur si les opérations financières du membre
+     * doivent être bloquées (suspendu ou temporairement désactivé), sinon null.
+     */
+    public static function memberFinancialBlockMessage(members $member): ?string
+    {
+        self::checkAndAutoReactivateMember($member);
+
+        if (self::isMemberSuspended($member)) {
+            $motif = $member->motif_suspension ? " Motif : {$member->motif_suspension}." : '';
+
+            return "Opérations financières bloquées : le membre {$member->prenom} {$member->nom} est actuellement suspendu.{$motif}";
+        }
+
+        if (self::isMemberTemporarilyDisabled($member)) {
+            $fin = $member->desactivation_fin ? ' jusqu’au '.$member->desactivation_fin->format('d/m/Y à H:i') : '';
+
+            return "Opérations financières bloquées : le membre {$member->prenom} {$member->nom} est temporairement désactivé{$fin}.";
+        }
+
+        return null;
+    }
+
+    /**
+     * Notifie tous les utilisateurs de l'association habilités à modifier
+     * le statut des membres.
+     */
+    public static function notifyMemberStatusManagers(members $member, string $titre, string $message): void
+    {
+        if (! $member->association_id) {
+            return;
+        }
+
+        $users = Users::withoutGlobalScopes()
+            ->where('association_id', $member->association_id)
+            ->get();
+
+        foreach ($users as $user) {
+            $canManage = $user->isGestionnaire()
+                || $user->hasPermission('modifier_membre')
+                || $user->hasPermission('voir_membres');
+
+            if ($canManage) {
+                Notification::create([
+                    'association_id' => $member->association_id,
+                    'user_id' => $user->id,
+                    'type' => 'statut_membre',
+                    'titre' => $titre,
+                    'message' => $message,
+                    'lue' => false,
+                ]);
+            }
+        }
+    }
+
+    public static function memberSuspendedDenialMessage(members $member): string
+    {
+        if (self::isMemberSuspended($member)) {
+            $motif = $member->motif_suspension ? " Motif : {$member->motif_suspension}." : '';
+
+            return "Votre compte membre est suspendu dans cette association.{$motif} Veuillez contacter le gestionnaire pour demander sa réactivation.";
+        }
+
+        if (self::isMemberTemporarilyDisabled($member)) {
+            $fin = $member->desactivation_fin ? ' jusqu’au '.$member->desactivation_fin->format('d/m/Y à H:i') : '';
+
+            return "Votre compte membre est temporairement désactivé dans cette association{$fin}.";
+        }
+
+        return self::denialMessage();
     }
 
     /**

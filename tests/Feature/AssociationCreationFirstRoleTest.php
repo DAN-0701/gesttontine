@@ -66,8 +66,7 @@ class AssociationCreationFirstRoleTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Landing/CreerAssociationStep2')
-                ->where('adminRole.id', $gestionnaire->id)
-                ->where('adminRole.nom', 'gestionnaire'));
+                ->missing('adminRole'));
 
         Notification::fake();
         $this->withSession($registrationSession)

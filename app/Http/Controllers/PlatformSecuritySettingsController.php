@@ -52,9 +52,31 @@ class PlatformSecuritySettingsController extends Controller
         return Inertia::render('SuperAdmin/SecuriteComptesEmails/Index', [
             'definitionsDurees' => PlatformSecuritySettingsService::DUREES,
             'durees' => $this->settings->toutesLesDurees(),
+            'definitionsLimites' => PlatformSecuritySettingsService::LIMITES,
+            'limites' => $this->settings->toutesLesLimites(),
             'modeles' => $this->settings->tousLesModeles(),
             'parametresEnvoi' => $this->settings->parametresEnvoi(),
         ]);
+    }
+
+    public function updateLimits(Request $request): RedirectResponse
+    {
+        $this->authorizeSuperAdmin($request);
+
+        $validation = [];
+        foreach (array_keys(PlatformSecuritySettingsService::LIMITES) as $cle) {
+            $validation[$cle] = ['sometimes', 'required', 'integer'];
+        }
+        $validated = $request->validate($validation);
+
+        $appliquees = [];
+        foreach ($validated as $cle => $valeur) {
+            $appliquees[$cle] = $this->settings->definirLimite($cle, (int) $valeur);
+        }
+
+        $this->journaliser($request, 'securite.limites.mise_a_jour', $appliquees);
+
+        return back()->with('success', 'Limites de tentatives mises à jour.');
     }
 
     public function updateDurations(Request $request): RedirectResponse
@@ -180,10 +202,10 @@ class PlatformSecuritySettingsController extends Controller
             'mfa_login_approval' => [
                 'nom' => 'Utilisateur Exemple',
                 'email' => 'utilisateur@exemple.test',
+                'code' => '482913',
+                'duree_minutes' => '10',
                 'ip' => '192.0.2.10',
-                'date' => '25/12/2026 09:00',
-                'url_approbation' => url('/mfa/decision/exemple/approved'),
-                'url_refus' => url('/mfa/decision/exemple/denied'),
+                'date' => '31/12/2026 09:00',
             ],
             'temporary_password' => [
                 'nom' => 'Utilisateur Exemple',

@@ -88,6 +88,7 @@ class HandleInertiaRequests extends Middleware
                 'adresse' => $activeMember->adresse,
                 'association_id' => $activeMember->association_id,
                 'association_nom' => $activeMember->association?->nom,
+                'verification_documentaire_statut' => $activeMember->verification_documentaire_statut,
                 'role' => 'membre',
             ] : null;
         } elseif ($user) {
@@ -125,6 +126,7 @@ class HandleInertiaRequests extends Middleware
                 'adresse' => $activeMember ? $activeMember->adresse : '',
                 'association_id' => $activeMember?->association_id,
                 'association_nom' => $activeMember?->association?->nom,
+                'verification_documentaire_statut' => $activeMember?->verification_documentaire_statut,
                 'role' => 'membre',
             ];
         }

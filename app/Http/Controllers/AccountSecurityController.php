@@ -6,6 +6,7 @@ use App\Models\MfaLoginChallenge;
 use App\Models\Users;
 use App\Services\IdentitySpaceService;
 use App\Services\MfaChallengeService;
+use App\Services\PlatformSecuritySettingsService;
 use App\Support\AccountStatus;
 use App\Support\AssociationSubscriptionReturn;
 use App\Support\LoginIdentity;
@@ -13,6 +14,8 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
@@ -55,7 +58,120 @@ class AccountSecurityController extends Controller
 
         return Inertia::render('Auth/MfaChallenge', [
             'maskedEmail' => $pending['masked_email'] ?? '',
+            'expiresInMinutes' => (int) ($pending['expires_in_minutes'] ?? app(PlatformSecuritySettingsService::class)->duree('mfa_challenge_ttl_minutes')),
+            'isExpired' => $challenge->expires_at->isPast(),
         ]);
+    }
+
+    public function verifyCode(
+        Request $request,
+        AssociationSubscriptionAccessService $subscriptionAccess,
+        PlatformSecuritySettingsService $securitySettings
+    ): RedirectResponse {
+        $pending = $request->session()->get('mfa.pending');
+        if (! is_array($pending) || ! in_array($pending['guard'] ?? null, ['web', 'member'], true)) {
+            return redirect()->route('login')->with('error', 'Session de vérification expirée. Veuillez vous reconnecter.');
+        }
+
+        $maxAttempts = $securitySettings->limite('mfa_verify_max_attempts');
+        $limiterKey = 'mfa-verify:'.($pending['challenge_id'] ?? $request->session()->getId());
+        if (RateLimiter::tooManyAttempts($limiterKey, $maxAttempts)) {
+            return back()->withErrors([
+                'code' => 'Trop de tentatives incorrectes. Veuillez demander un nouveau code ou réessayer plus tard.',
+            ]);
+        }
+
+        $validated = $request->validate([
+            'code' => ['required', 'string', 'regex:/^\d{6}$/'],
+        ], [
+            'code.required' => 'Veuillez saisir le code de vérification.',
+            'code.regex' => 'Le code doit contenir exactement 6 chiffres.',
+        ]);
+
+        $code = trim($validated['code']);
+        $account = null;
+        $failureReason = null;
+
+        DB::transaction(function () use ($pending, $code, $subscriptionAccess, &$account, &$failureReason) {
+            $challenge = $this->pendingChallenge($pending, lock: true);
+            if (! $challenge || $challenge->consumed_at || $challenge->decision === 'cancelled') {
+                $failureReason = 'Ce code n’est plus valide. Demandez un nouveau code.';
+
+                return;
+            }
+
+            if ($challenge->expires_at->isPast()) {
+                $failureReason = 'Ce code a expiré. Cliquez sur « Renvoyer un nouveau code ».';
+
+                return;
+            }
+
+            $candidate = $this->accountForPending($pending);
+            if (! $candidate || ! $this->accountCanLogin($candidate, $subscriptionAccess)) {
+                $failureReason = 'Ce compte ne peut pas être connecté actuellement.';
+
+                return;
+            }
+
+            $hashMatches = ! empty($candidate->mfa_code_hash) && Hash::check($code, (string) $candidate->mfa_code_hash);
+            $tokenMatches = hash_equals((string) $challenge->token_hash, hash('sha256', $code));
+
+            if (! $hashMatches && ! $tokenMatches) {
+                $failureReason = 'Code incorrect. Vérifiez l’e-mail reçu ou demandez un nouveau code.';
+
+                return;
+            }
+
+            $challenge->forceFill([
+                'decision' => 'approved',
+                'decided_at' => now(),
+                'consumed_at' => now(),
+            ])->save();
+
+            $candidate->forceFill([
+                'mfa_code_hash' => null,
+                'mfa_expires_at' => null,
+            ])->save();
+
+            $account = $candidate;
+        });
+
+        if (! $account) {
+            RateLimiter::hit($limiterKey, 600);
+
+            return back()->withErrors([
+                'code' => $failureReason ?: 'Code invalide ou expiré.',
+            ]);
+        }
+
+        RateLimiter::clear($limiterKey);
+
+        $guard = $pending['guard'];
+        Auth::guard($guard)->login($account);
+        $request->session()->forget('mfa.pending');
+        $request->session()->regenerate();
+        $request->session()->put("mfa.verified.{$guard}", (int) $account->getAuthIdentifier());
+
+        if ($account instanceof Users) {
+            if ($account->isSuperAdmin()) {
+                $request->session()->forget('active_association_id');
+            }
+            $account->update(['last_login_at' => now()]);
+            AccountStatus::promotePendingUserToActive($account);
+
+            AuditLog::create([
+                'association_id' => $account->effectiveAssociationId(),
+                'user_id' => $account->id,
+                'action' => 'connexion_mfa_verifiee',
+                'ip_address' => $request->ip(),
+            ]);
+
+            return redirect($this->userPostLoginRedirect($request, $account, $subscriptionAccess, consume: true));
+        }
+
+        return redirect(
+            app(IdentitySpaceService::class)->postLoginRedirect($request, LoginIdentity::fromMemberAccount($account))
+        );
     }
 
     public function status(Request $request, AssociationSubscriptionAccessService $subscriptionAccess)
@@ -268,12 +384,21 @@ class AccountSecurityController extends Controller
         ]);
     }
 
-    public function resend(Request $request, MfaChallengeService $mfa): RedirectResponse
+    public function resend(Request $request, MfaChallengeService $mfa, PlatformSecuritySettingsService $securitySettings): RedirectResponse
     {
         $pending = $request->session()->get('mfa.pending');
         if (! is_array($pending) || ! in_array($pending['guard'] ?? null, ['web', 'member'], true)) {
             return redirect()->route('login');
         }
+
+        $maxResends = $securitySettings->limite('mfa_resend_max_attempts');
+        $resendKey = 'mfa-resend:'.($pending['guard']).':'.($pending['account_id'] ?? 0);
+        if (RateLimiter::tooManyAttempts($resendKey, $maxResends)) {
+            return back()->withErrors([
+                'code' => 'Vous avez atteint la limite de demandes de nouveau code. Veuillez réessayer dans quelques minutes.',
+            ]);
+        }
+        RateLimiter::hit($resendKey, 600);
 
         $account = $pending['guard'] === 'web'
             ? Users::find($pending['account_id'] ?? 0)
@@ -287,7 +412,7 @@ class AccountSecurityController extends Controller
 
         $mfa->issue($account, $pending['guard'], $request);
 
-        return back()->with('success', 'Une nouvelle demande de confirmation a été envoyée par e-mail.');
+        return back()->with('success', 'Un nouveau code de vérification a été envoyé par e-mail.');
     }
 
     public function updateMfaPreference(Request $request): RedirectResponse
